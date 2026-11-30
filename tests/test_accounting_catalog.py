@@ -365,7 +365,8 @@ class AccountingCatalogTests(unittest.TestCase):
         source = ast.parse((self.root / "app/admin.py").read_text())
         functions = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {"offer_edit_context", "invoice_edit_context"}]
         namespace = {name: getattr(self.models, name) for name in dir(self.models)}
-        namespace.update(Any=object, OFFER_STATUS_LABELS={}, work_report_counts=lambda item: {}, WORK_REPORT_SCOPE_BILLED="billed")
+        namespace.update(Any=object, OFFER_STATUS_LABELS={}, work_report_counts=lambda item: {}, WORK_REPORT_SCOPE_BILLED="billed",
+                         invoice_payment_information=lambda item: {})
         exec(compile(ast.Module(body=functions, type_ignores=[]), "admin.py", "exec"), namespace)
         for context in (namespace["offer_edit_context"](self.models.Offer(status="draft")), namespace["invoice_edit_context"](self.models.Invoice(status="draft"))):
             self.assertEqual({item["code"] for item in context["catalogue_items"]}, {"I-1", "S-1"})

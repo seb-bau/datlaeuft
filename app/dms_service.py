@@ -989,6 +989,12 @@ def process_claimed_document(document_id, token):
                 document.error = "Die Rechnung wurde vor der DMS-Übergabe storniert."
                 db.session.commit()
                 return
+            from .invoice_payments import validate_invoice_payment_policy
+
+            try:
+                validate_invoice_payment_policy(invoice)
+            except ValueError as exc:
+                raise DmsError(str(exc)) from exc
             db.session.commit()
 
         hostname, api_key, repository = connection()

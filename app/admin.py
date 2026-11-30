@@ -8250,7 +8250,10 @@ def invoice_payment_information_fetch(invoice_id: int):
     except ValueError as exc:
         return jsonify(message=str(exc)), 400
     try:
-        values = payment_options_from_wowiport(WowiportService(), agreement.erp_id, invoice.company_code.seller_creditor_id or "")
+        values = payment_options_from_wowiport(
+            WowiportService(), agreement.erp_id, invoice.company_code.seller_creditor_id or "",
+            person_id=invoice.recipient_person_erp_id,
+        )
     except Exception:
         current_app.logger.exception("invoice_payment_information_fetch_failed invoice_id=%s license_agreement_id=%s", invoice.id, agreement.erp_id)
         return jsonify(message="Die Zahlungsinformationen konnten nicht aus Wowiport geladen werden. Bitte erneut versuchen oder über „ändern“ eingeben."), 502
@@ -8376,6 +8379,7 @@ def invoice_edit_context(
     return {
         "item": item,
         "completion_mode_label": completion_mode_labels.get(item.completion_mode),
+        "invoice_payment": invoice_payment_information(item),
         "completion_date_label": format_local_datetime(item.completed_at) if item.completed_at else None,
         "archive_date_label": format_local_datetime(item.dms_archived_at) if item.dms_archived_at else None,
         "invoice_dms_url": archive_url,

@@ -164,6 +164,9 @@ def existing_dispatch(invoice_id, *, lock=False):
 
 
 def queue_invoice_dispatch(invoice, content, mode, channel, user):
+    from .invoice_payments import validate_invoice_payment_policy
+
+    validate_invoice_payment_policy(invoice)
     from .dms_context import invoice_context
     from .dms_service import connection, profile_snapshot, register_generated_pdf
 

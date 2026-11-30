@@ -17,12 +17,13 @@ class Element {
   querySelectorAll() { return []; }
 }
 
-function fixture({initial = transfer, agreement = "", fetchResult} = {}) {
+function fixture({initial = transfer, agreement = "", fetchResult, bankTransferOnly = false} = {}) {
   const ids = ["invoicePaymentInformation", "invoicePaymentEdit", "invoice-draft-form", "invoicePaymentData", "recipientLicenseAgreementErpId", "invoicePaymentModal", "invoicePaymentRefresh", "invoicePaymentMessage", "paymentMethod", "paymentOption", "paymentEditError", "invoicePaymentMethod", "invoicePaymentAccountLabel", "invoicePaymentIban", "invoicePaymentBic", "invoicePaymentMandate", "invoicePaymentCreditor", "paymentAccountHelp", "paymentApply", "paymentIban", "paymentBic", "paymentMandateReference", "paymentCreditorId", "paymentAccountHolder"];
   const elements = Object.fromEntries(ids.map(id => [id, new Element()]));
   elements.invoicePaymentData.value = JSON.stringify(initial);
   elements.recipientLicenseAgreementErpId.value = agreement;
-  elements.invoicePaymentInformation.dataset = {endpoint: "/payments", creditorId: "DE98ZZZ09999999999"};
+  elements.paymentSepaOption = new Element();
+  elements.invoicePaymentInformation.dataset = {endpoint: "/payments", creditorId: "DE98ZZZ09999999999", bankTransferOnly: String(bankTransferOnly)};
   const calls = [];
   const timers = new Map();
   let timerId = 0;
@@ -44,6 +45,37 @@ function fixture({initial = transfer, agreement = "", fetchResult} = {}) {
 
 function response(data, ok = true) { return {ok, redirected: false, json: async () => data}; }
 const settle = () => new Promise(resolve => setImmediate(resolve));
+
+test("former tenants only see transfer and cannot manually select SEPA", async () => {
+  const selected = {...transfer, source: "wowiport", license_agreement_erp_id: 101, bank_transfer_only: true};
+  const state = fixture({fetchResult: async () => response({selected, options: [selected], bank_transfer_only: true})});
+  await state.select(101);
+  assert.equal(state.data().method, "bank_transfer");
+  assert.equal(state.data().iban, transfer.iban);
+  assert.equal(state.elements.paymentSepaOption.disabled, true);
+  assert.equal(state.elements.paymentSepaOption.hidden, true);
+  await state.fire("invoicePaymentModal", "show.bs.modal");
+  state.elements.paymentMethod.value = "sepa_debit";
+  state.elements.paymentIban.value = debit.iban;
+  await state.fire("paymentApply", "click");
+  assert.equal(state.elements.paymentEditError.hidden, false);
+  assert.match(state.elements.paymentEditError.textContent, /nur Überweisung/);
+  assert.equal(state.data().method, "bank_transfer");
+  assert.equal(state.data().iban, transfer.iban);
+});
+
+test("a known former tenant stays transfer-only after a failed reload and another contract can use SEPA", async () => {
+  const state = fixture({initial: {...transfer, bank_transfer_only: true, license_agreement_erp_id: 101}, agreement: "101", bankTransferOnly: true,
+    fetchResult: async url => new URL(url).searchParams.get("license_agreement_id") === "101"
+      ? response({message: "Offline"}, false) : response({selected: {...debit, license_agreement_erp_id: 202}, options: [debit], bank_transfer_only: false})});
+  await state.fire("invoicePaymentRefresh", "click");
+  await state.fire("invoicePaymentModal", "show.bs.modal");
+  assert.equal(state.elements.paymentSepaOption.disabled, true);
+  assert.equal(state.elements.paymentMethod.value, "bank_transfer");
+  await state.select(202);
+  assert.equal(state.elements.paymentSepaOption.disabled, false);
+  assert.equal(state.data().method, "sepa_debit");
+});
 
 test("selecting a tenant fetches fresh data and replaces the previous account", async () => {
   const state = fixture();

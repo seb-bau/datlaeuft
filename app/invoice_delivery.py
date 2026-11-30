@@ -13,6 +13,7 @@ from .email_templates import render_email_template
 from .extensions import db
 from .invoice_attachments import invoice_attachment_path, remove_invoice_attachment_files, store_invoice_attachment
 from .invoice_document import InvoiceDocumentError, resolve_invoice_document_path
+from .invoice_payments import validate_invoice_payment_policy
 from .models import (
     Invoice, InvoiceAttachment, InvoiceKind, WorkflowNotification, WowiCompanyCode, WowiLicenseAgreement, utc_now,
 )
@@ -265,6 +266,7 @@ def delivery_send(invoice_id):
     completing = data.get("complete_invoice") is True
     correspondence = {}
     try:
+        validate_invoice_payment_policy(invoice)
         from .invoice_dms_dispatch import dispatch_channel, existing_dispatch, queue_invoice_dispatch
 
         channel = dispatch_channel("direct", data.get("postal", False), data.get("portal", False)) if completing else None
@@ -381,6 +383,7 @@ def delivery_download_response(content, mimetype, filename):
 
 
 def completion_package(invoice, original):
+    validate_invoice_payment_policy(invoice)
     if not invoice.tenant_billing_reference or invoice.invoice_kind == InvoiceKind.CANCELLATION.value:
         from .invoice_correspondence import prepend_cover_letter
 
@@ -418,6 +421,11 @@ def delivery_matches_invoice(item, invoice):
 
 def invoice_delivery_is_current(item):
     invoice = db.session.get(Invoice, item.payload.get("invoice_id"), populate_existing=True)
+    if invoice is not None:
+        try:
+            validate_invoice_payment_policy(invoice)
+        except ValueError:
+            return False
     return delivery_matches_invoice(item, invoice) and (
         not item.payload.get("complete_invoice") or invoice.completed_at is None or item.payload.get("mail_sent")
     )

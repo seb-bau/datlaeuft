@@ -1,4 +1,4 @@
-{% set payment = item.payment_information or {
+{% set payment = invoice_payment|default(item.payment_information, true) or {
   'method': '' if item.recipient_license_agreement_erp_id and editable else 'bank_transfer',
   'iban': '' if item.recipient_license_agreement_erp_id and editable else item.seller_iban or item.company_code.seller_iban or '',
   'bic': '' if item.recipient_license_agreement_erp_id and editable else item.seller_bic or item.company_code.seller_bic or '',
@@ -7,7 +7,8 @@
 } %}
 <section class="card shadow-sm mb-4" id="invoicePaymentInformation"
          data-endpoint="{{ url_for('admin.invoice_payment_information_fetch', invoice_id=item.id) }}"
-         data-creditor-id="{{ item.company_code.seller_creditor_id or '' }}">
+         data-creditor-id="{{ item.company_code.seller_creditor_id or '' }}"
+         data-bank-transfer-only="{{ 'true' if payment.get('bank_transfer_only') else 'false' }}">
   <div class="card-header">Zahlungsinformationen</div>
   <div class="card-body">
     <input type="hidden" id="invoicePaymentData" name="payment_information_data" value="{{ payment|tojson|forceescape }}">
@@ -21,6 +22,12 @@
       <dt class="col-sm-4" data-sepa-summary {% if payment.method != 'sepa_debit' %}hidden{% endif %}>Gläubiger-ID</dt>
       <dd class="col-sm-8 text-break" id="invoicePaymentCreditor" data-sepa-summary {% if payment.method != 'sepa_debit' %}hidden{% endif %}>{{ payment.get('creditor_id') or 'Nicht hinterlegt' }}</dd>
     </dl>
+    {% if payment.get('bank_transfer_only') %}
+    <div class="form-text mb-2">Für Vormieter wird ausschließlich Überweisung verwendet.</div>
+    {% if not editable and payment.get('source') == 'unresolved' %}
+    <div class="alert alert-warning mb-2">Die festgeschriebene Originalrechnung bleibt unverändert. Bitte vor einem neuen Versand die Zahlungsdaten der Rechnung prüfen und gegebenenfalls korrigieren.</div>
+    {% endif %}
+    {% endif %}
     {% if editable %}
     <button type="button" class="btn btn-link btn-sm p-0" id="invoicePaymentEdit" data-bs-toggle="modal" data-bs-target="#invoicePaymentModal">ändern</button>
     <button type="button" class="btn btn-link btn-sm ms-3 p-0" id="invoicePaymentRefresh">Neu aus Wowiport laden</button>
@@ -35,7 +42,7 @@
     <div class="modal-body">
       <div class="mb-3"><label class="form-label" for="paymentOption">Aus Wowiport übernehmen</label><select class="form-select" id="paymentOption"><option value="">Manuell anpassen</option></select></div>
       <div class="row g-3">
-        <div class="col-12"><label class="form-label" for="paymentMethod">Zahlungsart</label><select class="form-select" id="paymentMethod"><option value="bank_transfer">Überweisung</option><option value="sepa_debit">SEPA-Mandat</option></select></div>
+        <div class="col-12"><label class="form-label" for="paymentMethod">Zahlungsart</label><select class="form-select" id="paymentMethod"><option value="bank_transfer">Überweisung</option><option value="sepa_debit" id="paymentSepaOption" {% if payment.get('bank_transfer_only') %}disabled hidden{% endif %}>SEPA-Mandat</option></select></div>
         <div class="col-md-8"><label class="form-label" for="paymentIban">IBAN</label><input class="form-control" id="paymentIban" maxlength="80" autocomplete="off" spellcheck="false"></div>
         <div class="col-md-4"><label class="form-label" for="paymentBic">BIC (falls vorhanden)</label><input class="form-control" id="paymentBic" maxlength="40" autocomplete="off" spellcheck="false"></div>
         <div class="col-12"><label class="form-label" for="paymentAccountHolder">Kontoinhaber</label><input class="form-control" id="paymentAccountHolder" maxlength="255"></div>

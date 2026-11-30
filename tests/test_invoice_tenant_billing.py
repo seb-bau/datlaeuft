@@ -3,6 +3,7 @@ from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
 from io import BytesIO
+from types import SimpleNamespace
 import importlib
 import json
 import sys
@@ -121,7 +122,9 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         _, mode = self.configure_former_payment()
         payment = self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id})
         self.assertEqual(payment.status_code, 200, payment.data)
-        self.assertEqual(payment.json["selected"]["method"], "sepa_debit")
+        self.assertEqual(payment.json["selected"]["method"], "bank_transfer")
+        self.assertTrue(payment.json["bank_transfer_only"])
+        self.assertEqual([item["method"] for item in payment.json["options"]], ["bank_transfer"])
         mode["ActiveTo"] = "2020-01-02"
         payment = self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id})
         self.assertEqual(payment.status_code, 200, payment.data)
@@ -211,7 +214,8 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertIn(TRANSFER_IBAN, text)
         self.assertNotIn("Nachmieter", text)
 
-    def test_former_self_billing_checks_current_mandate_and_blocks_missing_transfer_account(self):
+    def test_former_self_billing_forces_transfer_despite_an_active_mandate_and_blocks_changed_accounts(self):
+        self.start_patch(patch.object(self.admin, "WorkReportDocumentError", RuntimeError))
         invoice = self.create_former_invoice("self")
         url = f"/admin/invoices/{invoice.id}"
         form = self.draft_form()
@@ -219,8 +223,12 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
         agreement, mode = self.configure_former_payment()
         values = {"revision": 0, "person_id": self.party["person_id"], "purpose": "Reparatur", "payment_method": "sepa_debit", "due_date": (date.today() + timedelta(days=10)).isoformat()}
+        self.assertEqual(self.client.post(url + "/tenant-charge?complete=1", data=values).status_code, 200)
+        self.assertIsNone(invoice.tenant_charge_letter)
+        values["payment_method"] = "bank_transfer"
         self.assertEqual(self.client.post(url + "/tenant-charge?complete=1", data=values).status_code, 302)
-        mode["SepaMandate"]["Active"] = False
+        self.assertEqual(invoice.tenant_charge_letter["payment"]["method"], "bank_transfer")
+        agreement["Banking"]["VirtualIBAN"] = DEBIT_IBAN
         response = self.queue(invoice, recipient=self.party["email"], complete_invoice=True)
         self.assertEqual(response.status_code, 400, response.data)
         self.assertIsNone(invoice.completed_at)
@@ -246,6 +254,115 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         })
         self.assertEqual(saved.location, url + "/delivery/complete", saved.data[:500])
         return invoice
+
+    def test_former_draft_never_relabels_a_saved_debit_account_as_a_transfer_account(self):
+        invoice = self.create_former_invoice("ordinary")
+        payments = importlib.import_module(self.package_name + ".invoice_payments")
+        stale = {
+            "method": "sepa_debit", "iban": DEBIT_IBAN, "bic": "INGDDEFFXXX",
+            "mandate_reference": "MANDAT-1", "creditor_id": self.company.seller_creditor_id,
+            "source": "manual", "license_agreement_erp_id": self.agreement.erp_id,
+            "terms_text": "SEPA-Einzug zum alten Vertrag.",
+        }
+        invoice.payment_information = stale
+        self.db.session.commit()
+        safe = payments.invoice_payment_information(invoice)
+        self.assertEqual((safe["method"], safe["iban"], safe["source"]), ("bank_transfer", "", "unresolved"))
+        self.assertNotIn("terms_text", safe)
+        self.assertEqual(invoice.payment_information, stale)
+        url = f"/admin/invoices/{invoice.id}"
+        page = self.client.get(url).get_data(as_text=True)
+        self.assertIn('data-bank-transfer-only="true"', page)
+        self.assertIn('id="paymentSepaOption" disabled', page)
+        form = self.draft_form()
+        form.update(
+            recipient_license_agreement_erp_id=str(self.agreement.erp_id), saved_contract_erp_id=str(self.agreement.erp_id),
+            payment_information_data=json.dumps(stale), service_date_from=form["invoice_date"], save_draft="1",
+        )
+        rejected = self.client.post(url, data=form)
+        self.assertEqual(rejected.status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertTrue(any("nur Überweisung" in message for _, message in session.get("_flashes", [])))
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        self.assertEqual(invoice.status, "draft")
+        self.assertIsNone(invoice.invoice_number)
+        self.configure_former_payment()
+        fresh = self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id})
+        self.assertEqual(fresh.json["selected"]["iban"], TRANSFER_IBAN)
+        form["payment_information_data"] = json.dumps(fresh.json["selected"])
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        pdf = PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice)))
+        xml = pdf.attachments["factur-x.xml"][0]
+        self.assertIn(TRANSFER_IBAN.encode(), xml)
+        self.assertNotIn(DEBIT_IBAN.encode(), xml)
+        self.assertNotIn(b"MANDAT-1", xml)
+        self.assertNotIn("SEPA-Einzug", pdf.pages[0].extract_text())
+
+    def test_saved_former_sepa_letters_are_blocked_until_saved_with_transfer_data(self):
+        self.start_patch(patch.object(self.admin, "WorkReportDocumentError", RuntimeError))
+        invoice = self.create_former_invoice()
+        url = f"/admin/invoices/{invoice.id}"
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"])
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.configure_former_payment()
+        values = {"revision": 0, "person_id": self.party["person_id"], "purpose": "Reparatur", "payment_method": "bank_transfer", "due_date": (date.today() + timedelta(days=10)).isoformat()}
+        self.assertEqual(self.client.post(url + "/tenant-charge", data=values).status_code, 302)
+        legacy = dict(invoice.tenant_charge_letter)
+        legacy["payment"] = {
+            "method": "sepa_debit", "source": "wowiport", "mandate_reference": "ALTES-MANDAT",
+            "creditor_id": self.company.seller_creditor_id, "iban_display": "DE12 **** **** **** 9890",
+        }
+        invoice.tenant_charge_letter = legacy
+        self.db.session.commit()
+        letters = importlib.import_module(self.package_name + ".tenant_charge_letter")
+        with self.assertRaisesRegex(ValueError, "nur Überweisung"):
+            letters.tenant_charge_package(invoice, self.company, legacy)
+        rejected = self.queue(invoice, complete_invoice=True)
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertIn("nur Überweisung", rejected.json["message"])
+        values["revision"] = 1
+        self.assertEqual(self.client.post(url + "/tenant-charge", data=values).status_code, 302)
+        self.assertEqual(self.queue(invoice, complete_invoice=True).status_code, 202)
+
+    def test_old_finalized_sepa_invoice_stays_immutable_but_cannot_be_sent_again_for_a_former_tenant(self):
+        self.company.tenant_billing_issuer = None
+        self.company.document_creation_disabled = False
+        self.db.session.commit()
+        invoice = self.create_invoice()
+        payments = importlib.import_module(self.package_name + ".invoice_payments")
+        form = self.draft_form()
+        form.update(
+            recipient_license_agreement_erp_id=str(self.agreement.erp_id), service_date_from=form["invoice_date"], save_draft="1",
+            payment_information_data=json.dumps({
+                "method": "sepa_debit", "iban": DEBIT_IBAN, "bic": "INGDDEFFXXX", "mandate_reference": "ALT-SEPA",
+                "creditor_id": self.company.seller_creditor_id, "license_agreement_erp_id": self.agreement.erp_id,
+            }),
+        )
+        self.assertEqual(self.client.post(f"/admin/invoices/{invoice.id}/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        with self.client.session_transaction() as session:
+            messages = session.get("_flashes", [])
+        self.assertEqual(invoice.status, "finalized", messages)
+        original = self.delivery.final_invoice_pdf(invoice)
+        self.agreement.end_date = date.today() - timedelta(days=1)
+        self.agreement.active = False
+        self.db.session.commit()
+        rejected = self.queue(invoice, complete_invoice=True)
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertIn("nur Überweisung", rejected.json["message"])
+        self.assertEqual(self.delivery.final_invoice_pdf(invoice), original)
+        with self.assertRaisesRegex(ValueError, "nur Überweisung"):
+            payments.validate_invoice_payment_policy(invoice)
+        with self.assertRaisesRegex(ValueError, "nur Überweisung"):
+            self.dispatch.queue_invoice_dispatch(invoice, original, "dms", "archive", self.creator)
+        queued = SimpleNamespace(payload={
+            "invoice_id": invoice.id, "document_filename": invoice.document_filename,
+            "document_sha256": invoice.document_sha256, "complete_invoice": True,
+        })
+        self.assertFalse(self.delivery.invoice_delivery_is_current(queued))
 
     def test_automatic_copy_uses_the_charged_tenants_company_and_the_sending_caseworker(self):
         self.company.invoice_delivery_recipients = ["eg@example.invalid"]
