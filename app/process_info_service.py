@@ -840,13 +840,41 @@ def mark_process_infos_read(
         ProcessInfo.direction
         == OFFICE_DIRECTION,
         ProcessInfo.state == "synced",
-    ).all()
+    ).order_by(ProcessInfo.id).with_for_update().all()
 
     for item in items:
         mark_info_read(
             item,
             user_id,
         )
+
+
+def mark_all_process_infos_read(user_id: int) -> list[dict[str, Any]]:
+    process_ids = db.select(Commission.crafts_process_erp_id).where(
+        Commission.user_id == user_id,
+        Commission.crafts_process_erp_id.is_not(None),
+        Commission.deleted_at.is_(None),
+        Commission.local_status != CommissionLocalStatus.DELETED.value,
+        Commission.approval_state != "pending",
+    ).distinct()
+    messages = ProcessInfo.query.filter(
+        ProcessInfo.process_erp_id.in_(process_ids),
+        ProcessInfo.direction == OFFICE_DIRECTION,
+        ProcessInfo.state == "synced",
+    ).order_by(ProcessInfo.id).with_for_update().all()
+    read_items = []
+    for message in messages:
+        read_items.append({"id": message.id, "version": message.version})
+        receipt = db.session.get(ProcessInfoRead, (message.id, user_id))
+        if receipt is not None and receipt.read_verified and receipt.read_version >= message.version:
+            continue
+        if receipt is None:
+            receipt = ProcessInfoRead(process_info_id=message.id, user_id=user_id)
+            db.session.add(receipt)
+        receipt.read_version = max(receipt.read_version or 0, message.version)
+        receipt.read_verified = True
+        receipt.read_at = utc_now()
+    return read_items
 
 
 def is_info_unread(
