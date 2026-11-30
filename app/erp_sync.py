@@ -5,7 +5,7 @@ from typing import Any, Callable
 
 from flask import current_app
 from sqlalchemy import or_
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 from time import monotonic, sleep
 
 from .audit import audit
@@ -359,7 +359,22 @@ def execute_outbox_operation(
                 "OPENWOWI hat keine vollständige Auftragsnummer zurückgegeben."
             )
 
-        commission.erp_id = int(erp_id)
+        erp_id = int(erp_id)
+        with db.session.no_autoflush:
+            conflicting_commission_id = db.session.execute(
+                db.select(Commission.id).where(
+                    Commission.erp_id == erp_id,
+                    Commission.id != commission.id,
+                )
+            ).scalar_one_or_none()
+        if conflicting_commission_id is not None:
+            raise RuntimeError(
+                f"Wowiport-ID {erp_id} für Auftrag {commission.id} ist bereits dem lokalen Auftrag "
+                f"{conflicting_commission_id} zugeordnet. Bitte ERP-Ziel und die Spiegelungsstände "
+                "von Backend und Wowiport prüfen. Die bestehende Zuordnung wurde nicht verändert."
+            )
+
+        commission.erp_id = erp_id
         commission.erp_idnum = str(erp_idnum)
         if commission.is_retrospective:
             external = commission.assignment_type == "external"
@@ -374,6 +389,8 @@ def execute_outbox_operation(
             commission.status_id = 12
             commission.status_code = "WaitForCraftsmanFeedback"
             commission.local_status = CommissionLocalStatus.WAITING_FOR_ACCEPTANCE.value
+
+        db.session.flush()
 
         try:
             document_result = (
@@ -391,6 +408,8 @@ def execute_outbox_operation(
                 commission.erp_id,
                 document_result,
             )
+        except SQLAlchemyError:
+            raise
         except Exception as exc:
             commission.document_sync_error = (
                 str(exc)[:4000]
