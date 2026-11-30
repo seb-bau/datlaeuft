@@ -178,7 +178,8 @@ def upsert_wowi_use_unit(
         if item is not None:
             item.exit_date = exit_date
             item.active = False
-            item.synced_at = synced_at
+            if db.session.is_modified(item, include_collections=False):
+                item.synced_at = synced_at
 
         return None
 
@@ -202,7 +203,8 @@ def upsert_wowi_use_unit(
     if building_item is None:
         if item is not None:
             item.active = False
-            item.synced_at = synced_at
+            if db.session.is_modified(item, include_collections=False):
+                item.synced_at = synced_at
 
         return None
 
@@ -243,7 +245,8 @@ def upsert_wowi_use_unit(
     )
     item.exit_date = None
     item.active = True
-    item.synced_at = synced_at
+    if db.session.is_modified(item, include_collections=False):
+        item.synced_at = synced_at
 
     return item
 

@@ -25,6 +25,10 @@ flask datlaeuft-sync-commissions
 flask datlaeuft-sync-object-photos
 
 ```
+Der Objektabgleich lädt sämtliche Wowiport-Antworten einschließlich Zuständigkeiten und Sachbearbeitern vor der Schreibphase. Dadurch bleiben beim Warten auf die Schnittstelle keine vom Abgleich gesetzten Schreibsperren bestehen. Der Import wird weiterhin gemeinsam am Ende des CLI-Befehls bestätigt. Während der Schreibphase sind vorübergehende Datenbanksperren möglich; große Erstabgleiche sollten deshalb in einem ruhigen Zeitfenster laufen.
+
+Der Auftragsabgleich schreibt unveränderte Nutzungseinheiten nicht allein für einen neuen Sync-Zeitstempel zurück. Datenbankfehler bei Objekt- und Dokumentabrufen brechen die betroffene Auftragsverarbeitung ab, damit die vorhandene Webhook-Fehlerbehandlung die Transaktion zurücksetzt und das Ereignis mit Wartezeit erneut verarbeitet. Der ursprüngliche Datenbankfehler bleibt dabei erhalten.
+
 * Cron anlegen auf flask datlaeuft-sync-commissions, z.B.
 ```
 cd /var/projects/wattnu-test && /var/projects/wattnu-test/venv/bin/flask datlaeuft-sync-commissions  >>/var/projects/wattnu-test/logs/datlaeuft-sync-commissions.log 2>&1
