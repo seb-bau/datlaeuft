@@ -110,35 +110,51 @@
   </div>
   {% endif %}
   <div class="col-md-4">
-    <div class="card shadow-sm">
+    <div class="card shadow-sm h-100">
       <div class="card-body">
-        <div class="text-muted">Offene Aufträge</div>
+        <div class="text-muted">
+          {% if current_user.is_admin or current_user.is_foreman %}
+          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.commissions', view='active') }}">Offene Aufträge</a>
+          {% else %}
+          Offene Aufträge
+          {% endif %}
+        </div>
         <div class="display-6">{{ open_count }}</div>
       </div>
     </div>
   </div>
   {% if current_user.can_review_work %}
   <div class="col-md-4">
-    <div class="card shadow-sm">
+    <div class="card shadow-sm h-100">
       <div class="card-body">
-        <div class="text-muted">Zu prüfende Stundenzettel</div>
+        <div class="text-muted">
+          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.performance_reviews', status='needs_review') }}">Zu prüfende Stundenzettel</a>
+        </div>
         <div class="display-6">{{ review_count }}</div>
       </div>
     </div>
   </div>
   <div class="col-md-4">
-    <div class="card shadow-sm">
+    <div class="card shadow-sm h-100">
       <div class="card-body">
-        <div class="text-muted">Zu prüfende Materialbuchungen</div>
+        <div class="text-muted">
+          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.performance_reviews', status='needs_review') }}">Zu prüfende Materialbuchungen</a>
+        </div>
         <div class="display-6">{{ material_review_count }}</div>
       </div>
     </div>
   </div>
   {% endif %}
   <div class="col-md-4">
-    <div class="card shadow-sm">
+    <div class="card shadow-sm h-100">
       <div class="card-body">
-        <div class="text-muted">Artikel unter Mindestbestand</div>
+        <div class="text-muted">
+          {% if current_user.is_admin or current_user.is_foreman %}
+          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.inventory', stock='low') }}">Artikel unter Mindestbestand</a>
+          {% else %}
+          Artikel unter Mindestbestand
+          {% endif %}
+        </div>
         <div class="display-6">{{ low_stock_count }}</div>
       </div>
     </div>
