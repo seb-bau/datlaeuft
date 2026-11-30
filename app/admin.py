@@ -451,8 +451,9 @@ def dashboard() -> Any:
     ).count()
 
     low_stock_count = InventoryItem.query.filter(
+        InventoryItem.reorder_level > 0,
         InventoryItem.stock_quantity
-        <= InventoryItem.reorder_level
+        < InventoryItem.reorder_level
     ).count()
 
     commission_reviews = commission_review_query()
@@ -10104,17 +10105,21 @@ def inventory_classifications() -> Any:
 @admin_bp.get("/admin/inventory")
 @foreman_required
 def inventory() -> Any:
-    items = (
-        InventoryItem.query
-        .order_by(
-            InventoryItem.name.asc()
+    stock_filter = request.args.get("stock", "all").strip().casefold()
+    if stock_filter not in {"all", "low"}:
+        stock_filter = "all"
+    query = InventoryItem.query
+    if stock_filter == "low":
+        query = query.filter(
+            InventoryItem.reorder_level > 0,
+            InventoryItem.stock_quantity < InventoryItem.reorder_level,
         )
-        .all()
-    )
+    items = query.order_by(InventoryItem.name.asc()).all()
 
     return render_template(
         "admin/inventory.html",
         items=items,
+        stock_filter=stock_filter,
     )
 
 

@@ -12,6 +12,26 @@
   </div>
 </div>
 
+<div class="card shadow-sm mb-3">
+  <div class="card-body">
+    <form method="get" class="row g-3 align-items-end">
+      <div class="col-md-6">
+        <label class="form-label" for="stockFilter">Bestand</label>
+        <select class="form-select" id="stockFilter" name="stock">
+          <option value="all" {% if stock_filter == 'all' %}selected{% endif %}>Alle Artikel</option>
+          <option value="low" {% if stock_filter == 'low' %}selected{% endif %}>Unter Mindestbestand</option>
+        </select>
+      </div>
+      <div class="col-md-3 d-grid">
+        <button class="btn btn-primary" type="submit">Filtern</button>
+      </div>
+      <div class="col-md-3 d-grid">
+        <a class="btn btn-outline-secondary" href="{{ url_for('admin.inventory') }}">Filter zurücksetzen</a>
+      </div>
+    </form>
+  </div>
+</div>
+
 <div class="card shadow-sm">
   <div class="card-body">
     <div class="table-responsive">
