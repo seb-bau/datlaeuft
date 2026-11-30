@@ -104,3 +104,20 @@ def append_invoice_attachments(invoice, source, lock=False):
         raise
     except Exception as exc:
         raise ValueError("Die PDF-Anhänge konnten nicht vollständig an die Rechnung angefügt werden.") from exc
+
+
+def invoice_pdf_without_attachments(invoice, content):
+    attachment_pages = sum(item.page_count for item in invoice.pdf_attachments)
+    if not attachment_pages:
+        return content
+    reader = PdfReader(BytesIO(content))
+    invoice_pages = len(reader.pages) - attachment_pages
+    if invoice_pages < 1:
+        raise ValueError("Die Rechnungsseiten konnten nicht eindeutig von den Anhängen getrennt werden.")
+    writer = PdfWriter(clone_from=reader)
+    for index in range(len(reader.pages) - 1, invoice_pages - 1, -1):
+        writer.remove_page(index, clean=True)
+    writer.compress_identical_objects()
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()

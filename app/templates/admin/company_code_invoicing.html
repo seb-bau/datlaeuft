@@ -71,6 +71,12 @@
           <input class="form-control" id="tenantBillingEmail" name="tenant_billing_recipient_email"
                  type="email" maxlength="255" value="{{ item.tenant_billing_recipient_email or '' }}">
         </div>
+        <div class="col-12">
+          <label class="form-label" for="invoiceDeliveryRecipients">Automatische Rechnungsempfänger</label>
+          <textarea class="form-control" id="invoiceDeliveryRecipients" name="invoice_delivery_recipients"
+                    rows="3" maxlength="25000">{{ (item.invoice_delivery_recipients or [])|join('\n') }}</textarea>
+          <div class="form-text">Eine E-Mail-Adresse je Zeile. Diese Ansprechpartner erhalten bei jedem Rechnungsversand automatisch eine Kopie, unabhängig vom Versandweg. Maßgeblich ist das Buchwerk des belasteten Mieters. Die Vorlage „Rechnung: Automatischer Versand an Buchwerk-Ansprechpartner“ lässt sich unter E-Mail-Vorlagen anpassen.</div>
+        </div>
       </div>
     </div>
   </div>

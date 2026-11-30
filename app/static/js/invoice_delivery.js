@@ -101,7 +101,6 @@ document.addEventListener("DOMContentLoaded", () => {
   if (!delivery) return;
   const form = document.getElementById("invoiceDeliveryForm");
   const modes = document.getElementById("invoiceDeliveryModes");
-  const client = document.getElementById("invoiceDeliveryClient");
   const system = document.getElementById("invoiceDeliverySystem");
   const print = document.getElementById("invoiceDeliveryPrint");
   const dms = document.getElementById("invoiceDeliveryDms");
@@ -110,14 +109,14 @@ document.addEventListener("DOMContentLoaded", () => {
   const portal = document.getElementById("invoiceDmsPortal");
   const postalAllowed = Boolean(postal && !postal.disabled);
   const portalAllowed = Boolean(portal && !portal.disabled);
-  const official = document.getElementById("invoiceDeliveryOfficial");
+  const recipient = document.getElementById("invoiceDeliveryEmail");
+  const withoutAttachments = document.getElementById("invoiceWithoutAttachments");
   const preview = document.getElementById("invoiceDeliveryPreview");
   const body = document.getElementById("invoiceDeliveryBody");
   const resetBody = document.getElementById("invoiceDeliveryResetBody");
   const send = document.getElementById("invoiceDeliverySend");
   const message = document.getElementById("invoiceDeliveryMessage");
   let requestId;
-  let recipientsLoaded = false;
   let activePreview;
   let busy = false;
   let waiting = Boolean(delivery.dataset.notificationId || modes.disabled);
@@ -140,7 +139,8 @@ document.addEventListener("DOMContentLoaded", () => {
   function updateControls() {
     modes.disabled = busy || waiting;
     if (dmsOptions) dmsOptions.disabled = busy || waiting;
-    official.disabled = busy || waiting;
+    recipient.disabled = busy || waiting || !system.checked;
+    withoutAttachments.disabled = busy || waiting || withoutAttachments.dataset.persisted === "true";
     body.readOnly = busy || waiting;
     resetBody.disabled = body.readOnly;
     send.disabled = busy || waiting || preview.hidden;
@@ -178,26 +178,13 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   async function updateMode() {
-    document.getElementById("invoiceDeliveryClientPanel").hidden = !client.checked || waiting;
     document.getElementById("invoiceDeliverySystemPanel").hidden = !system.checked || waiting;
     document.getElementById("invoiceDeliveryPrintPanel").hidden = !print.checked || waiting;
     const dmsPanel = document.getElementById("invoiceDeliveryDmsPanel");
     if (dmsPanel) dmsPanel.hidden = !dms.checked || waiting;
     updateDmsSelection();
-    if (!system.checked || waiting || recipientsLoaded) return;
-    official.disabled = true;
-    feedback("Empfänger werden geladen …");
-    try {
-      const data = await jsonResponse(await fetch(delivery.dataset.recipientsUrl, {cache: "no-store", headers: {Accept: "application/json"}}));
-      official.replaceChildren(new Option("Bitte auswählen", ""));
-      data.items.forEach(item => official.add(new Option(item.name, String(item.id))));
-      recipientsLoaded = true;
-      const missingRecipient = delivery.dataset.companyRecipient === "true"
-        ? "Für das empfangende Buchwerk ist keine E-Mail-Adresse für Rechnungseingang hinterlegt."
-        : "Keine verfügbaren Empfänger gefunden.";
-      feedback(data.items.length ? "" : missingRecipient);
-    } catch (error) { feedback(error.message, true); }
-    finally { updateControls(); }
+    updateControls();
+    if (system.checked && !waiting && recipient.value && preview.hidden) await updatePreview();
   }
 
   function updateDmsSelection() {
@@ -208,24 +195,25 @@ document.addEventListener("DOMContentLoaded", () => {
     portal.disabled = !portalAllowed || postalSelected;
     document.getElementById("invoiceDmsPortalViaPostal").hidden = !postalSelected;
     const dmsSubmit = document.getElementById("invoiceDeliveryDmsSubmit");
-    if (dmsSubmit) dmsSubmit.disabled = !postalSelected && !(portalAllowed && portal.checked);
+    if (dmsSubmit) dmsSubmit.disabled = busy || waiting;
   }
 
-  official.addEventListener("change", async () => {
+  async function updatePreview() {
+    if (busy || waiting) return;
     activePreview?.abort();
     preview.hidden = true;
     updateControls();
-    if (!official.value) { feedback(""); return; }
-    const selected = official.value;
+    if (!recipient.value || !recipient.checkValidity()) { feedback(""); return; }
+    const selected = recipient.value;
     const controller = new AbortController();
     activePreview = controller;
     requestId = newRequestId();
-    feedback("E-Mail-Adresse und Vorlage werden geladen …");
+    feedback("E-Mail-Vorlage wird geladen …");
     try {
       const url = new URL(delivery.dataset.previewUrl, window.location.origin);
-      url.searchParams.set("official_id", selected);
+      url.searchParams.set("recipient", selected);
       const data = await jsonResponse(await fetch(url, {signal: controller.signal, cache: "no-store", headers: {Accept: "application/json"}}));
-      if (controller.signal.aborted || official.value !== selected) return;
+      if (controller.signal.aborted || recipient.value !== selected) return;
       document.getElementById("invoiceDeliveryRecipient").textContent = data.recipient;
       document.getElementById("invoiceDeliverySubject").textContent = data.subject;
       templateBody = data.body;
@@ -234,12 +222,16 @@ document.addEventListener("DOMContentLoaded", () => {
       updateControls();
       feedback("");
     } catch (error) {
-      if (!controller.signal.aborted && official.value === selected) feedback(error.message, true);
+      if (!controller.signal.aborted && recipient.value === selected) feedback(error.message, true);
     }
-  });
+  }
+
+  recipient.addEventListener("input", updatePreview);
+  recipient.addEventListener("change", updatePreview);
+  withoutAttachments.addEventListener("change", () => { requestId = newRequestId(); });
 
   send.addEventListener("click", async () => {
-    if (busy || waiting || send.disabled || !official.value || !body.reportValidity()) return;
+    if (busy || waiting || send.disabled || !recipient.value || !recipient.reportValidity() || !body.reportValidity()) return;
     busy = true;
     updateControls();
     feedback("Rechnung wird zum Versand übergeben …");
@@ -247,7 +239,8 @@ document.addEventListener("DOMContentLoaded", () => {
       const item = await jsonResponse(await fetch(delivery.dataset.sendUrl, {
         method: "POST", headers: {Accept: "application/json", "Content-Type": "application/json", "X-CSRFToken": document.getElementById("invoiceDeliveryCsrf").value},
         body: JSON.stringify({
-          official_id: official.value, request_id: requestId, body: body.value, complete_invoice: true,
+          recipient: recipient.value, request_id: requestId, body: body.value, complete_invoice: true,
+          without_attachments: withoutAttachments.checked,
           postal: Boolean(postal?.checked && !postal.disabled),
           portal: Boolean(portal?.checked && !portal.disabled),
         })
@@ -279,7 +272,7 @@ document.addEventListener("DOMContentLoaded", () => {
         return;
       }
       const contentType = response.headers.get("Content-Type") || "";
-      if (!response.ok || response.redirected || !["application/pdf", "message/rfc822"].some(type => contentType.includes(type))) {
+      if (!response.ok || response.redirected || !contentType.includes("application/pdf")) {
         const error = contentType.includes("application/json") ? await response.json() : {};
         throw new Error(error.message || "Die Datei konnte nicht heruntergeladen werden.");
       }
@@ -287,7 +280,7 @@ document.addEventListener("DOMContentLoaded", () => {
       const fileUrl = URL.createObjectURL(await response.blob());
       const link = document.createElement("a");
       link.href = fileUrl;
-      link.download = filename || (print.checked ? "Rechnung.pdf" : "Rechnung.eml");
+      link.download = filename || "Rechnung.pdf";
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -305,7 +298,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
   });
 
-  [client, system, print, dms].forEach(mode => mode?.addEventListener("change", updateMode));
+  [system, print, dms].forEach(mode => mode?.addEventListener("change", updateMode));
   [postal, portal].forEach(option => option?.addEventListener("change", updateDmsSelection));
   updateMode();
   if (delivery.dataset.notificationId) loadStatus(delivery.dataset.notificationId).catch(error => feedback(error.message, true));

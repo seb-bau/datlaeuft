@@ -603,6 +603,37 @@ class DmsContextTests(unittest.TestCase):
         client.archive_invoice_version.assert_not_called()
         self.assertEqual(property_calls, [(remote_id, properties, "postal", False), (remote_id, properties, "postal", True)])
 
+    def test_archive_only_completes_after_confirmation_without_setting_delivery_flags(self):
+        content = b"%PDF-1.4\nRechnung ohne Anlagen"
+        invoice = self.models.Invoice(
+            company_code=self.company, company_code_erp_id=self.company.erp_id, company_code_code=self.company.code,
+            created_by=self.user, status="finalized", document_sha256=sha256(content).hexdigest(),
+        )
+        self.db.session.add(invoice)
+        self.settings.settings.set(self.settings.SettingKeys.DMS_ENABLED, True)
+        self.db.session.commit()
+        profile = {"category_id": "invoice", "schema": {"fields": []}, "mappings": {}, "key_property_id": ""}
+        dispatch = {"mode": "dms", "actor_user_id": self.user.id, "channel": "archive", "flag_property": None, "properties": {}}
+        client = Mock()
+        client.archive_file.return_value = "D000000123"
+        client.document_sha256.return_value = invoice.document_sha256
+        delivery = sys.modules[self.package_name + ".invoice_delivery"]
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(self.app, "instance_path", directory),
+            patch.object(self.service, "connection", return_value=("dms.example.invalid", "key", "repository")),
+            patch.object(self.service, "profile_snapshot", return_value=profile),
+            patch.object(self.service, "CloudDmsClient", return_value=client),
+            patch.object(delivery, "record_invoice_completion", create=True) as complete,
+        ):
+            job = self.service.register_generated_pdf("invoice", "invoice", invoice.id, "Rechnung.pdf", content, {}, invoice_dispatch=dispatch)
+            self.db.session.commit()
+            self.assertEqual(self.service.process_dms_batch(), 1)
+            self.assertEqual(job.status, "archived")
+            self.assertEqual(complete.call_args.args[:2], (invoice, "dms"))
+            self.assertEqual(complete.call_args.kwargs["actor_user_id"], self.user.id)
+        client.apply_invoice_dispatch.assert_not_called()
+
     def test_dms_confirms_the_signer_before_switching_the_postal_flag_without_uploading_a_file(self):
         client_type = self.service.CloudDmsClient
         callback = Mock()

@@ -1,7 +1,5 @@
 <section class="card shadow-sm" id="invoiceDelivery"
-         data-company-recipient="{{ 'true' if item.tenant_billing_to_company else 'false' }}"
          data-invoice-url="{{ url_for('admin.invoice_edit', invoice_id=item.id) }}"
-         data-recipients-url="{{ url_for('invoice_delivery.delivery_recipients', invoice_id=item.id) }}"
          data-preview-url="{{ url_for('invoice_delivery.delivery_preview', invoice_id=item.id) }}"
          data-send-url="{{ url_for('invoice_delivery.delivery_send', invoice_id=item.id) }}"
          data-status-url="{{ url_for('invoice_delivery.delivery_status', invoice_id=item.id, complete=1) }}"
@@ -9,34 +7,45 @@
   <div class="card-body">
     {% set queued_dms = dms_dispatch and dms_dispatch.invoice_dispatch.mode == 'dms' %}
     {% set locked_dispatch = queued_dms or pending_delivery %}
-    {% set default_dms = not locked_dispatch and ((dispatch_options.postal_available and dispatch_options.postal_default) or (dispatch_options.portal_available and dispatch_options.portal_default)) %}
+    {% set default_dms = not locked_dispatch and dispatch_options.archive_available %}
     {% if queued_dms %}
-    <p class="mb-2">Übergabe an {{ 'die Poststelle' if dms_dispatch.invoice_dispatch.channel == 'postal' else 'die Mieter-App' }} vorgemerkt.</p>
+    <p class="mb-2">Übergabe an {{ 'die Poststelle' if dms_dispatch.invoice_dispatch.channel == 'postal' else 'die Mieter-App' if dms_dispatch.invoice_dispatch.channel == 'portal' else 'd.velop' }} vorgemerkt.</p>
     {% if dms_dispatch.error %}<div class="alert alert-warning mb-2" role="alert">{{ dms_dispatch.error }}</div>{% endif %}
     {% endif %}
     <form method="post" id="invoiceDeliveryForm" action="{{ url_for('invoice_delivery.delivery_complete', invoice_id=item.id) }}">
       <input type="hidden" name="csrf_token" id="invoiceDeliveryCsrf" value="{{ csrf_token() }}">
       <fieldset class="mb-3" id="invoiceDeliveryModes" {% if locked_dispatch %}disabled{% endif %}>
         <legend class="fs-6">Wie möchten Sie die Rechnung abschließen?</legend>
-        {% if dispatch_options.postal_available or dispatch_options.portal_available or queued_dms %}
+        {% if dispatch_options.archive_available or queued_dms %}
         <div class="form-check mb-2">
           <input class="form-check-input" type="radio" name="mode" id="invoiceDeliveryDms" value="dms" {% if default_dms or queued_dms %}checked{% endif %}>
-          <label class="form-check-label" for="invoiceDeliveryDms">Über DMS versenden</label>
+          <label class="form-check-label" for="invoiceDeliveryDms">Nur in d.velop archivieren</label>
         </div>
         {% endif %}
         <div class="form-check">
-          <input class="form-check-input" type="radio" name="mode" id="invoiceDeliverySystem" value="direct" {% if pending_delivery %}checked{% endif %}>
-          <label class="form-check-label" for="invoiceDeliverySystem">Direktversand</label>
-        </div>
-        <div class="form-check mt-2">
-          <input class="form-check-input" type="radio" name="mode" id="invoiceDeliveryClient" value="outlook" {% if not locked_dispatch and not default_dms %}checked{% endif %}>
-          <label class="form-check-label" for="invoiceDeliveryClient">Versand per Outlook</label>
+          <input class="form-check-input" type="radio" name="mode" id="invoiceDeliverySystem" value="direct" {% if pending_delivery or (not locked_dispatch and not default_dms) %}checked{% endif %}>
+          <label class="form-check-label" for="invoiceDeliverySystem">Per E-Mail-Versenden</label>
         </div>
         <div class="form-check mt-2">
           <input class="form-check-input" type="radio" name="mode" id="invoiceDeliveryPrint" value="print">
           <label class="form-check-label" for="invoiceDeliveryPrint">Kein Versand (nur Druck)</label>
         </div>
       </fieldset>
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="invoiceWithoutAttachments" name="without_attachments"
+               {% if item.delivery_without_attachments %}checked data-persisted="true"{% endif %}
+               {% if locked_dispatch or item.delivery_without_attachments %}disabled{% endif %}>
+        <label class="form-check-label" for="invoiceWithoutAttachments">ohne Anhänge versenden/archivieren</label>
+        <div class="form-text">Das Anschreiben bleibt enthalten. Arbeitsnachweise und manuelle Anhänge werden ausgelassen. Diese Auswahl gilt auch für spätere Änderungen und Archivierungen.</div>
+      </div>
+      <div class="alert alert-info">
+        {% if automatic_recipients %}
+        <p class="mb-1">Die Rechnung wird unabhängig vom ausgewählten Versandweg automatisch an folgende Personen geschickt:</p>
+        <ul class="mb-0">{% for recipient in automatic_recipients %}<li>{{ recipient }}</li>{% endfor %}</ul>
+        {% else %}
+        <p class="mb-0">Für das Buchwerk des belasteten Mieters sind keine automatischen Rechnungsempfänger hinterlegt.</p>
+        {% endif %}
+      </div>
       {% if dispatch_options.postal_property or dispatch_options.portal_property %}
       <fieldset class="mb-3" id="invoiceDmsOptions" {% if locked_dispatch %}disabled{% endif %}>
         <legend class="fs-6">Übergabe über d.velop</legend>
@@ -62,34 +71,31 @@
         <p class="small text-muted mb-0 mt-2" id="invoiceDmsPortalViaPostal" hidden>Die Poststelle stellt den Brief nach der Freigabe ins Mieterportal.</p>
       </fieldset>
       {% endif %}
-      {% if dispatch_options.postal_available or dispatch_options.portal_available %}
+      {% if dispatch_options.archive_available or queued_dms %}
       <div id="invoiceDeliveryDmsPanel" {% if not default_dms %}hidden{% endif %}>
-        <button type="submit" class="btn btn-primary" id="invoiceDeliveryDmsSubmit">DMS-Übergabe veranlassen</button>
+        <button type="submit" class="btn btn-primary" id="invoiceDeliveryDmsSubmit">In d.velop archivieren und abschließen</button>
       </div>
       {% endif %}
-      <div id="invoiceDeliveryClientPanel" {% if locked_dispatch or default_dms %}hidden{% endif %}>
-        <p>Sie erhalten einen E-Mail-Entwurf mit der vollständigen Rechnungs-PDF. Öffnen Sie die EML-Datei in Outlook und senden Sie die E-Mail dort. Beim Download wird die Rechnung in datlaeuft abgeschlossen.</p>
-        <button type="submit" class="btn btn-primary">Outlook-Entwurf herunterladen und abschließen</button>
-      </div>
       <div id="invoiceDeliveryPrintPanel" hidden>
-        <p>Laden Sie die vollständige Rechnungs-PDF{% if item.cover_letter_title or item.tenant_charge_letter %} mit Anschreiben{% endif %} zum Drucken herunter und schließen Sie den Vorgang ab.</p>
+        <p>Laden Sie die Rechnungs-PDF{% if item.cover_letter_title or item.tenant_charge_letter %} mit Anschreiben{% endif %} zum Drucken herunter und schließen Sie den Vorgang ab.</p>
         <button type="submit" class="btn btn-primary">PDF herunterladen und abschließen</button>
       </div>
       <div id="invoiceDeliverySystemPanel" hidden>
         {% if smtp_debug_recipient %}
         <p class="alert alert-warning">E-Mail-Testmodus aktiv. Ein Versand an {{ smtp_debug_recipient }} schließt die Rechnung nur ab, wenn diese Adresse auch der ausgewählte Empfänger ist.</p>
         {% endif %}
-        <label class="form-label" for="invoiceDeliveryOfficial">Empfänger</label>
-        <select class="form-select mb-3" id="invoiceDeliveryOfficial"><option value="">Bitte auswählen</option></select>
+        <label class="form-label" for="invoiceDeliveryEmail">E-Mail-Adresse des Empfängers</label>
+        <input class="form-control mb-3" id="invoiceDeliveryEmail" type="email" maxlength="255"
+               autocomplete="email" value="{{ item.recipient_email or '' }}">
         <div id="invoiceDeliveryPreview" hidden>
           <dl class="row small"><dt class="col-sm-2">An</dt><dd class="col-sm-10 text-break" id="invoiceDeliveryRecipient"></dd><dt class="col-sm-2">Betreff</dt><dd class="col-sm-10" id="invoiceDeliverySubject"></dd></dl>
           <label class="form-label" for="invoiceDeliveryBody">Nachricht</label>
           <textarea class="form-control mb-2" id="invoiceDeliveryBody" rows="10" maxlength="250000" aria-describedby="invoiceDeliveryBodyHelp"></textarea>
           <div class="form-text mb-2" id="invoiceDeliveryBodyHelp">Sie können den Text für diese E-Mail ändern oder ergänzen. Die gespeicherte Vorlage bleibt unverändert.</div>
           <button type="button" class="btn btn-link btn-sm p-0 mb-3" id="invoiceDeliveryResetBody">Vorlagentext wiederherstellen</button>
-          <p class="small text-muted">Die vollständige Rechnungs-PDF{% if item.cover_letter_title or item.tenant_charge_letter %} mit Anschreiben{% endif %} wird beigefügt.</p>
+          <p class="small text-muted">Die Rechnungs-PDF{% if item.cover_letter_title or item.tenant_charge_letter %} mit Anschreiben{% endif %} wird beigefügt.</p>
         </div>
-        <button type="button" class="btn btn-primary" id="invoiceDeliverySend" disabled>Rechnung direkt versenden</button>
+        <button type="button" class="btn btn-primary" id="invoiceDeliverySend" disabled>Rechnung per E-Mail versenden</button>
       </div>
     </form>
     <p class="small mt-3 mb-0" id="invoiceDeliveryMessage" role="status" aria-live="polite"></p>

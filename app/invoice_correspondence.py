@@ -155,7 +155,7 @@ def delivery_correspondence_pdf(invoice, payload):
     from .invoice_delivery import final_invoice_pdf
     original = final_invoice_pdf(invoice)
     filename = payload.get("correspondence_filename")
-    if not filename or (invoice.tenant_billing_reference and not payload.get("complete_invoice")):
+    if not filename or (invoice.tenant_billing_reference and not (payload.get("complete_invoice") or payload.get("automatic_copy"))):
         return original
     try:
         content = resolve_invoice_document_path(filename).read_bytes()

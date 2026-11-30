@@ -33,12 +33,20 @@ APPOINTMENT_LINE = "{{ appointment.date }}, {% if appointment.custom %}Beginn {{
 
 APPOINTMENT_DETAILS = "Handwerker: {{ craftsman_name or 'Ihr Handwerker' }}{% if topic %}\nThema: {{ topic }}{% endif %}"
 
+INVOICE_FIELDS = "invoice_number invoice_recipient_name contract_number recipient_name total_gross currency invoice_date due_date company_name sender_name sender_email sender_phone tenant_name tenant_address property_address tenant_company_name"
+
 EMAIL_TEMPLATES = {
     "invoice_tenant_charge": {
-        "label": "Rechnung: Mieterbelastung an Sachbearbeitung",
-        "fields": "invoice_number invoice_recipient_name contract_number recipient_name total_gross currency invoice_date due_date company_name sender_name",
+        "label": "Rechnung: Versand per E-Mail",
+        "fields": INVOICE_FIELDS,
         "subject": "Mieterbelastung - Rechnung {{ invoice_number }}",
-        "body": GREETING + "anbei erhalten Sie die Rechnung {{ invoice_number }} zur Mieterbelastung.\n\nMieter: {{ invoice_recipient_name }}{% if contract_number %}\nVertrag: {{ contract_number }}{% endif %}\nRechnungsbetrag: {{ total_gross }} {{ currency }}\n\nBitte veranlassen Sie die weitere Bearbeitung.\n\nFreundliche Grüße\n{{ sender_name }}",
+        "body": GREETING + "anbei erhalten Sie die Rechnung {{ invoice_number }} zur Mieterbelastung.\n\nMieter: {{ tenant_name }}{% if contract_number %}\nVertrag: {{ contract_number }}{% endif %}\nRechnungsbetrag: {{ total_gross }} {{ currency }}\n\nBitte veranlassen Sie die weitere Bearbeitung.\n\nFreundliche Grüße\n{{ sender_name }}",
+    },
+    "invoice_automatic_copy": {
+        "label": "Rechnung: Automatischer Versand an Buchwerk-Ansprechpartner",
+        "fields": INVOICE_FIELDS,
+        "subject": "Mieterbelastung {{ tenant_name }} – Rechnung {{ invoice_number }}",
+        "body": "Guten Tag,\n\nanbei erhalten Sie die Rechnung {{ invoice_number }} zur weiteren Bearbeitung.\n\nZu belastender Mieter: {{ tenant_name }}\nMietvertrag: {{ contract_number }}\nAnschrift des Mieters: {{ tenant_address }}{% if property_address %}\nObjektanschrift: {{ property_address }}{% endif %}\nBuchwerk des Mieters: {{ tenant_company_name }}\nRechnungsaussteller: {{ company_name }}\nRechnungsempfänger: {{ invoice_recipient_name }}\nRechnungsbetrag: {{ total_gross }} {{ currency }}\n\nVersendet von: {{ sender_name }}\nE-Mail: {{ sender_email }}{% if sender_phone %}\nTelefon: {{ sender_phone }}{% endif %}\n\nFreundliche Grüße\n{{ sender_name }}",
     },
     "approval_request": {
         "label": "Sachbearbeitung: Auftragsfreigabe erforderlich",
@@ -189,6 +197,11 @@ FIELD_LABELS = {
     "due_date": "Fälligkeitsdatum",
     "company_name": "Buchwerk",
     "sender_name": "Name des versendenden Benutzers",
+    "sender_email": "E-Mail des versendenden Sachbearbeiters",
+    "sender_phone": "Telefon des versendenden Sachbearbeiters",
+    "tenant_address": "Anschrift des belasteten Mieters",
+    "property_address": "Objektanschrift des Mietvertrags",
+    "tenant_company_name": "Buchwerk des belasteten Mieters",
     "appointment_text": "Bestätigter Termin",
     "appointment_comment": "Notiz zum Termin",
     "execution_from": "Beginn des Durchführungszeitraums",
@@ -232,6 +245,9 @@ EXAMPLE_CONTEXT = {
     "invoice_number": "RE-2026-0042", "invoice_recipient_name": "Max Mustermann", "contract_number": "NV-12345",
     "total_gross": "119,00", "currency": "EUR", "invoice_date": "17.11.2026", "due_date": "01.12.2026",
     "company_name": "Beispielbetrieb", "sender_name": "Petra Beispiel",
+    "sender_email": "petra@beispiel.invalid", "sender_phone": "02306 123456",
+    "tenant_address": "Musterstraße 12, 12345 Musterstadt",
+    "property_address": "Musterstraße 12, 12345 Musterstadt", "tenant_company_name": "Beispiel eG",
     "appointment_text": "15.01.2027 10:30 Uhr",
     "appointment_comment": "Bitte am Hauseingang klingeln.",
     "execution_from": "16.11.2026 08:00",

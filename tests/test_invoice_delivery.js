@@ -14,10 +14,11 @@ class Element {
   add(item) { this.children.push(item); }
   reset() { this.wasReset = true; }
   reportValidity() { return true; }
+  checkValidity() { return this.value.includes("@"); }
 }
 
 function fixture({editable = true, mail = true, dms = false, fetchResult} = {}) {
-  const names = ["invoiceAttachments", "invoiceAttachmentForm", "invoiceAttachmentList", "invoiceAttachmentMessage", "invoiceAttachmentFiles", "invoiceAttachmentUpload", "invoiceDelivery", "invoiceDeliveryClient", "invoiceDeliverySystem", "invoiceDeliveryOfficial", "invoiceDeliveryPreview", "invoiceDeliverySend", "invoiceDeliveryMessage", "invoiceDeliveryForm", "invoiceDeliveryModes", "invoiceDeliveryPrint", "invoiceDeliveryClientPanel", "invoiceDeliverySystemPanel", "invoiceDeliveryPrintPanel", "invoiceDeliveryRecipient", "invoiceDeliverySubject", "invoiceDeliveryBody", "invoiceDeliveryResetBody", "invoiceDeliveryCsrf"];
+  const names = ["invoiceAttachments", "invoiceAttachmentForm", "invoiceAttachmentList", "invoiceAttachmentMessage", "invoiceAttachmentFiles", "invoiceAttachmentUpload", "invoiceDelivery", "invoiceDeliverySystem", "invoiceDeliveryEmail", "invoiceWithoutAttachments", "invoiceDeliveryPreview", "invoiceDeliverySend", "invoiceDeliveryMessage", "invoiceDeliveryForm", "invoiceDeliveryModes", "invoiceDeliveryPrint", "invoiceDeliverySystemPanel", "invoiceDeliveryPrintPanel", "invoiceDeliveryRecipient", "invoiceDeliverySubject", "invoiceDeliveryBody", "invoiceDeliveryResetBody", "invoiceDeliveryCsrf"];
   const elements = Object.fromEntries(names.map(name => [name, new Element()]));
   if (dms) {
     for (const name of [
@@ -29,10 +30,11 @@ function fixture({editable = true, mail = true, dms = false, fetchResult} = {}) 
   elements.invoiceAttachments.dataset = {endpoint: "/admin/invoices/1/attachments", documentUrl: "/admin/invoices/1/attachments/0"};
   elements.invoiceAttachmentForm.elements = {csrf_token: {value: "csrf-test"}};
   elements.invoiceDeliveryCsrf.value = "csrf-test";
-  elements.invoiceDeliveryClient.checked = true;
+  elements.invoiceDeliverySystem.checked = !dms;
+  if (dms) elements.invoiceDeliveryDms.checked = true;
   elements.invoiceDeliverySend.disabled = true;
   elements.invoiceDeliveryPreview.hidden = true;
-  elements.invoiceDelivery.dataset = {recipientsUrl: "/recipients", previewUrl: "/preview", sendUrl: "/send", statusUrl: "/status", invoiceUrl: "/invoice"};
+  elements.invoiceDelivery.dataset = {previewUrl: "/preview", sendUrl: "/send", statusUrl: "/status", invoiceUrl: "/invoice"};
   const navigation = [];
   const calls = [];
   const timers = new Map();
@@ -57,7 +59,6 @@ function fixture({editable = true, mail = true, dms = false, fetchResult} = {}) 
         if (result) return result;
       }
       if (url.pathname.endsWith("/attachments")) return response({items, editable});
-      if (url.pathname === "/recipients") return response({items: [{id: 901, name: "Sachbearbeitung"}, {id: 902, name: "Andere Sachbearbeitung"}]});
       if (url.pathname === "/preview") return response({recipient: "office@example.invalid", subject: "Mieterbelastung - Rechnung RE-1", body: "Bitte bearbeiten."});
       if (url.pathname === "/send") return response({id: 12, state: "pending", recipient: "office@example.invalid"});
       if (url.pathname === "/status") return response({item: null});
@@ -66,8 +67,8 @@ function fixture({editable = true, mail = true, dms = false, fetchResult} = {}) 
   });
   const fire = async (name, event, value = {}) => { for (const handler of elements[name].listeners[event] || []) await handler(value); };
   return {elements, calls, timers, items, fire, navigation,
-    openSystem: async () => { elements.invoiceDeliveryPrint.checked = false; elements.invoiceDeliverySystem.checked = true; elements.invoiceDeliveryClient.checked = false; await fire("invoiceDeliverySystem", "change"); },
-    choose: async id => { elements.invoiceDeliveryOfficial.value = String(id); await fire("invoiceDeliveryOfficial", "change"); }};
+    openSystem: async () => { elements.invoiceDeliveryPrint.checked = false; elements.invoiceDeliverySystem.checked = true;  await fire("invoiceDeliverySystem", "change"); },
+    choose: async email => { elements.invoiceDeliveryEmail.value = email; await fire("invoiceDeliveryEmail", "input"); }};
 }
 
 function response(data, ok = true) { return {ok, redirected: false, json: async () => data}; }
@@ -109,16 +110,16 @@ test("removing an attachment uses the invoice endpoint and the CSRF token", asyn
   assert.equal(request.headers["X-CSRFToken"], "csrf-test");
 });
 
-test("system delivery previews the selected official and reports the completed send", async () => {
+test("system delivery previews the entered email and reports the completed send", async () => {
   const state = fixture({fetchResult: async url => url.pathname === "/status" && url.searchParams.has("notification_id") ? response({item: {id: 12, state: "sent", recipient: "office@example.invalid"}}) : null});
   await state.openSystem();
-  await state.choose(901);
+  await state.choose("office@example.invalid");
   assert.equal(state.elements.invoiceDeliverySubject.textContent, "Mieterbelastung - Rechnung RE-1");
   assert.equal(state.elements.invoiceDeliveryBody.value, "Bitte bearbeiten.");
   assert.equal(state.elements.invoiceDeliveryPreview.hidden, false);
   await state.fire("invoiceDeliverySend", "click");
   const request = state.calls.find(call => call.url.pathname === "/send");
-  assert.equal(JSON.parse(request.body).official_id, "901");
+  assert.equal(JSON.parse(request.body).recipient, "office@example.invalid");
   assert.equal(JSON.parse(request.body).body, "Bitte bearbeiten.");
   assert.equal(request.headers["X-CSRFToken"], "csrf-test");
   assert.equal(JSON.parse(request.body).complete_invoice, true);
@@ -127,13 +128,13 @@ test("system delivery previews the selected official and reports the completed s
   assert.equal(state.elements.invoiceDeliverySend.disabled, true);
 });
 
-test("late address responses cannot replace a different official", async () => {
+test("late address responses cannot replace a different email", async () => {
   let resolve;
-  const state = fixture({fetchResult: async url => url.pathname === "/preview" && url.searchParams.get("official_id") === "901" ? new Promise(done => { resolve = done; }) : null});
+  const state = fixture({fetchResult: async url => url.pathname === "/preview" && url.searchParams.get("recipient") === "office@example.invalid" ? new Promise(done => { resolve = done; }) : null});
   await state.openSystem();
-  const first = state.choose(901);
+  const first = state.choose("office@example.invalid");
   await settle();
-  await state.choose(902);
+  await state.choose("other@example.invalid");
   resolve(response({recipient: "wrong@example.invalid", subject: "Falsch", body: "Falsch"}));
   await first;
   assert.equal(state.elements.invoiceDeliveryRecipient.textContent, "office@example.invalid");
@@ -143,7 +144,7 @@ test("retrying after a lost send response reuses the same request identifier", a
   let attempts = 0;
   const state = fixture({fetchResult: async url => { if (url.pathname === "/send" && attempts++ === 0) throw new Error("Verbindung unterbrochen"); return null; }});
   await state.openSystem();
-  await state.choose(901);
+  await state.choose("office@example.invalid");
   state.elements.invoiceDeliveryBody.value = "Individuelle Hinweise\nZweite Zeile";
   await state.fire("invoiceDeliveryBody", "input");
   await state.fire("invoiceDeliverySend", "click");
@@ -158,27 +159,27 @@ test("retrying after a lost send response reuses the same request identifier", a
 });
 
 test("individual mail text survives recipient and delivery mode changes and can be reset to the current template", async () => {
-  const state = fixture({fetchResult: async url => url.pathname === "/preview" && url.searchParams.get("official_id") === "902"
+  const state = fixture({fetchResult: async url => url.pathname === "/preview" && url.searchParams.get("recipient") === "other@example.invalid"
     ? response({recipient: "other@example.invalid", subject: "Mieterbelastung - Rechnung RE-1", body: "Vorlage für andere Sachbearbeitung."}) : null});
   await state.openSystem();
-  await state.choose(901);
+  await state.choose("office@example.invalid");
   const body = state.elements.invoiceDeliveryBody;
   body.value = "Zusätzliche Infos\n<b>Wörtlich</b> & {{ invoice_number }}";
   await state.fire("invoiceDeliveryBody", "input");
-  await state.choose(902);
+  await state.choose("other@example.invalid");
   assert.equal(body.value, "Zusätzliche Infos\n<b>Wörtlich</b> & {{ invoice_number }}");
   state.elements.invoiceDeliverySystem.checked = false;
-  await state.fire("invoiceDeliveryClient", "change");
+  await state.fire("invoiceDeliveryPrint", "change");
   state.elements.invoiceDeliverySystem.checked = true;
   await state.fire("invoiceDeliverySystem", "change");
   assert.match(body.value, /Zusätzliche Infos/);
   await state.fire("invoiceDeliveryResetBody", "click");
   assert.equal(body.value, "Vorlage für andere Sachbearbeitung.");
-  await state.choose(901);
+  await state.choose("office@example.invalid");
   assert.equal(body.value, "Bitte bearbeiten.");
   body.value = "";
   await state.fire("invoiceDeliveryBody", "input");
-  await state.choose(902);
+  await state.choose("other@example.invalid");
   assert.equal(body.value, "");
 });
 
@@ -186,7 +187,7 @@ test("sending freezes the edited text and disables the other dispatch modes", as
   let resolve;
   const state = fixture({fetchResult: async url => url.pathname === "/send" ? new Promise(done => { resolve = done; }) : null});
   await state.openSystem();
-  await state.choose(901);
+  await state.choose("office@example.invalid");
   const body = state.elements.invoiceDeliveryBody;
   body.value = "Spezielle Hinweise\nBitte beachten.";
   await state.fire("invoiceDeliveryBody", "input");
@@ -210,7 +211,7 @@ test("sending freezes the edited text and disables the other dispatch modes", as
 test("invalid text fields are checked before a mail is queued", async () => {
   const state = fixture();
   await state.openSystem();
-  await state.choose(901);
+  await state.choose("office@example.invalid");
   state.elements.invoiceDeliveryBody.reportValidity = () => false;
   await state.fire("invoiceDeliverySend", "click");
   assert.equal(state.calls.some(call => call.url.pathname === "/send"), false);
@@ -224,8 +225,8 @@ test("print mode shows only the print panel", async () => {
   state.elements.invoiceDeliveryPrint.checked = true;
   await state.fire("invoiceDeliveryPrint", "change");
   assert.equal(state.elements.invoiceDeliverySystemPanel.hidden, true);
-  assert.equal(state.elements.invoiceDeliveryClientPanel.hidden, true);
   assert.equal(state.elements.invoiceDeliveryPrintPanel.hidden, false);
+  assert.equal(state.elements.invoiceDeliveryEmail.disabled, true);
 });
 
 test("post carrier takes over portal sharing and print mode allows only the portal", async () => {
@@ -234,7 +235,7 @@ test("post carrier takes over portal sharing and print mode allows only the port
   assert.equal(elements.invoiceDmsPortal.checked, true);
   assert.equal(elements.invoiceDmsPortal.disabled, true);
   assert.equal(elements.invoiceDmsPortalViaPostal.hidden, false);
-  elements.invoiceDeliveryClient.checked = false;
+
   elements.invoiceDeliveryPrint.checked = true;
   await fire("invoiceDeliveryPrint", "change");
   assert.equal(elements.invoiceDmsPostalOption.hidden, true);
@@ -247,9 +248,30 @@ test("post carrier takes over portal sharing and print mode allows only the port
 test("direct mail submits the selected postal route as an additional action", async () => {
   const state = fixture({dms: true});
   await state.openSystem();
-  await state.choose(901);
+  await state.choose("office@example.invalid");
   await state.fire("invoiceDeliverySend", "click");
   const data = JSON.parse(state.calls.find(call => call.url.pathname === "/send").body);
   assert.equal(data.postal, true);
   assert.equal(data.portal, false);
+});
+
+test("invalid free email input clears the preview and cannot queue mail", async () => {
+  const state = fixture();
+  await state.choose("office@example.invalid");
+  await state.choose("ungueltig");
+  assert.equal(state.elements.invoiceDeliveryPreview.hidden, true);
+  assert.equal(state.elements.invoiceDeliverySend.disabled, true);
+  await state.fire("invoiceDeliverySend", "click");
+  assert.equal(state.calls.some(call => call.url.pathname === "/send"), false);
+});
+
+test("direct mail submits the attachment choice and freezes it while waiting", async () => {
+  const state = fixture();
+  await state.choose("office@example.invalid");
+  state.elements.invoiceWithoutAttachments.checked = true;
+  await state.fire("invoiceWithoutAttachments", "change");
+  await state.fire("invoiceDeliverySend", "click");
+  const data = JSON.parse(state.calls.find(call => call.url.pathname === "/send").body);
+  assert.equal(data.without_attachments, true);
+  assert.equal(state.elements.invoiceWithoutAttachments.disabled, true);
 });
