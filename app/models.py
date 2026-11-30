@@ -3269,6 +3269,7 @@ class WowiCompanyCode(db.Model):
         remote_side=[id],
     )
     tenant_billing_recipient_email: Mapped[str | None] = mapped_column(db.String(255))
+    invoice_delivery_recipients: Mapped[list[str] | None] = mapped_column(db.JSON)
     tenant_charge_letter_enabled: Mapped[bool] = mapped_column(
         default=False, server_default=db.false(), nullable=False,
     )
@@ -4273,6 +4274,9 @@ class Invoice(db.Model):
     tenant_charge_letter: Mapped[dict[str, Any] | None] = mapped_column(db.JSON)
     completed_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
     completion_mode: Mapped[str | None] = mapped_column(db.String(20))
+    delivery_without_attachments: Mapped[bool] = mapped_column(
+        default=False, server_default=db.false(), nullable=False,
+    )
     insurance_claim_number: Mapped[str | None] = mapped_column(db.String(120))
     introductory_text: Mapped[str | None] = mapped_column(
         db.Text

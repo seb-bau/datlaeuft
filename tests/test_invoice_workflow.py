@@ -355,14 +355,9 @@ class InvoiceWorkflowTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.settings.settings.set(self.settings.SettingKeys.INVOICE_COVER_LETTER_TEXT, "{unknown}")
 
-    def test_email_draft_and_worker_include_a_frozen_letter_and_embedded_xml(self):
+    def test_email_worker_includes_a_frozen_letter_and_embedded_xml(self):
         invoice = self.rendered_invoice()
         self.assertEqual(self.save_letter(invoice, text="ERSTE FASSUNG {amount} {currency}").status_code, 200)
-        response = self.client.get(f"/admin/invoices/{invoice.id}/delivery/draft.eml")
-        message = BytesParser(policy=policy.default).parsebytes(response.data)
-        reader = PdfReader(BytesIO(next(message.iter_attachments()).get_payload(decode=True)))
-        self.assertIn("ERSTE FASSUNG", reader.pages[0].extract_text())
-        self.assertIn("factur-x.xml", reader.attachments)
         self.assertEqual(self.queue(invoice).status_code, 202)
         item = self.models.WorkflowNotification.query.filter_by(kind="invoice_delivery").one()
         self.assertIn("correspondence_filename", item.payload)

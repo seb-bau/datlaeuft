@@ -77,6 +77,76 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302, response.data[:1000])
         return self.models.Invoice.query.one()
 
+    def finalized_delivery_invoice(self):
+        invoice = self.create_invoice()
+        self.assertEqual(self.upload(invoice, [(self.pdf("MANUELLER BELEG"), "beleg.pdf")]).status_code, 201)
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"])
+        url = f"/admin/invoices/{invoice.id}"
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        agreement, mode = self.api_rows()
+        self.remote.read_all_rows.side_effect = lambda endpoint, *_args, **_kwargs: [agreement] if endpoint.endswith("LicenseAgreements") else [mode]
+        saved = self.client.post(url + "/tenant-charge?complete=1", data={
+            "purpose": "Anlass der Mieterbelastung", "revision": 0, "payment_method": "sepa_debit",
+            "person_id": self.party["person_id"], "due_date": (date.today() + timedelta(days=10)).isoformat(),
+        })
+        self.assertEqual(saved.location, url + "/delivery/complete", saved.data[:500])
+        return invoice
+
+    def test_automatic_copy_uses_the_charged_tenants_company_and_the_sending_caseworker(self):
+        self.company.invoice_delivery_recipients = ["eg@example.invalid"]
+        self.issuer.invoice_delivery_recipients = ["gmbh@example.invalid"]
+        self.reviewer.can_manage_invoices = True
+        self.reviewer.phone = "02306 987654"
+        self.db.session.commit()
+        invoice = self.finalized_delivery_invoice()
+        self.settings.settings.set(self.templates.email_template_definition("invoice_automatic_copy"), {
+            "subject": "Kopie {{ invoice_number }} für {{ tenant_company_name }}",
+            "body": "Mieter {{ tenant_name }} | Vertrag {{ contract_number }} | {{ tenant_address }} | {{ property_address }} | {{ sender_name }} | {{ sender_email }} | {{ sender_phone }}",
+        })
+        self.db.session.commit()
+        self.login(self.reviewer)
+        page = self.client.get(f"/admin/invoices/{invoice.id}/delivery/complete").get_data(as_text=True)
+        self.assertIn("eg@example.invalid", page)
+        self.assertNotIn("gmbh@example.invalid", page)
+        token = "7af8cbbf-3d2c-426d-b84e-5d0cf100f914"
+        response = self.queue(invoice, token, recipient="external@example.invalid", complete_invoice=True, without_attachments=True)
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertEqual(self.queue(invoice, token, recipient="external@example.invalid", complete_invoice=True, without_attachments=True).status_code, 200)
+        items = self.models.WorkflowNotification.query.filter_by(kind="invoice_delivery").all()
+        self.assertEqual({item.payload["recipient"] for item in items}, {"eg@example.invalid", "external@example.invalid"})
+        copy = next(item for item in items if item.payload.get("automatic_copy"))
+        self.assertEqual(copy.payload["requested_by_user_id"], self.reviewer.id)
+        for value in (self.party["name"], self.agreement.id_num, self.party["street"], self.unit.address, self.reviewer.display_name, self.reviewer.email, self.reviewer.phone):
+            self.assertIn(value, copy.payload["body"])
+        self.workflow.process_workflow_notification_batch()
+        self.assertEqual(self.mail.call_count, 2)
+        for call in self.mail.call_args_list:
+            reader = PdfReader(BytesIO(next(call.args[0].iter_attachments()).get_payload(decode=True)))
+            self.assertEqual(len(reader.pages), 2)
+            self.assertIn("Anlass der Mieterbelastung", reader.pages[0].extract_text())
+            self.assertNotIn("MANUELLER BELEG", "\n".join(page.extract_text() for page in reader.pages))
+            self.assertIn("factur-x.xml", reader.attachments)
+
+    def test_later_tenant_letter_changes_cannot_restore_work_reports_or_manual_attachments(self):
+        invoice = self.finalized_delivery_invoice()
+        letter = {**invoice.tenant_charge_letter, "include_work_reports": True}
+        invoice.tenant_charge_letter = letter
+        self.db.session.commit()
+        reports = importlib.import_module(self.package_name + ".work_report_document")
+        with patch.object(reports, "create_invoice_with_work_reports_pdf", side_effect=AssertionError("Arbeitsnachweise dürfen nicht angefügt werden")):
+            response = self.client.post(f"/admin/invoices/{invoice.id}/delivery/complete", data={"mode": "print", "without_attachments": "on"})
+            self.assertEqual(response.status_code, 200, response.data[:500])
+            self.assertEqual(len(PdfReader(BytesIO(response.data)).pages), 2)
+            letter = {**invoice.tenant_charge_letter, "purpose": "Geändertes Anschreiben", "include_work_reports": True}
+            content = importlib.import_module(self.package_name + ".tenant_charge_letter").tenant_charge_package(invoice, self.company, letter)
+            self.admin.save_tenant_charge_letter(invoice, letter, content)
+            self.db.session.commit()
+        reader = PdfReader(BytesIO(self.archive.call_args.args[4]))
+        self.assertEqual(len(reader.pages), 2)
+        self.assertIn("Geändertes Anschreiben", reader.pages[0].extract_text())
+        self.assertNotIn("MANUELLER BELEG", "\n".join(page.extract_text() for page in reader.pages))
+
     def test_contract_search_and_draft_creation_route_to_business_recipient_before_an_invoice_exists(self):
         response = self.client.get("/admin/invoices/new?q=MV-COMMON")
         self.assertIn(b"MV-COMMON", response.data)
@@ -711,15 +781,9 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertIn("ARBEITSBERICHT", pages[2].extract_text())
         self.assertEqual(self.delivery.final_invoice_pdf(invoice), original)
 
-        delivery = self.client.get(invoice_url + "/delivery/recipients")
-        self.assertEqual(delivery.json["items"], [{"id": "company", "name": "Testgenossenschaft eG"}])
-        email = BytesParser(policy=policy.default).parsebytes(
-            self.client.get(invoice_url + "/delivery/draft.eml").data,
-        )
-        self.assertEqual(email["To"], "rechnungen@example.invalid")
-        self.assertEqual(next(email.iter_attachments()).get_payload(decode=True), original)
-
-        self.assertEqual(self.queue(invoice, official_id="company").status_code, 202)
+        delivery = self.client.get(invoice_url + "/delivery/preview?recipient=freitext@example.invalid")
+        self.assertEqual(delivery.json["recipient"], "freitext@example.invalid")
+        self.assertEqual(self.queue(invoice, recipient="freitext@example.invalid").status_code, 202)
         queued = self.models.WorkflowNotification.query.filter_by(kind="invoice_delivery").one()
         self.assertNotIn("correspondence_filename", queued.payload)
         legacy_filename = "invoice_documents/correspondence/altes-anschreiben.pdf"
@@ -731,7 +795,7 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.db.session.commit()
         self.workflow.process_workflow_notification_batch()
         sent = self.mail.call_args.args[0]
-        self.assertEqual(sent["To"], "rechnungen@example.invalid")
+        self.assertEqual(sent["To"], "freitext@example.invalid")
         self.assertEqual(next(sent.iter_attachments()).get_payload(decode=True), original)
 
         self.login(self.administrator)

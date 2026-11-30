@@ -1426,15 +1426,19 @@ def create_invoice_document(
 
         pdf_bytes = zugferd_pdf_path.read_bytes()
         archive_pdf = pdf_bytes
+        if invoice.delivery_without_attachments:
+            from .invoice_attachments import invoice_pdf_without_attachments
+
+            archive_pdf = invoice_pdf_without_attachments(invoice, pdf_bytes)
         if invoice.tenant_billing_reference and invoice.tenant_charge_letter:
             from .tenant_charge_letter import tenant_charge_package
 
             company = db.session.get(WowiCompanyCode, invoice.tenant_billing_reference["company_code_id"])
-            archive_pdf = tenant_charge_package(invoice, company, invoice.tenant_charge_letter, invoice_pdf=pdf_bytes)
+            archive_pdf = tenant_charge_package(invoice, company, invoice.tenant_charge_letter, invoice_pdf=archive_pdf)
         elif invoice.cover_letter_title is not None:
             from .invoice_correspondence import prepend_cover_letter
 
-            archive_pdf = prepend_cover_letter(invoice, pdf_bytes, preview=False)
+            archive_pdf = prepend_cover_letter(invoice, archive_pdf, preview=False)
         register_invoice_archive_pdf(invoice, archive_pdf, filename=pdf_path.name)
 
         zugferd_pdf_path.replace(

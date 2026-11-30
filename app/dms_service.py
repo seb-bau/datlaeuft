@@ -933,6 +933,13 @@ def archive_invoice_version(document, client, path, version_id, previous_sha):
 
 
 def validate_dispatch_properties(document, dispatch):
+    if dispatch["channel"] == "archive":
+        if (
+            document.entity_type != "invoice" or document.document_type not in INVOICE_DOCUMENT_TYPES
+            or dispatch["mode"] != "dms" or dispatch.get("properties") or dispatch.get("flag_property")
+        ):
+            raise DmsError("Die Archivierung stimmt nicht mit dem Auftrag aus dem Rechnungsassistenten überein.")
+        return
     postal = settings.get(SettingKeys.DMS_POSTAL_PROPERTY)
     signer = settings.get(SettingKeys.DMS_POSTAL_SIGNER_PROPERTY) if postal else ""
     if dispatch["channel"] == "postal":
@@ -1045,12 +1052,13 @@ def process_claimed_document(document_id, token):
             version_id = remote_id
             if not document.upload_started:
                 validate_dispatch_properties(document, dispatch)
-            client.apply_invoice_dispatch(
-                remote_id, dispatch["properties"], dispatch["flag_property"],
-                submission_started=document.upload_started,
-                system_user_id=dispatch.get("system_user_id"),
-                alternate_signer_property=dispatch.get("alternate_signer_property"),
-            )
+            if dispatch["channel"] != "archive":
+                client.apply_invoice_dispatch(
+                    remote_id, dispatch["properties"], dispatch["flag_property"],
+                    submission_started=document.upload_started,
+                    system_user_id=dispatch.get("system_user_id"),
+                    alternate_signer_property=dispatch.get("alternate_signer_property"),
+                )
 
         invoice = None
         if document.invoice_version is not None:

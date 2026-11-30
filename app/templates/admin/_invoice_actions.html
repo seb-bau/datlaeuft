@@ -16,16 +16,20 @@
     </div>
 
     {% if pending_delivery %}
-    <p class="small text-muted mb-3">{{ 'Versandbestätigung ausstehend' if pending_delivery.state == 'uncertain' else 'Direktversand läuft' }}.</p>
+    <p class="small text-muted mb-3">{{ 'Versandbestätigung ausstehend' if pending_delivery.state == 'uncertain' else 'E-Mail-Versand läuft' }}.</p>
     {% elif item.completed_at and item.status != 'canceled' %}
     <p class="small text-muted mb-3">Abgeschlossen am {{ completion_date_label }} · {{ completion_mode_label }}</p>
     {% elif editable and item.tenant_billing_reference %}
     <p class="small text-muted mb-3">Nach dem Erstellen der Rechnung können Sie das Mieteranschreiben vorbereiten.</p>
     {% endif %}
 
+    {% if item.delivery_without_attachments %}
+    <p class="small text-muted mb-3">Versand und Archivierung ohne Anhänge. Das Anschreiben bleibt enthalten.</p>
+    {% endif %}
+
     {% if dms_dispatch %}
     <p class="small text-muted mb-3">
-      {{ 'Poststelle' if dms_dispatch.invoice_dispatch.channel == 'postal' else 'Mieter-App' }}
+      {{ 'Poststelle' if dms_dispatch.invoice_dispatch.channel == 'postal' else 'Mieter-App' if dms_dispatch.invoice_dispatch.channel == 'portal' else 'Archivierung' }}
       · {{ 'An d.velop übergeben' if dms_dispatch.status == 'archived' else 'DMS-Übergabe vorgemerkt' }}
       {% if dms_dispatch.error %}<span class="text-danger">· {{ dms_dispatch.error }}</span>{% endif %}
     </p>
@@ -58,7 +62,8 @@
       {% else %}
       <a class="btn btn-outline-primary" href="{{ url_for('admin.invoice_document', invoice_id=item.id) }}" target="_blank" rel="noopener">Rechnungs-PDF aufrufen</a>
       {% endif %}
-      {% if has_any_work_reports %}
+      <a class="btn btn-outline-primary" href="{{ url_for('admin.invoice_document', invoice_id=item.id, only_invoice=1) }}" target="_blank" rel="noopener">Nur Rechnung als PDF anzeigen</a>
+      {% if has_any_work_reports and not item.delivery_without_attachments %}
       <form method="get" action="{{ url_for('admin.invoice_document_with_work_reports', invoice_id=item.id) }}" class="d-inline-flex align-items-center gap-2">
         <select class="form-select" name="scope" aria-label="Arbeitsnachweise auswählen">
           <option value="billed" {% if not has_billed_work_reports %}disabled{% endif %}>Nur berechnete Zeitnachweise</option>

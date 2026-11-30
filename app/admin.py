@@ -3040,6 +3040,10 @@ def invoice_document(
         and (invoice.status == InvoiceStatus.FINALIZED.value or invoice.tenant_charge_letter)
     )
     try:
+        if request.args.get("only_invoice") == "1":
+            from .invoice_delivery import final_invoice_pdf
+
+            return document_preview_response(final_invoice_pdf(invoice, include_attachments=False), filename)
         if includes_tenant_letter:
             content = invoice_pdf_with_tenant_letter(invoice, save_default=saving)
             return document_preview_response(content, filename)
@@ -3047,6 +3051,9 @@ def invoice_document(
             from .invoice_correspondence import invoice_correspondence_pdf
 
             return document_preview_response(invoice_correspondence_pdf(invoice), filename)
+        from .invoice_delivery import final_invoice_pdf
+
+        return document_preview_response(final_invoice_pdf(invoice), filename)
     except (ValueError, InvoiceDocumentError, WorkReportDocumentError) as exc:
         db.session.rollback()
         flash(str(exc), "danger")
@@ -3054,8 +3061,6 @@ def invoice_document(
         db.session.rollback()
         current_app.logger.exception("invoice_document_with_letter_failed invoice_id=%s", invoice_id)
         flash("Die vollständige Rechnungs-PDF konnte nicht erstellt werden. Bitte prüfen Sie das Anschreiben.", "danger")
-    else:
-        return send_file(document_path, mimetype="application/pdf", as_attachment=False, download_name=filename)
 
     if includes_tenant_letter and invoice.status == InvoiceStatus.FINALIZED.value:
         return redirect(url_for("admin.invoice_tenant_charge", invoice_id=invoice_id, complete=None if invoice.completed_at else 1))
@@ -7482,7 +7487,7 @@ def invoice_mark_sent(invoice_id: int):
     if dispatch and dispatch.invoice_dispatch["mode"] == "dms" and dispatch.status != "archived":
         flash("Die DMS-Übergabe der Rechnung ist noch ausstehend.", "warning")
     elif pending_delivery is not None and pending_delivery.state != "uncertain":
-        flash("Für die Rechnung läuft bereits ein Direktversand. Bitte prüfen Sie den Versandstatus.", "warning")
+        flash("Für die Rechnung läuft bereits ein E-Mail-Versand. Bitte prüfen Sie den Versandstatus.", "warning")
     else:
         record_invoice_completion(invoice, "manual", utc_now())
         db.session.commit()
@@ -8358,8 +8363,8 @@ def invoice_edit_context(
 
         dms_dispatch = existing_dispatch(item.id)
     completion_mode_labels = {
-        "direct": "Direktversand", "outlook": "Versand per Outlook", "print": "Kein Versand (nur Druck)",
-        "manual": "Manuell als versendet bestätigt", "dms": "Übergabe über DMS",
+        "direct": "Per E-Mail versendet", "outlook": "Versand per Outlook", "print": "Kein Versand (nur Druck)",
+        "manual": "Manuell als versendet bestätigt", "dms": "In d.velop archiviert",
     }
     return {
         "item": item,
@@ -12780,6 +12785,11 @@ def save_company_code_invoice_form(
             item.tenant_billing_recipient_email = validate_debug_email_address(email) or None
         except ValueError as exc:
             raise ValueError("Bitte eine gültige E-Mail-Adresse für den Rechnungseingang eingeben.") from exc
+
+    if "invoice_delivery_recipients" in request.form:
+        from .invoice_delivery import normalize_invoice_delivery_recipients
+
+        item.invoice_delivery_recipients = normalize_invoice_delivery_recipients(request.form["invoice_delivery_recipients"])
 
     item.document_creation_disabled = "document_creation_disabled" in request.form
     item.invoice_number_mask = (

@@ -131,6 +131,7 @@ def dispatch_options(user):
     except ValueError:
         signer_linked = False
     return {
+        "archive_available": bool(enabled),
         "postal_property": config["postal_property"],
         "portal_property": config["portal_property"],
         "postal_default": config["postal_default"],
@@ -180,36 +181,40 @@ def queue_invoice_dispatch(invoice, content, mode, channel, user):
         snapshot = profile_snapshot(document_type)
     except DmsError as exc:
         raise ValueError(str(exc)) from exc
-    config = dispatch_settings()
-    property_id = config[f"{channel}_property"]
-    field_ids = {
-        field["id"] for field in snapshot["schema"]["fields"]
-        if field["dataType"] == "STRING" and not field.get("isMultiValue")
-    }
-    reserved_ids = {snapshot["key_property_id"], *snapshot["mappings"]}
-    if not property_id or property_id not in field_ids or property_id in reserved_ids:
-        raise ValueError("Die Versand-Eigenschaft ist für die Dokumentkategorie nicht verfügbar. Bitte die DMS-Zuordnung prüfen.")
-
-    properties = {property_id: "Ja"}
+    properties = {}
     identity = {}
-    if channel == "postal":
-        signer_property = config["signer_property"]
-        if not signer_property or signer_property in reserved_ids or signer_property in {property_id, config["portal_property"]}:
-            raise ValueError("Bitte die Feld-ID für den Poststellenbenutzer unter Archiv/DMS prüfen.")
-        system_user_id = config["system_user_id"]
-        if not PAPERWORK_ID.fullmatch(system_user_id):
-            raise ValueError("Bitte die d.velop-ID des Paperwork-Systembenutzers unter Archiv/DMS eintragen.")
-        marker = resolve_paperwork_signer(user)
-        if user.paperwork_user_id == system_user_id:
-            raise ValueError("Für den Versand über die Poststelle ist ein persönliches Paperwork-Konto erforderlich.")
-        alternate_signer = config["alternate_signer_property"]
-        if alternate_signer and alternate_signer in reserved_ids | {property_id, signer_property, config["portal_property"]}:
-            raise ValueError("Bitte die Feld-ID für die abweichende Unterschrift unter Archiv/DMS prüfen.")
-        if not any("{sig}" in (page.extract_text() or "") for page in PdfReader(BytesIO(content)).pages):
-            raise ValueError("Für die Poststelle fehlt der Signaturanker im Rechnungsanschreiben.")
-        properties[signer_property] = marker
-        identity = {"system_user_id": system_user_id, "alternate_signer_property": alternate_signer}
+    if channel not in {"archive", "postal", "portal"}:
+        raise ValueError("Bitte eine gültige DMS-Aktion auswählen.")
+    property_id = None
+    if channel != "archive":
+        config = dispatch_settings()
+        property_id = config[f"{channel}_property"]
+        field_ids = {
+            field["id"] for field in snapshot["schema"]["fields"]
+            if field["dataType"] == "STRING" and not field.get("isMultiValue")
+        }
+        reserved_ids = {snapshot["key_property_id"], *snapshot["mappings"]}
+        if not property_id or property_id not in field_ids or property_id in reserved_ids:
+            raise ValueError("Die Versand-Eigenschaft ist für die Dokumentkategorie nicht verfügbar. Bitte die DMS-Zuordnung prüfen.")
 
+        properties = {property_id: "Ja"}
+        if channel == "postal":
+            signer_property = config["signer_property"]
+            if not signer_property or signer_property in reserved_ids or signer_property in {property_id, config["portal_property"]}:
+                raise ValueError("Bitte die Feld-ID für den Poststellenbenutzer unter Archiv/DMS prüfen.")
+            system_user_id = config["system_user_id"]
+            if not PAPERWORK_ID.fullmatch(system_user_id):
+                raise ValueError("Bitte die d.velop-ID des Paperwork-Systembenutzers unter Archiv/DMS eintragen.")
+            marker = resolve_paperwork_signer(user)
+            if user.paperwork_user_id == system_user_id:
+                raise ValueError("Für den Versand über die Poststelle ist ein persönliches Paperwork-Konto erforderlich.")
+            alternate_signer = config["alternate_signer_property"]
+            if alternate_signer and alternate_signer in reserved_ids | {property_id, signer_property, config["portal_property"]}:
+                raise ValueError("Bitte die Feld-ID für die abweichende Unterschrift unter Archiv/DMS prüfen.")
+            if not any("{sig}" in (page.extract_text() or "") for page in PdfReader(BytesIO(content)).pages):
+                raise ValueError("Für die Poststelle fehlt der Signaturanker im Rechnungsanschreiben.")
+            properties[signer_property] = marker
+            identity = {"system_user_id": system_user_id, "alternate_signer_property": alternate_signer}
     try:
         document = register_generated_pdf(
             document_type, "invoice", invoice.id, Path(invoice.document_filename).name, content,

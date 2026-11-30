@@ -550,6 +550,11 @@ def create_invoice_with_work_reports_pdf(
             "festgeschrieben."
         )
 
+    if invoice.delivery_without_attachments:
+        from .invoice_delivery import final_invoice_pdf
+
+        return BytesIO(final_invoice_pdf(invoice, include_attachments=False))
+
     groups = invoice_work_report_groups(
         invoice,
         scope,
