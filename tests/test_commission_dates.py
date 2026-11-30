@@ -95,6 +95,97 @@ class CommissionDateTests(unittest.TestCase):
         actual = commission.status_changed_at
         self.assertEqual(actual.replace(tzinfo=timezone.utc) if actual else None, expected)
 
+    def creation_batch(self):
+        pending = self.commission(erp_id=None, erp_idnum=None, local_status="recorded", status_id=None, status_code=None)
+        next_commission = self.commission(erp_id=200)
+        creation = self.outbox.enqueue_erp_operation(pending, self.models.ErpOperationType.CREATE_COMMISSION, "create-conflict")
+        following = self.outbox.enqueue_erp_operation(next_commission, self.models.ErpOperationType.ACCEPT_COMMISSION, "after-conflict")
+        self.db.session.commit()
+        service = Mock()
+        service.create_commission_waiting_for_acceptance.return_value = types.SimpleNamespace(
+            data={"Id": 52151, "IdNum": "01-2026-10826-03"},
+        )
+        return pending, creation, following, service
+
+    def assert_creation_failed_and_worker_continued(self, pending, creation, following):
+        self.assertTrue(self.db.session.is_active)
+        self.assertIsNone(pending.erp_id)
+        self.assertEqual(pending.local_status, "recorded")
+        self.assertEqual(pending.erp_sync_state, "failed")
+        self.assertEqual(creation.state, "failed")
+        self.assertIsNone(creation.locked_at)
+        self.assertNotIn("This Session's transaction has been rolled back", creation.last_error)
+        self.assertEqual(following.state, "succeeded")
+
+    def test_creation_identity_conflict_preserves_both_orders_and_continues_the_outbox(self):
+        existing = self.commission(erp_id=52151, title="Bereits zugeordneter Auftrag")
+        pending, creation, following, service = self.creation_batch()
+        with patch.object(self.outbox, "WowiportService", return_value=service), patch.object(self.outbox, "audit"):
+            with patch.object(self.outbox, "sync_commission_documents") as documents:
+                with self.assertLogs(self.app.logger, level="ERROR"):
+                    self.assertEqual(self.outbox.process_outbox_batch(2), 2)
+        self.assert_creation_failed_and_worker_continued(pending, creation, following)
+        self.assertIn("Wowiport-ID 52151", creation.last_error)
+        self.assertIn(f"lokalen Auftrag {existing.id}", creation.last_error)
+        self.assertEqual(existing.erp_id, 52151)
+        self.assertEqual(existing.title, "Bereits zugeordneter Auftrag")
+        documents.assert_not_called()
+        service.mark_commission_accepted.assert_called_once_with(200)
+
+    def test_identity_conflict_during_flush_keeps_the_original_error_and_skips_documents(self):
+        pending, creation, following, service = self.creation_batch()
+        session = self.db.session()
+        injected = False
+
+        def inject_conflict(session, flush_context, instances):
+            nonlocal injected
+            if not injected and pending.erp_id == 52151:
+                injected = True
+                session.add(self.models.Commission(erp_id=52151))
+
+        event.listen(session, "before_flush", inject_conflict)
+        self.addCleanup(event.remove, session, "before_flush", inject_conflict)
+        with patch.object(self.outbox, "WowiportService", return_value=service), patch.object(self.outbox, "audit"):
+            with patch.object(self.outbox, "sync_commission_documents") as documents:
+                with self.assertLogs(self.app.logger, level="ERROR"):
+                    self.assertEqual(self.outbox.process_outbox_batch(2), 2)
+        self.assertTrue(injected)
+        self.assert_creation_failed_and_worker_continued(pending, creation, following)
+        self.assertIn("UNIQUE constraint failed", creation.last_error)
+        self.assertIsNone(self.models.Commission.query.filter_by(erp_id=52151).one_or_none())
+        documents.assert_not_called()
+
+    def test_document_flush_failure_rolls_back_before_continuing_the_outbox(self):
+        pending, creation, following, service = self.creation_batch()
+
+        def fail_documents(**kwargs):
+            self.db.session.add(self.models.Commission(erp_id=52151))
+            self.db.session.flush()
+
+        with patch.object(self.outbox, "WowiportService", return_value=service), patch.object(self.outbox, "audit"):
+            with patch.object(self.outbox, "sync_commission_documents", side_effect=fail_documents):
+                with self.assertLogs(self.app.logger, level="ERROR"):
+                    self.assertEqual(self.outbox.process_outbox_batch(2), 2)
+        self.assert_creation_failed_and_worker_continued(pending, creation, following)
+        self.assertIn("UNIQUE constraint failed", creation.last_error)
+        self.assertIsNone(pending.document_sync_error)
+
+    def test_document_api_failure_and_retry_of_the_same_identity_keep_the_order_link(self):
+        pending, creation, following, service = self.creation_batch()
+        pending.erp_id = 52151
+        pending.erp_idnum = "01-2026-10826-03"
+        self.db.session.commit()
+        with patch.object(self.outbox, "WowiportService", return_value=service), patch.object(self.outbox, "audit"):
+            with patch.object(self.outbox, "sync_commission_documents", side_effect=RuntimeError("Dokumentabruf fehlgeschlagen")):
+                with self.assertLogs(self.app.logger, level="ERROR"):
+                    self.assertEqual(self.outbox.process_outbox_batch(2), 2)
+        self.assertEqual(creation.state, "succeeded")
+        self.assertEqual(following.state, "succeeded")
+        self.assertEqual(pending.erp_id, 52151)
+        self.assertEqual(pending.local_status, "waiting_for_acceptance")
+        self.assertEqual(pending.document_sync_error, "Dokumentabruf fehlgeschlagen")
+        self.assertTrue(self.db.session.is_active)
+
     def test_context_and_location_database_errors_reach_the_transaction_owner(self):
         commission = self.commission()
         error = OperationalError("UPDATE wowi_use_unit", {}, Exception(1205, "Lock wait timeout exceeded"))
