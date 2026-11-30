@@ -1166,4 +1166,3 @@ def archive_new_document(document, client, path):
         str(path), category_id=snapshot["category_id"],
         properties=upload_properties(document, client),
     ) or "")
-
