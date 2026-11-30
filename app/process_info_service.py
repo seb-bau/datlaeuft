@@ -884,6 +884,7 @@ def unread_count_for_user(
             .crafts_process_erp_id
             .is_not(None),
             Commission.deleted_at.is_(None),
+            Commission.approval_state != "pending",
             Commission.local_status
             != CommissionLocalStatus
             .DELETED.value,
@@ -940,6 +941,7 @@ def unread_summary_for_user(
         .crafts_process_erp_id
         .is_not(None),
         Commission.deleted_at.is_(None),
+        Commission.approval_state != "pending",
         Commission.local_status
         != CommissionLocalStatus.DELETED.value,
     ).all()
