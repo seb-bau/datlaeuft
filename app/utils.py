@@ -10,6 +10,17 @@ import pycountry
 from flask import request, url_for
 
 
+def former_tenant_cutoff(today: date) -> date:
+    try:
+        return today.replace(year=today.year - 1)
+    except ValueError:
+        return today.replace(year=today.year - 1, day=28)
+
+
+def is_recent_former_tenant(end_date: date | None, today: date) -> bool:
+    return end_date is not None and former_tenant_cutoff(today) < end_date < today
+
+
 def contractor_valid_on(contractor: Any, on_date: date) -> bool:
     for names, is_start in (
         (("contractual_use_valid_from", "contractual_use_from", "valid_from"), True),

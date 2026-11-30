@@ -2256,6 +2256,7 @@ class WowiportService:
         license_agreement_id: int,
         *,
         on_date: date | None = None,
+        allow_former: bool = False,
     ) -> list[dict[str, Any]]:
         contractors = self.client.get_contractors(
             license_agreement_id=(
@@ -2277,7 +2278,7 @@ class WowiportService:
         for contractor in contractors:
             start = _contact_date(_attr(contractor, "start_contract"))
             end = _contact_date(_attr(contractor, "end_of_contract"))
-            reference_date = on_date or max(today, start or today)
+            reference_date = on_date or (end if allow_former and end is not None and end < today else max(today, start or today))
             if (
                 _as_int(_attr(contractor, "license_agreement_id")) not in (None, license_agreement_id)
                 or (start is not None and start > reference_date)

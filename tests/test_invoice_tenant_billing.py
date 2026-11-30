@@ -37,6 +37,7 @@ class InvoiceTenantBillingTests(unittest.TestCase):
     def setUpClass(cls):
         fixtures.InvoiceDeliveryTests.setUpClass.__func__(cls)
         cls.tables.append(cls.models.InvoiceBillingRule.__table__)
+        cls.tables.append(cls.models.TicketCraftFallback.__table__)
         for name in ("invoice_correspondence", "tenant_charge_letter", "commission_tenant_charge", "commission_followup"):
             sys.modules.pop(cls.package_name + "." + name, None)
         guard = sys.modules[cls.package_name + ".auth"].invoice_required
@@ -516,6 +517,34 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         for query in ("MV-COMMON", "SEARCH"):
             self.assertEqual(self.admin.invoice_contract_results(query, former_tenants=True), [])
 
+    def test_new_former_invoice_rejects_a_contract_at_the_year_boundary_even_with_a_stale_active_flag(self):
+        directory = sys.modules[self.package_name + ".object_directory"]
+        self.agreement.end_date = directory.former_tenant_cutoff(directory.directory_today())
+        self.agreement.active = True
+        self.db.session.commit()
+        self.assertEqual(self.admin.invoice_contract_results(self.agreement.id_num, former_tenants=True), [])
+        response = self.client.post("/admin/invoices/new", data={
+            "mode": "agreement", "agreement_id": self.agreement.erp_id,
+            "person_id": self.party["person_id"], "former_tenants": "1",
+        })
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(self.models.Invoice.query.count(), 0)
+        self.remote.get_invoice_recipient_candidates.assert_not_called()
+        with self.client.session_transaction() as session:
+            self.assertTrue(any("vor mindestens einem Jahr" in message for category, message in session.get("_flashes", [])))
+
+    def test_an_existing_invoice_can_reload_its_bound_former_contract_after_the_year_has_passed(self):
+        invoice = self.create_former_invoice()
+        directory = sys.modules[self.package_name + ".object_directory"]
+        self.agreement.end_date = directory.former_tenant_cutoff(directory.directory_today()) - timedelta(days=1)
+        self.db.session.commit()
+        url = f"/admin/invoices/{invoice.id}"
+        response = self.client.get(url + "/recipient-candidates", query_string={"license_agreement_id": self.agreement.erp_id})
+        self.assertEqual(response.status_code, 200, response.data[:350])
+        self.remote.get_invoice_recipient_candidates.assert_called_with(self.agreement.erp_id, on_date=self.agreement.end_date)
+        response = self.client.get(url + "/recipients/search", query_string={"q": self.agreement.id_num})
+        self.assertEqual([item["license_agreement"]["erp_id"] for item in response.json["items"]], [self.agreement.erp_id])
+
     def test_inactive_issuer_and_foreign_person_are_rejected(self):
         for person_id, blocked in ((123, False), (self.party["person_id"], True)):
             with self.subTest(person_id=person_id, blocked=blocked):
@@ -695,15 +724,18 @@ class InvoiceTenantBillingTests(unittest.TestCase):
             9000: {"number": "MV-ALT", "start": date(2024, 1, 1), "end": date(2026, 10, 31)},
             self.agreement.erp_id: {"number": self.agreement.id_num, "start": self.agreement.start_date, "end": None},
             9002: {"number": "MV-KUENFTIG", "start": date(2027, 1, 1), "end": None},
+            9003: {"number": "MV-ZU-ALT", "start": date(2020, 1, 1), "end": date(2021, 1, 31)},
         }
         self.remote.get_tenant_charge_agreements.side_effect = lambda unit_id, agreement_id=None: {
             key: value for key, value in agreements.items()
             if unit_id == self.unit.erp_id and (agreement_id is None or agreement_id == key)
         }
-        self.remote.get_invoice_recipient_candidates.side_effect = {
+        recipients = {
             9000: [former], self.agreement.erp_id: [self.party],
             9002: [{**self.party, "person_id": 8102, "name": "Künftiger Mieter"}],
-        }.get
+            9003: [{**self.party, "person_id": 8103, "name": "Zu alter Vertrag"}],
+        }
+        self.remote.get_invoice_recipient_candidates.side_effect = lambda agreement_id, **options: recipients.get(agreement_id, [])
         self.start_patch(patch.object(
             sys.modules[self.package_name + ".wowiport"], "WowiportService", return_value=self.remote,
         ))
@@ -721,6 +753,9 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertTrue(response.json["current_available"])
         self.assertEqual([item["value"] for item in response.json["items"] if item["suggested"]], ["9000:8101"])
         self.assertTrue(any("Künftiger Mieter" in item["label"] for item in response.json["items"]))
+        self.assertFalse(any(item["value"].startswith("9003:") for item in response.json["items"]))
+        former_calls = [call for call in self.remote.get_invoice_recipient_candidates.call_args_list if call.args == (9000,)]
+        self.assertEqual(former_calls[-1].kwargs, {"on_date": date(2026, 10, 31)})
         self.assertTrue(all("street" not in item for item in response.json["items"]))
 
         commission = self.post_order(self.form((), tenant_charge_current="on", notify_tenants="true"))
@@ -761,6 +796,55 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertEqual(letter.tenant_letter_recipients(invoice, self.remote)[0]["name"], former["name"])
         self.client.post(review_url, data={"tenant_charge_recipient": "current"})
         self.assertEqual(commission.tenant_charge_target["person_id"], former["person_id"])
+
+    def test_a_new_tenant_charge_rejects_a_contract_ended_more_than_a_year_ago(self):
+        self.configure_tenant_charge_contracts()
+        directory = sys.modules[self.package_name + ".object_directory"]
+        fetch_agreements = self.remote.get_tenant_charge_agreements.side_effect
+        for end_date in (date(2021, 1, 31), directory.former_tenant_cutoff(directory.directory_today())):
+            with self.subTest(end_date=end_date):
+                def agreements(unit_id, agreement_id=None):
+                    result = fetch_agreements(unit_id, agreement_id=agreement_id)
+                    if 9003 in result:
+                        result[9003] = {**result[9003], "end": end_date}
+                    return result
+                self.remote.get_tenant_charge_agreements.side_effect = agreements
+                choices = self.client.get("/admin/commission-objects/tenant-charge-recipients", query_string={
+                    "object_type": "license_agreement", "object_id": self.agreement.id, "commission_type_id": 100,
+                })
+                self.assertEqual(choices.status_code, 200)
+                self.assertFalse(any(item["value"].startswith("9003:") for item in choices.json["items"]))
+                response = self.client.post("/admin/commissions/new", data=self.form((), tenant_charge_recipient="9003:8103"))
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(self.models.Commission.query.count(), 0)
+        self.assertFalse(any(call.args == (9003,) for call in self.remote.get_invoice_recipient_candidates.call_args_list))
+
+    def test_a_saved_tenant_charge_can_be_invoiced_after_its_former_contract_ages_out(self):
+        self.configure_tenant_charge_contracts()
+        commission = self.post_order(self.form((), tenant_charge_recipient="9000:8101"))
+        fetch_agreements = self.remote.get_tenant_charge_agreements.side_effect
+        def agreements(unit_id, agreement_id=None):
+            result = fetch_agreements(unit_id, agreement_id=agreement_id)
+            if 9000 in result:
+                result[9000] = {**result[9000], "end": date(2021, 1, 31)}
+            return result
+        self.remote.get_tenant_charge_agreements.side_effect = agreements
+        commission.local_status = "tenant_charge_review"
+        self.db.session.commit()
+        invoice = self.invoice_service.create_commission_invoice_draft([commission], self.creator)
+        self.assertEqual(invoice.tenant_billing_reference["person_erp_id"], 8101)
+        self.remote.get_invoice_recipient_candidates.assert_called_with(9000, on_date=date(2021, 1, 31))
+
+    def test_commission_form_defaults_to_the_commissioned_tenant_and_preserves_a_posted_former_choice(self):
+        self.configure_tenant_charge_contracts()
+        response = self.client.get("/admin/commissions/new")
+        self.assertEqual(response.status_code, 200)
+        checkbox = etree.HTML(response.data).xpath("//input[@id='tenantChargeCurrent']")[0]
+        self.assertIn("checked", checkbox.attrib)
+        response = self.client.post("/admin/commissions/new", data={"tenant_charge_recipient": "9000:8101"})
+        self.assertEqual(response.status_code, 200)
+        checkbox = etree.HTML(response.data).xpath("//input[@id='tenantChargeCurrent']")[0]
+        self.assertNotIn("checked", checkbox.attrib)
 
     def test_offer_keeps_quoted_positions_when_tenant_charge_waits_for_office_review(self):
         former = self.configure_tenant_charge_contracts()

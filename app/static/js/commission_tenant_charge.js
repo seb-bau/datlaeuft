@@ -12,6 +12,7 @@
     let objectKey = "";
     let requestKey = "";
     let selected = fields.dataset.selection;
+    let preferCurrent = current.checked;
     let activeRequest = null;
 
     function updateSelection() {
@@ -23,7 +24,8 @@
         const enabled = orderType.selectedOptions[0]?.dataset.tenantCharge === "true";
         const key = `${objectType.value}:${objectId.value}`;
         if (objectKey && key !== objectKey) {
-            current.checked = false;
+            current.checked = true;
+            preferCurrent = true;
             selected = "";
         }
         objectKey = key;
@@ -59,6 +61,7 @@
             if (!response.ok) throw new Error(payload.message || "Die Mietverträge konnten nicht geladen werden.");
             current.disabled = !payload.current_available;
             if (current.disabled) current.checked = false;
+            else if (preferCurrent) current.checked = true;
             for (const item of payload.items) {
                 const label = item.suggested ? `${item.label} · Vorschlag Vormieter` : item.label;
                 recipient.add(new Option(label, item.value));
@@ -77,9 +80,13 @@
     document.getElementById("objectSummary").addEventListener("commission-object-selected", refresh);
     current.addEventListener("change", () => {
         updateSelection();
+        preferCurrent = current.checked;
         selected = recipient.value;
     });
-    recipient.addEventListener("change", () => { selected = recipient.value; });
+    recipient.addEventListener("change", () => {
+        selected = recipient.value;
+        preferCurrent = false;
+    });
     retry.addEventListener("click", () => {
         requestKey = "";
         refresh();

@@ -8,6 +8,7 @@ from flask import current_app
 from .models import Commission, WowiUseUnit
 from .object_directory import directory_today, get_commission_object_choice
 from .tenant_billing import TenantBillingAgreement, agreement_company_code, choose_contract_recipient, contract_recipients
+from .utils import former_tenant_cutoff
 
 
 def tenant_charge_object_choices(service, object_type, object_id, commission_type_id):
@@ -26,6 +27,9 @@ def tenant_charge_choices(service, use_unit_id, current_agreement_id=None):
     if not use_unit_id:
         raise ValueError("Bitte eine Wohnung oder einen Mietvertrag auswählen.")
     agreements = service.get_tenant_charge_agreements(use_unit_id)
+    today = directory_today()
+    cutoff = former_tenant_cutoff(today)
+    agreements = {agreement_id: entry for agreement_id, entry in agreements.items() if entry["end"] is None or entry["end"] > cutoff}
     reference_date = (agreements.get(current_agreement_id) or {}).get("start") or directory_today()
     previous = {
         agreement_id: entry["end"] for agreement_id, entry in agreements.items()
@@ -38,7 +42,8 @@ def tenant_charge_choices(service, use_unit_id, current_agreement_id=None):
     for agreement_id, entry in sorted(
         agreements.items(), key=lambda pair: (pair[1]["start"] or date.min, pair[0]), reverse=True,
     ):
-        recipients = {person["person_id"]: person["name"] for person in contract_recipients(service, agreement_id)}
+        on_date = entry["end"] if entry["end"] is not None and entry["end"] < today else max(today, entry["start"] or today)
+        recipients = {person["person_id"]: person["name"] for person in contract_recipients(service, agreement_id, on_date=on_date)}
         if agreement_id == current_agreement_id:
             current_available = len(recipients) == 1
         for person_id, name in recipients.items():
@@ -52,7 +57,7 @@ def tenant_charge_choices(service, use_unit_id, current_agreement_id=None):
     return {"current_available": current_available, "items": items}
 
 
-def resolve_tenant_charge_target(service, use_unit_id, current_agreement_id, selection):
+def resolve_tenant_charge_target(service, use_unit_id, current_agreement_id, selection, *, allow_existing_former=False):
     if not use_unit_id:
         raise ValueError("Bitte für die Mieterbelastung eine Wohnung oder einen Mietvertrag auswählen.")
     if selection == "current" and current_agreement_id:
@@ -64,7 +69,11 @@ def resolve_tenant_charge_target(service, use_unit_id, current_agreement_id, sel
     agreement = service.get_tenant_charge_agreements(use_unit_id, agreement_id=agreement_id).get(agreement_id)
     if agreement is None:
         raise ValueError("Der Mietvertrag für die Belastung gehört nicht zur ausgewählten Wohnung oder ist nicht verfügbar.")
-    recipients = {person["person_id"]: person for person in contract_recipients(service, agreement_id)}
+    today = directory_today()
+    if not allow_existing_former and agreement["end"] is not None and agreement["end"] <= former_tenant_cutoff(today):
+        raise ValueError("Der ehemalige Mietvertrag wurde vor mindestens einem Jahr beendet und kann nicht neu ausgewählt werden.")
+    on_date = agreement["end"] if agreement["end"] is not None and agreement["end"] < today else max(today, agreement["start"] or today)
+    recipients = {person["person_id"]: person for person in contract_recipients(service, agreement_id, on_date=on_date)}
     recipient = choose_contract_recipient(list(recipients.values()), person_id)
     return {
         "agreement_id": agreement_id,
@@ -85,6 +94,7 @@ def tenant_charge_invoice_recipient(commission):
         verified, recipient = resolve_tenant_charge_target(
             WowiportService(), use_unit.erp_id, commission.license_agreement_id,
             f"{target['agreement_id']}:{target['person_id']}",
+            allow_existing_former=True,
         )
     except ValueError:
         raise

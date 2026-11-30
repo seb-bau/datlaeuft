@@ -567,14 +567,15 @@ class CommissionObjectLevelTests(unittest.TestCase):
         self.assertEqual(self.economic.name, "COMMON Siedlung")
         self.assertTrue(self.agreement.active)
 
-    def test_former_invoice_search_keeps_contracts_from_multiple_years(self):
+    def test_former_invoice_import_keeps_only_contracts_ended_less_than_one_year_ago(self):
         rows = self.object_sync_rows()
         rows["RentAccounting/LicenseAgreements"] = []
         rows["RentAccountingPersonDetails/Contractors"] = []
         expected = []
-        for index, end_date in enumerate(("2026-10-31", "2026-09-30", "2026-01-31", "2025-10-31", "2020-12-31")):
+        for index, end_date in enumerate(("2026-10-31", "2026-09-30", "2026-01-31", "2025-11-14", "2025-11-13", "2025-10-31", "2020-12-31")):
             agreement_id = 4004 + index
-            expected.append(agreement_id)
+            if index < 4:
+                expected.append(agreement_id)
             rows["RentAccounting/LicenseAgreements"].append({
                 "Id": agreement_id, "IdNum": f"MV-PAST-{index}", "UseUnit": {"Id": 3003}, "EndOfContract": end_date,
             })
@@ -590,6 +591,30 @@ class CommissionObjectLevelTests(unittest.TestCase):
         former = self.directory.search_invoice_contracts("Ehemaliger COMMON", [77], former_tenants=True)
         self.assertEqual([item["license_agreement"]["erp_id"] for item in former], expected)
         self.assertEqual(self.directory.search_invoice_contracts("MV-PAST", [77]), [])
+        self.assertEqual(self.models.WowiLicenseAgreement.query.count(), 4)
+        self.assertEqual(self.models.WowiContractor.query.count(), 4)
+
+    def test_old_imported_contracts_are_preserved_but_not_refreshed_or_offered_again(self):
+        self.tenant.display_name = "Historischer Name"
+        self.db.session.commit()
+        rows = self.object_sync_rows()
+        rows["RentAccounting/LicenseAgreements"][0]["EndOfContract"] = "2024-12-31"
+        rows["RentAccountingPersonDetails/Contractors"][0]["Name"] = "Nicht erneut übernehmen"
+        service = Mock()
+        service.read_all_rows.side_effect = lambda endpoint, parameters: rows.get(endpoint, [])
+        with patch.object(self.directory, "WowiportService", return_value=service):
+            self.directory.sync_object_directory()
+        self.db.session.commit()
+        self.assertIsNotNone(self.db.session.get(self.models.WowiLicenseAgreement, self.agreement.id))
+        self.assertFalse(self.agreement.active)
+        self.assertEqual(self.agreement.end_date, date(2024, 12, 31))
+        self.assertFalse(self.tenant.active)
+        self.assertEqual(self.tenant.display_name, "Historischer Name")
+        self.assertEqual(self.directory.search_invoice_contracts("MV-COMMON", [77], former_tenants=True), [])
+
+    def test_former_contract_cutoff_uses_a_calendar_year_including_leap_days(self):
+        self.assertEqual(self.directory.former_tenant_cutoff(date(2024, 2, 29)), date(2023, 2, 28))
+        self.assertEqual(self.directory.former_tenant_cutoff(date(2025, 2, 28)), date(2024, 2, 28))
 
     def test_unchanged_use_unit_refresh_does_not_update_the_directory(self):
         previous_sync = datetime(2026, 10, 1)
