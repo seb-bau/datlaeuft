@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from .models import (
     Invoice, InvoiceRecipientType, WowiCompanyCode, WowiEconomicUnit, WowiLicenseAgreement, WowiUseUnit,
 )
+from .utils import contractor_valid_on
 
 
 @dataclass(frozen=True)
@@ -63,8 +64,19 @@ def tenant_billing_issuer(company: WowiCompanyCode, *, existing_issuer_id: int |
 
 
 def contract_recipients(service, agreement_id: int) -> list[dict]:
+    from .object_directory import directory_today
+
+    today = directory_today()
+    agreement = WowiLicenseAgreement.query.filter_by(erp_id=agreement_id).one_or_none()
+    reference_date = today
+    if agreement is not None:
+        if agreement.end_date is not None and agreement.end_date < today:
+            reference_date = agreement.end_date
+        elif agreement.start_date is not None and agreement.start_date > today:
+            reference_date = agreement.start_date
+    options = {"on_date": reference_date} if reference_date != today else {}
     return [
-        candidate for candidate in service.get_invoice_recipient_candidates(agreement_id)
+        candidate for candidate in service.get_invoice_recipient_candidates(agreement_id, **options)
         if candidate.get("person_id") and str(candidate.get("name") or "").strip()
     ]
 
@@ -102,9 +114,16 @@ def apply_tenant_billing(
 ) -> None:
     tenant_name = candidate.get("name")
     if not tenant_name:
+        from .object_directory import directory_today
+
+        reference_date = max(directory_today(), getattr(agreement, "start_date", None) or directory_today())
+        end_date = getattr(agreement, "end_date", None)
+        former = end_date is not None and end_date < directory_today()
+        if former:
+            reference_date = end_date
         tenant_name = ", ".join(dict.fromkeys(
             contractor.display_name for contractor in getattr(agreement, "contractors", ())
-            if contractor.active and contractor.display_name
+            if (former or contractor.active) and contractor.display_name and contractor_valid_on(contractor, reference_date)
         ))
     unit = agreement.use_unit
     building = unit.building

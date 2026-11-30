@@ -8,10 +8,11 @@ from typing import Any, Iterable
 from zoneinfo import ZoneInfo
 from flask import current_app
 from sqlalchemy import and_, case, func, or_
-from sqlalchemy.orm import joinedload, selectinload
+from sqlalchemy.orm import joinedload, load_only, selectinload
 
 from .extensions import db
 from .models import (
+    Commission,
     CraftActivity,
     CraftActivityDepartmentMapping,
     TimeTaskTemplate,
@@ -30,6 +31,7 @@ from .models import (
 )
 from .wowiport import WowiportService
 from .blacklist import include_blacklisted, is_blacklisted
+from .utils import contractor_valid_on
 
 
 @dataclass(frozen=True)
@@ -722,129 +724,8 @@ def sync_object_directory() -> dict[str, int]:
     )
     db.session.flush()
 
-    seen_contractor_keys = set()
-
-    for row in contractor_rows:
-        valid_to = _as_date(_value(
-            row, "ContractualUseValidTo", "contractualUseValidTo", "ContractualUseTo", "contractualUseTo",
-        ))
-        erp_id = _as_int(
-            _value(row, "Id", "id")
-        )
-        agreement_object = _object(
-            row,
-            "LicenseAgreement",
-            "licenseAgreement",
-        )
-        agreement_erp_id = _as_int(
-            _value(
-                agreement_object,
-                "Id",
-                "id",
-            )
-            or _value(
-                row,
-                "LicenseAgreementId",
-                "licenseAgreementId",
-            )
-        )
-
-        if (
-                erp_id is None
-                or agreement_erp_id is None
-        ):
-            continue
-
-        agreement = (
-            WowiLicenseAgreement.query
-            .filter_by(
-                erp_id=agreement_erp_id
-            )
-            .one_or_none()
-        )
-        if agreement is None:
-            continue
-        person = _object(
-            row,
-            "Person",
-            "person",
-        )
-        name = (
-                _person_name(person)
-                or _text(
-            _value(row, "Name", "name")
-        )
-        )
-
-        if name is None:
-            continue
-
-        item = (
-            WowiContractor.query
-            .filter_by(
-                erp_id=erp_id,
-                license_agreement_erp_id=(
-                    agreement_erp_id
-                ),
-            )
-            .one_or_none()
-        )
-
-        if item is None:
-            item = WowiContractor(
-                erp_id=erp_id,
-                license_agreement_erp_id=(
-                    agreement_erp_id
-                ),
-                display_name=name,
-            )
-            db.session.add(item)
-
-        item.license_agreement_erp_id = (
-            agreement_erp_id
-        )
-        item.license_agreement = agreement
-        item.person_erp_id = _as_int(
-            _value(person, "Id", "id")
-            or _value(
-                row,
-                "PersonId",
-                "personId",
-            )
-        )
-        item.display_name = name
-        item.contractual_use_from = _as_date(
-            _value(
-                row,
-                "ContractualUseValidFrom",
-                "contractualUseValidFrom",
-                "ContractualUseFrom",
-                "contractualUseFrom",
-            )
-        )
-        item.contractual_use_to = valid_to
-        item.active = agreement.active and (valid_to is None or valid_to >= today)
-        item.synced_at = synced_at
-
-        seen_contractor_keys.add(
-            (
-                erp_id,
-                agreement_erp_id,
-            )
-        )
-        result["contractors"] += 1
-
-    for item in WowiContractor.query.filter(
-            WowiContractor.active.is_(True)
-    ).all():
-        key = (
-            item.erp_id,
-            item.license_agreement_erp_id,
-        )
-
-        if key not in seen_contractor_keys:
-            item.active = False
-            item.synced_at = synced_at
+    result["contractors"] = _store_contractors(contractor_rows, synced_at, today)
+    result["tenant_names_updated"] = refresh_commission_tenant_names(today=today)
 
     seen_department_ids = set()
     seen_jurisdiction_ids = set()
@@ -1122,6 +1003,77 @@ def sync_object_directory() -> dict[str, int]:
     return result
 
 
+def _store_contractors(rows: list[dict[str, Any]], synced_at: datetime, today: date) -> int:
+    agreements = {item.erp_id: item for item in WowiLicenseAgreement.query.all()}
+    existing = {(item.erp_id, item.license_agreement_erp_id): item for item in WowiContractor.query.all()}
+    seen = set()
+    for row in rows:
+        erp_id = _as_int(_value(row, "Id", "id"))
+        agreement_object = _object(row, "LicenseAgreement", "licenseAgreement")
+        agreement_id = _as_int(_value(agreement_object, "Id", "id") or _value(row, "LicenseAgreementId", "licenseAgreementId"))
+        agreement = agreements.get(agreement_id)
+        name = _person_name(_object(row, "Person", "person")) or _text(_value(row, "Name", "name"))
+        if erp_id is None or agreement is None or name is None:
+            continue
+        key = (erp_id, agreement_id)
+        item = existing.get(key)
+        if item is None:
+            item = WowiContractor(erp_id=erp_id, license_agreement_erp_id=agreement_id, display_name=name)
+            db.session.add(item)
+            existing[key] = item
+        item.license_agreement = agreement
+        item.person_erp_id = _as_int(_value(_object(row, "Person", "person"), "Id", "id") or _value(row, "PersonId", "personId"))
+        item.display_name = name
+        item.contractual_use_from = _as_date(_value(row, "ContractualUseValidFrom", "contractualUseValidFrom", "ContractualUseFrom", "contractualUseFrom"))
+        item.contractual_use_to = _as_date(_value(row, "ContractualUseValidTo", "contractualUseValidTo", "ContractualUseTo", "contractualUseTo"))
+        reference_date = max(today, agreement.start_date or today, item.contractual_use_from or today)
+        item.active = agreement.active and contractor_valid_on(row, reference_date)
+        item.synced_at = synced_at
+        seen.add(key)
+    for key, item in existing.items():
+        if key not in seen and item.active:
+            item.active = False
+            item.synced_at = synced_at
+    return len(seen)
+
+
+def refresh_commission_tenant_names(*, today: date | None = None) -> int:
+    today = today or directory_today()
+    agreements = WowiLicenseAgreement.query.filter(
+        or_(WowiLicenseAgreement.end_date.is_(None), WowiLicenseAgreement.end_date >= today),
+    ).options(selectinload(WowiLicenseAgreement.contractors)).all()
+    names = {}
+    for agreement in agreements:
+        reference_date = max(today, agreement.start_date or today)
+        names[agreement.erp_id] = ", ".join(sorted({
+            item.display_name for item in agreement.contractors
+            if agreement.active and not agreement.is_vacancy and item.active and contractor_valid_on(item, reference_date)
+        })) or None
+    if not names:
+        return 0
+    commissions = Commission.query.options(load_only(
+        Commission.id, Commission.license_agreement_id, Commission.tenant_name,
+    )).filter(Commission.license_agreement_id.in_(names)).all()
+    updated = 0
+    for commission in commissions:
+        name = names[commission.license_agreement_id]
+        if commission.tenant_name != name:
+            commission.tenant_name = name
+            updated += 1
+    return updated
+
+
+@include_blacklisted()
+def sync_contract_partners() -> dict[str, int]:
+    service = WowiportService()
+    rows = service.read_all_rows("RentAccountingPersonDetails/Contractors", {"showNullValues": "true"})
+    _require_rows(rows, "Vertragspartner")
+    today = directory_today()
+    count = _store_contractors(rows, utc_now(), today)
+    updated = refresh_commission_tenant_names(today=today)
+    return {"contractors": count, "tenant_names_updated": updated}
+
+
 @include_blacklisted()
 def sync_responsible_official_directory(
     service: WowiportService,
@@ -1374,7 +1326,7 @@ def resolve_commission_object(
         tenant_names = [
             contractor.display_name
             for contractor in agreement.contractors
-            if contractor.active and (contractor.contractual_use_to is None or contractor.contractual_use_to >= directory_today())
+            if contractor.active and contractor_valid_on(contractor, max(directory_today(), agreement.start_date or directory_today()))
         ]
 
     return CommissionObjectContext(
@@ -1784,6 +1736,11 @@ def _current_contractor_filter(today: date):
     )
 
 
+def _available_contractor_filter(today: date):
+    reference_date = case((WowiLicenseAgreement.start_date > today, WowiLicenseAgreement.start_date), else_=today)
+    return _current_contractor_filter(reference_date)
+
+
 def search_commission_reporters(search_text: str, limit: int = 20) -> list[dict[str, Any]]:
     normalized = " ".join(search_text.split())
     if len(normalized) < 2:
@@ -1911,14 +1868,20 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
     unit_matches = [_unit_search_pattern(pattern) for pattern in patterns]
     today = directory_today()
     agreement_filter = WowiLicenseAgreement.end_date < today if former_tenants else _available_agreement_filter(today)
-    tenant_filter = [] if former_tenants else [
-        WowiContractor.active.is_(True),
-        or_(WowiContractor.contractual_use_to.is_(None), WowiContractor.contractual_use_to >= today),
-    ]
+    selected_former = WowiLicenseAgreement.end_date < today if former_tenants else False
     if current_agreement_id is not None and not former_tenants:
         selected_former = and_(WowiLicenseAgreement.erp_id == current_agreement_id, WowiLicenseAgreement.end_date < today)
         agreement_filter = or_(agreement_filter, selected_former)
-        tenant_filter = [or_(and_(*tenant_filter), selected_former)]
+    reference_date = case(
+        (selected_former, WowiLicenseAgreement.end_date),
+        (WowiLicenseAgreement.start_date > today, WowiLicenseAgreement.start_date),
+        else_=today,
+    )
+    tenant_filter = [
+        or_(WowiContractor.active.is_(True), selected_former),
+        or_(WowiContractor.contractual_use_from.is_(None), WowiContractor.contractual_use_from <= reference_date),
+        or_(WowiContractor.contractual_use_to.is_(None), WowiContractor.contractual_use_to >= reference_date),
+    ]
     tenant_match = WowiLicenseAgreement.contractors.any(and_(
         *tenant_filter,
         *(or_(_search_patterns_filter([pattern], WowiContractor.display_name), unit_match)
@@ -1985,10 +1948,9 @@ def search_commission_objects(
             WowiContractor.query
             .join(WowiLicenseAgreement)
             .filter(
-                WowiContractor.active.is_(True),
+                _available_contractor_filter(today),
                 _available_agreement_filter(today),
                 agreement_house_match,
-                or_(WowiContractor.contractual_use_to.is_(None), WowiContractor.contractual_use_to >= today),
                 and_(*(or_(
                     _search_patterns_filter([pattern], WowiContractor.display_name),
                     WowiLicenseAgreement.use_unit.has(_unit_search_pattern(pattern)),
@@ -2217,14 +2179,12 @@ def search_mobile_commission_objects(search_text: str, limit: int) -> list[dict[
         *(or_(match, "leerstand".startswith(term.casefold())) for term, match in zip(terms, unit_patterns)),
     )
     tenant_match = WowiLicenseAgreement.contractors.any(and_(
-        WowiContractor.active.is_(True),
-        or_(WowiContractor.contractual_use_to.is_(None), WowiContractor.contractual_use_to >= today),
+        _available_contractor_filter(today),
         *(or_(_search_patterns_filter([pattern], WowiContractor.display_name), address_match)
           for pattern, address_match in zip(patterns, unit_patterns)),
     ))
     exact_tenant = WowiLicenseAgreement.contractors.any(and_(
-        WowiContractor.active.is_(True),
-        or_(WowiContractor.contractual_use_to.is_(None), WowiContractor.contractual_use_to >= today),
+        _available_contractor_filter(today),
         func.lower(WowiContractor.display_name) == exact,
     ))
     exact_building_address = or_(func.lower(WowiBuilding.street) == exact, func.lower(WowiBuilding.address) == exact)
@@ -2389,7 +2349,9 @@ def _serialize_choice(
                 contractor.display_name
                 for contractor
                 in agreement.contractors
-                if former_tenants or (contractor.active and (contractor.contractual_use_to is None or contractor.contractual_use_to >= today))
+                if (former_tenants or contractor.active) and contractor_valid_on(
+                    contractor, agreement.end_date if former_tenants else max(today, agreement.start_date or today),
+                )
             ]
             if not agreement.is_vacancy
             else []

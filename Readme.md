@@ -29,6 +29,16 @@ Der Objektabgleich lädt sämtliche Wowiport-Antworten einschließlich Zuständi
 
 Der Auftragsabgleich schreibt unveränderte Nutzungseinheiten nicht allein für einen neuen Sync-Zeitstempel zurück. Datenbankfehler bei Objekt- und Dokumentabrufen brechen die betroffene Auftragsverarbeitung ab, damit die vorhandene Webhook-Fehlerbehandlung die Transaktion zurücksetzt und das Ereignis mit Wartezeit erneut verarbeitet. Der ursprüngliche Datenbankfehler bleibt dabei erhalten.
 
+Bei aktiven Mietverträgen erscheinen nur Vertragspartner, deren persönlicher Nutzungszeitraum am heutigen Tag gültig ist. Bei zukünftigen Verträgen gilt der Vertragsbeginn als Stichtag. Das betrifft Mietersuche, Ticket- und Auftragsanzeige, Kontaktdaten sowie die Auswahl von Rechnungsempfängern. Die ausdrücklich gewählte Vormietersuche verwendet das Vertragsende als Stichtag und nimmt keine bereits vorher ausgeschiedenen Partner auf. Vertrags- und Vertragspartnerabrufe umgehen den HTTP-Zwischenspeicher. Noch offene Mieterbenachrichtigungen prüfen ihre Empfänger vor einem erneuten Versand und entfernen inzwischen ausgeschiedene Personen.
+
+Nach dem Einspielen der Änderung lassen sich die lokalen Vertragspartner und die davon abgeleiteten Mieternamen bereits gespeicherter Aufträge gezielt aktualisieren:
+
+```
+flask datlaeuft-sync-contract-partners
+```
+
+Dieser Befehl lädt die Vertragspartner aus Wowiport vor der Schreibphase und aktualisiert den lokalen Vertragspartnerspiegel sowie die Mieternamen von Aufträgen zu aktuellen und zukünftigen Verträgen. Objektstammdaten, lokale Einstellungen und bestehende Rechnungsdokumente werden dabei nicht geändert. Der reguläre Objektabgleich aktualisiert diese Mieternamen ebenfalls. Bereits gespeicherte App-Daten benötigen anschließend eine erfolgreiche Online-Aktualisierung.
+
 * Cron anlegen auf flask datlaeuft-sync-commissions, z.B.
 ```
 cd /var/projects/wattnu-test && /var/projects/wattnu-test/venv/bin/flask datlaeuft-sync-commissions  >>/var/projects/wattnu-test/logs/datlaeuft-sync-commissions.log 2>&1

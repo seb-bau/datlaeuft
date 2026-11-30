@@ -891,7 +891,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         ))
         self.assertEqual([item["name"] for item in contacts], ["Künftiger Mieter"])
         gateway.client.get_license_agreements.assert_called_once_with(
-            add_args={"licenseAgreementId": 4005}, add_contractors=True, limit=1,
+            add_args={"licenseAgreementId": 4005}, add_contractors=False, limit=1,
         )
 
     def test_contact_resolution_uses_scalar_references_in_the_order_context(self):
@@ -909,7 +909,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         self.assertEqual(context["tenant_name"], "Mieter")
         get_use_unit.assert_called_once_with(3003)
         gateway.client.get_license_agreements.assert_called_once_with(
-            add_args={"licenseAgreementId": 4005}, add_contractors=True, limit=1,
+            add_args={"licenseAgreementId": 4005}, add_contractors=False, limit=1,
         )
 
     def test_contact_resolution_loads_contractors_for_a_contract_found_by_use_unit(self):
@@ -918,7 +918,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         gateway.client.get_contractors.return_value = [self.contact_tenant(50)]
         contacts = gateway.get_commission_contact_items(9200, {"UseUnit": {"Id": 3003}})
         self.assertEqual([item["license_agreement_id"] for item in contacts], [4004])
-        gateway.client.get_contractors.assert_called_once_with(license_agreement_id=4004)
+        gateway.client.get_contractors.assert_called_once_with(license_agreement_id=4004, fetch_all=True)
 
     def test_order_without_contact_references_does_not_search_or_warn(self):
         gateway = self.gateway_with_mocked_client()
@@ -938,7 +938,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         self.assertEqual(contacts, [])
         self.assertIn("no contractors found for commission id 9200, license agreement id 4005", logs.output[0])
         gateway.client.get_license_agreements.assert_called_once_with(
-            add_args={"licenseAgreementId": 4005}, add_contractors=True, limit=1,
+            add_args={"licenseAgreementId": 4005}, add_contractors=False, limit=1,
         )
 
     def test_a_selected_vacancy_or_missing_contract_never_falls_back_to_another_tenant(self):
@@ -953,7 +953,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         gateway.client.get_license_agreements.return_value = []
         self.assertIsNone(gateway._get_license_agreement(license_agreement_id=4006, use_unit_id=3003))
         gateway.client.get_license_agreements.assert_called_once_with(
-            add_args={"licenseAgreementId": 4006}, add_contractors=True, limit=1,
+            add_args={"licenseAgreementId": 4006}, add_contractors=False, limit=1,
         )
 
     def test_erp_process_and_order_receive_the_selected_reference_ids(self):
@@ -1398,7 +1398,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         self.assertEqual(items[0]["license_agreement_id"], 7)
         self.assertEqual(items[0]["contract_start"], start)
         self.assertTrue(items[0]["is_future_contract"])
-        gateway.client.get_license_agreements.assert_called_once_with(add_args={"licenseAgreementId": 7}, add_contractors=True, limit=1)
+        gateway.client.get_license_agreements.assert_called_once_with(add_args={"licenseAgreementId": 7}, add_contractors=False, limit=1)
 
     def test_failed_contact_reads_report_an_error_instead_of_an_empty_success(self):
         commission = self.create_order("building", self.building.id)

@@ -10,7 +10,7 @@ from .entra import import_entra_users
 from .erp_sync import process_due_work, run_worker
 from .extensions import db
 from .location_sync import sync_wowi_buildings
-from .object_directory import sync_object_directory
+from .object_directory import sync_contract_partners, sync_object_directory
 from .models import (
     ErpOutboxOperation,
     Commission,
@@ -427,6 +427,15 @@ def register_cli(app: Flask) -> None:
             f"Geokodiert={result['geocoded']} "
             f"Ohne_Koordinaten={result['without_coordinates']} "
             f"Übersprungen={result['skipped']}"
+        )
+
+    @app.cli.command("datlaeuft-sync-contract-partners")
+    def sync_commission_contract_partners() -> None:
+        result = sync_contract_partners()
+        db.session.commit()
+        click.echo(
+            f"Vertragspartner={result['contractors']} "
+            f"Aktualisierte_Mieternamen={result['tenant_names_updated']}"
         )
 
     @app.cli.command(

@@ -521,6 +521,61 @@ class TenantSmsTests(unittest.TestCase):
         self.assertEqual(item.state, "no_recipients")
         self.sms_sender.assert_not_called()
 
+    def test_an_email_retry_drops_a_departed_partner_without_adding_a_new_recipient(self):
+        commission, _ = self.enqueue()
+        self.mail_sender.side_effect = RuntimeError("SMTP nicht erreichbar")
+        with self.assertLogs(self.app.logger, level="ERROR"):
+            self.mail.process_tenant_notification_batch()
+        item = self.models.CommissionTenantNotification.query.filter_by(commission_id=commission.id).one()
+        self.assertEqual(item.state, "failed")
+        self.assertEqual(item.payload["recipients"], ["tenant@example.invalid"])
+        self.mail_sender.reset_mock()
+        self.mail_sender.side_effect = None
+        self.service.client.get_contractors.return_value = [
+            self.contractor(ContractualUseValidTo="2026-11-12"),
+            self.contractor(email="new@example.invalid"),
+        ]
+        item.available_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+        self.db.session.commit()
+        self.mail.process_tenant_notification_batch()
+        self.assertEqual(item.state, "no_recipients")
+        self.assertEqual(item.payload["recipients"], [])
+        self.mail_sender.assert_not_called()
+
+    def test_partially_delivered_email_does_not_send_the_remaining_copy_to_a_departed_partner(self):
+        commission, _ = self.enqueue()
+        item = self.models.CommissionTenantNotification.query.filter_by(commission_id=commission.id).one()
+        item.payload = {
+            "recipients": ["current@example.invalid", "former@example.invalid"],
+            "delivered": ["current@example.invalid"], "body": "Beauftragung",
+            "subject": "Mieterinformation", "reply_to": "", "tickets": [],
+        }
+        self.service.client.get_contractors.return_value = [
+            self.contractor(email="current@example.invalid"),
+            self.contractor(email="former@example.invalid", ContractualUseValidTo="2026-11-12"),
+        ]
+        self.db.session.commit()
+        self.mail.process_tenant_notification_batch()
+        self.assertEqual(item.state, "sent")
+        self.assertEqual(item.payload["recipients"], ["current@example.invalid"])
+        self.assertEqual(item.payload["delivered"], ["current@example.invalid"])
+        self.assertIsNotNone(item.sent_at)
+        self.mail_sender.assert_not_called()
+
+    def test_a_closed_contract_does_not_receive_new_notifications(self):
+        self.db.session.add(self.models.WowiLicenseAgreement(
+            erp_id=4004, id_num="MV-ENDED", end_date=date(2026, 11, 12), active=False,
+        ))
+        self.db.session.commit()
+        commission, sms = self.enqueue()
+        self.mail.process_tenant_notification_batch()
+        self.sms.process_tenant_sms_notification_batch()
+        mail = self.models.CommissionTenantNotification.query.filter_by(commission_id=commission.id).one()
+        self.assertEqual(mail.state, "no_recipients")
+        self.assertEqual(sms.state, "no_recipients")
+        self.mail_sender.assert_not_called()
+        self.sms_sender.assert_not_called()
+
     def test_simulation_is_not_recorded_as_live_delivery(self):
         commission, item = self.enqueue()
         self.sms_sender.side_effect = lambda *args, **kwargs: self.provider.SmsResult("simulated")

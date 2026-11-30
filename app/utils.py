@@ -1,13 +1,40 @@
 from __future__ import annotations
 
 import gettext
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from zoneinfo import ZoneInfo
 from typing import Any
 from urllib.parse import urlsplit
 
 import pycountry
 from flask import request, url_for
+
+
+def contractor_valid_on(contractor: Any, on_date: date) -> bool:
+    for names, is_start in (
+        (("contractual_use_valid_from", "contractual_use_from", "valid_from"), True),
+        (("contractual_use_valid_to", "contractual_use_to", "valid_to"), False),
+    ):
+        value = None
+        for name in names:
+            if isinstance(contractor, dict):
+                normalized = name.replace("_", "").casefold()
+                value = next((item for key, item in contractor.items() if str(key).replace("_", "").casefold() == normalized), None)
+            else:
+                value = getattr(contractor, name, None)
+            if value not in (None, ""):
+                break
+        if value in (None, ""):
+            continue
+        try:
+            boundary = value.date() if isinstance(value, datetime) else (
+                value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
+            )
+        except (TypeError, ValueError):
+            return False
+        if (is_start and boundary > on_date) or (not is_start and boundary < on_date):
+            return False
+    return True
 
 
 def _list_return_url(endpoint: str, parameter: str) -> str:
