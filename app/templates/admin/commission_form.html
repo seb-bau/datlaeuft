@@ -523,7 +523,7 @@
         <legend class="fs-6 mb-2">Wer soll belastet werden?</legend>
         <label class="form-check mb-2">
           <input class="form-check-input" id="tenantChargeCurrent" name="tenant_charge_current" type="checkbox"
-                 {% if form_values.get('tenant_charge_current') == 'on' %}checked{% endif %}>
+                 {% if form_values.get('tenant_charge_current') == 'on' or (request.method == 'GET' and not form_values.get('tenant_charge_recipient')) %}checked{% endif %}>
           Beauftragten Mieter belasten
         </label>
         <label class="form-label small" for="tenantChargeRecipient">Vertragsnehmer dieser Wohnung</label>

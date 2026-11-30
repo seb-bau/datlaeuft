@@ -96,6 +96,7 @@ class ContractPartnerPrivacyTests(unittest.TestCase):
         service = self.gateway_for(parties, end="2025-12-31")
         self.assertEqual(service.get_invoice_recipient_candidates(4004), [])
         self.assertEqual([item["person_id"] for item in service.get_invoice_recipient_candidates(4004, on_date=date(2025, 12, 31))], [1])
+        self.assertEqual([item["person_id"] for item in service.get_invoice_recipient_candidates(4004, allow_former=True)], [1])
 
     def test_live_searches_and_saved_order_context_use_only_current_partners(self):
         self.tenant.display_name = "Aktuelle Person"

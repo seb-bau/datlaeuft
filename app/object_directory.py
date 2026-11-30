@@ -31,7 +31,7 @@ from .models import (
 )
 from .wowiport import WowiportService
 from .blacklist import include_blacklisted, is_blacklisted
-from .utils import contractor_valid_on
+from .utils import contractor_valid_on, former_tenant_cutoff
 
 
 @dataclass(frozen=True)
@@ -73,6 +73,7 @@ def sync_object_directory() -> dict[str, int]:
     service = WowiportService()
     synced_at = utc_now()
     today = directory_today()
+    former_cutoff = former_tenant_cutoff(today)
     result = {
         "departments": 0,
         "economic_units": 0,
@@ -627,6 +628,7 @@ def sync_object_directory() -> dict[str, int]:
     db.session.flush()
 
     seen_agreement_ids = set()
+    existing_agreements = {item.erp_id: item for item in WowiLicenseAgreement.query.all()}
 
     for row in agreement_rows:
         end_date = _as_date(_value(row, "EndOfContract", "endOfContract", "EndDate", "endDate"))
@@ -635,6 +637,13 @@ def sync_object_directory() -> dict[str, int]:
         )
 
         if erp_id is None:
+            continue
+
+        if end_date is not None and end_date <= former_cutoff:
+            item = existing_agreements.get(erp_id)
+            if item is not None:
+                item.end_date = end_date
+                item.active = False
             continue
 
         use_unit_object = _object(
@@ -674,15 +683,14 @@ def sync_object_directory() -> dict[str, int]:
             "restrictionOfUse",
         )
 
-        item = WowiLicenseAgreement.query.filter_by(
-            erp_id=erp_id
-        ).one_or_none()
+        item = existing_agreements.get(erp_id)
 
         if item is None:
             item = WowiLicenseAgreement(
                 erp_id=erp_id
             )
             db.session.add(item)
+            existing_agreements[erp_id] = item
 
         item.id_num = _text(
             _value(row, "IdNum", "idNum")
@@ -724,7 +732,7 @@ def sync_object_directory() -> dict[str, int]:
     )
     db.session.flush()
 
-    result["contractors"] = _store_contractors(contractor_rows, synced_at, today)
+    result["contractors"] = _store_contractors(contractor_rows, synced_at, today, agreement_ids=seen_agreement_ids)
     result["tenant_names_updated"] = refresh_commission_tenant_names(today=today)
 
     seen_department_ids = set()
@@ -1003,8 +1011,9 @@ def sync_object_directory() -> dict[str, int]:
     return result
 
 
-def _store_contractors(rows: list[dict[str, Any]], synced_at: datetime, today: date) -> int:
-    agreements = {item.erp_id: item for item in WowiLicenseAgreement.query.all()}
+def _store_contractors(rows: list[dict[str, Any]], synced_at: datetime, today: date, *, agreement_ids: set[int] | None = None) -> int:
+    agreements = {item.erp_id: item for item in WowiLicenseAgreement.query.all() if agreement_ids is None or item.erp_id in agreement_ids}
+    former_cutoff = former_tenant_cutoff(today)
     existing = {(item.erp_id, item.license_agreement_erp_id): item for item in WowiContractor.query.all()}
     seen = set()
     for row in rows:
@@ -1014,6 +1023,9 @@ def _store_contractors(rows: list[dict[str, Any]], synced_at: datetime, today: d
         agreement = agreements.get(agreement_id)
         name = _person_name(_object(row, "Person", "person")) or _text(_value(row, "Name", "name"))
         if erp_id is None or agreement is None or name is None:
+            continue
+        end_date = _as_date(_value(row, "EndOfContract", "endOfContract")) or agreement.end_date
+        if end_date is not None and end_date <= former_cutoff:
             continue
         key = (erp_id, agreement_id)
         item = existing.get(key)
@@ -1867,8 +1879,9 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
     patterns = _search_patterns(address_text)
     unit_matches = [_unit_search_pattern(pattern) for pattern in patterns]
     today = directory_today()
-    agreement_filter = WowiLicenseAgreement.end_date < today if former_tenants else _available_agreement_filter(today)
-    selected_former = WowiLicenseAgreement.end_date < today if former_tenants else False
+    former_filter = and_(WowiLicenseAgreement.end_date > former_tenant_cutoff(today), WowiLicenseAgreement.end_date < today)
+    agreement_filter = former_filter if former_tenants else _available_agreement_filter(today)
+    selected_former = former_filter if former_tenants else False
     if current_agreement_id is not None and not former_tenants:
         selected_former = and_(WowiLicenseAgreement.erp_id == current_agreement_id, WowiLicenseAgreement.end_date < today)
         agreement_filter = or_(agreement_filter, selected_former)

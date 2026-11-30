@@ -1,11 +1,12 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import date
 
 from .models import (
     Invoice, InvoiceRecipientType, WowiCompanyCode, WowiEconomicUnit, WowiLicenseAgreement, WowiUseUnit,
 )
-from .utils import contractor_valid_on
+from .utils import contractor_valid_on, is_recent_former_tenant
 
 
 @dataclass(frozen=True)
@@ -15,7 +16,7 @@ class TenantBillingAgreement:
     use_unit: WowiUseUnit
 
 
-def tenant_billing_agreement(agreement_id: int, *, allow_former: bool = False) -> WowiLicenseAgreement:
+def tenant_billing_agreement(agreement_id: int, *, allow_former: bool = False, allow_existing_former: bool = False) -> WowiLicenseAgreement:
     from .object_directory import directory_today
 
     agreement = WowiLicenseAgreement.query.filter_by(
@@ -23,8 +24,12 @@ def tenant_billing_agreement(agreement_id: int, *, allow_former: bool = False) -
     ).one_or_none()
     if agreement is None or agreement.use_unit is None or agreement.use_unit.economic_unit is None:
         raise ValueError("Der ausgewählte Mietvertrag ist nicht verfügbar.")
-    if not agreement.active and not (
-        allow_former and agreement.end_date is not None and agreement.end_date < directory_today()
+    today = directory_today()
+    ended = agreement.end_date is not None and agreement.end_date < today
+    if ended and not allow_existing_former and allow_former and not is_recent_former_tenant(agreement.end_date, today):
+        raise ValueError("Der ehemalige Mietvertrag wurde vor mindestens einem Jahr beendet und kann nicht neu ausgewählt werden.")
+    if (ended or not agreement.active) and not (
+        ended and (allow_existing_former or allow_former and is_recent_former_tenant(agreement.end_date, today))
         and agreement.use_unit.active and agreement.use_unit.economic_unit.active
         and agreement.use_unit.building is not None and agreement.use_unit.building.active
     ):
@@ -63,18 +68,23 @@ def tenant_billing_issuer(company: WowiCompanyCode, *, existing_issuer_id: int |
     return issuer
 
 
-def contract_recipients(service, agreement_id: int) -> list[dict]:
+def contract_recipients(service, agreement_id: int, *, on_date: date | None = None) -> list[dict]:
     from .object_directory import directory_today
 
     today = directory_today()
-    agreement = WowiLicenseAgreement.query.filter_by(erp_id=agreement_id).one_or_none()
-    reference_date = today
-    if agreement is not None:
-        if agreement.end_date is not None and agreement.end_date < today:
-            reference_date = agreement.end_date
-        elif agreement.start_date is not None and agreement.start_date > today:
-            reference_date = agreement.start_date
-    options = {"on_date": reference_date} if reference_date != today else {}
+    reference_date = on_date or today
+    options = {}
+    if on_date is None:
+        agreement = WowiLicenseAgreement.query.filter_by(erp_id=agreement_id).one_or_none()
+        if agreement is None:
+            options["allow_former"] = True
+        else:
+            if agreement.end_date is not None and agreement.end_date < today:
+                reference_date = agreement.end_date
+            elif agreement.start_date is not None and agreement.start_date > today:
+                reference_date = agreement.start_date
+    if reference_date != today:
+        options["on_date"] = reference_date
     return [
         candidate for candidate in service.get_invoice_recipient_candidates(agreement_id, **options)
         if candidate.get("person_id") and str(candidate.get("name") or "").strip()

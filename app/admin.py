@@ -8200,7 +8200,7 @@ def invoice_recipient_candidates(
     try:
         license_agreement_id = required_form_int(request.args.get("license_agreement_id"), "Vertrag")
         agreement = tenant_billing_agreement(
-            license_agreement_id, allow_former=license_agreement_id == invoice.billing_contract_erp_id,
+            license_agreement_id, allow_existing_former=license_agreement_id == invoice.billing_contract_erp_id,
         )
         company, issuer = invoice_agreement_companies(agreement, invoice)
     except ValueError as exc:
@@ -8733,7 +8733,7 @@ def save_invoice_draft_form(item: Invoice) -> None:
     if agreement_id is not None:
         if not item.can_edit_agreement:
             raise ValueError("Der Mietvertrag kann nur in einem Rechnungsentwurf geändert werden.")
-        agreement = tenant_billing_agreement(agreement_id, allow_former=agreement_id == item.billing_contract_erp_id)
+        agreement = tenant_billing_agreement(agreement_id, allow_existing_former=agreement_id == item.billing_contract_erp_id)
         person_id = optional_form_int(request.form.get("pending_agreement_person_id"), "Vertragspartner")
         recipient = choose_contract_recipient(invoice_contract_recipients(agreement_id), person_id)
         assign_invoice_agreement(item, agreement, recipient)
