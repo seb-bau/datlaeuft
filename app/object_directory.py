@@ -95,6 +95,41 @@ def sync_object_directory() -> dict[str, int]:
         "Wirtschaftseinheiten",
     )
 
+    building_rows = service.read_all_rows(
+        "CommercialInventory/BuildingLands",
+        {
+            "buildingLandType": "Building",
+            "showNullValues": "true",
+        },
+    )
+    _require_rows(building_rows, "Gebäude")
+    use_unit_rows = service.read_all_rows(
+        "CommercialInventory/UseUnits",
+        {"showNullValues": "true"},
+    )
+    _require_rows(use_unit_rows, "Nutzungseinheiten")
+    agreement_rows = service.read_all_rows(
+        "RentAccounting/LicenseAgreements",
+        {"showNullValues": "true"},
+    )
+    contractor_rows = service.read_all_rows(
+        "RentAccountingPersonDetails/Contractors",
+        {"showNullValues": "true"},
+    )
+    jurisdiction_rows = {}
+    for row in economic_rows:
+        erp_id = _as_int(_value(row, "Id", "id"))
+        if erp_id is not None and erp_id not in jurisdiction_rows:
+            jurisdiction_rows[erp_id] = service.read_all_rows(
+                "CommercialInventory/EconomicUnit/Jurisdiction",
+                {"economicUnitId": erp_id, "showNullValues": "true"},
+            )
+    official_rows = service.read_all_rows(
+        "CommercialInventory/ResponsibleOfficial",
+        {"showNullValues": "true"},
+    )
+    _require_rows(official_rows, "Sachbearbeiter")
+
     seen_economic_ids = set()
 
     for row in economic_rows:
@@ -242,29 +277,6 @@ def sync_object_directory() -> dict[str, int]:
         synced_at,
     )
     db.session.flush()
-
-    building_rows = service.read_all_rows(
-        "CommercialInventory/BuildingLands",
-        {
-            "buildingLandType": "Building",
-            "showNullValues": "true",
-        },
-    )
-    _require_rows(
-        building_rows,
-        "Gebäude",
-    )
-
-    use_unit_rows = service.read_all_rows(
-        "CommercialInventory/UseUnits",
-        {
-            "showNullValues": "true",
-        },
-    )
-    _require_rows(
-        use_unit_rows,
-        "Nutzungseinheiten",
-    )
 
     eligible_use_unit_rows = []
     use_unit_building_ids = set()
@@ -612,13 +624,6 @@ def sync_object_directory() -> dict[str, int]:
     )
     db.session.flush()
 
-    agreement_rows = service.read_all_rows(
-        "RentAccounting/LicenseAgreements",
-        {
-            "showNullValues": "true",
-        },
-    )
-
     seen_agreement_ids = set()
 
     for row in agreement_rows:
@@ -716,13 +721,6 @@ def sync_object_directory() -> dict[str, int]:
         synced_at,
     )
     db.session.flush()
-
-    contractor_rows = service.read_all_rows(
-        "RentAccountingPersonDetails/Contractors",
-        {
-            "showNullValues": "true",
-        },
-    )
 
     seen_contractor_keys = set()
 
@@ -856,15 +854,7 @@ def sync_object_directory() -> dict[str, int]:
             active=True
         ).all()
     ):
-        response_rows = service.read_all_rows(
-            "CommercialInventory/EconomicUnit/Jurisdiction",
-            {
-                "economicUnitId": (
-                    economic_unit.erp_id
-                ),
-                "showNullValues": "true",
-            },
-        )
+        response_rows = jurisdiction_rows[economic_unit.erp_id]
         rows = []
 
         for response_row in response_rows:
@@ -1127,7 +1117,7 @@ def sync_object_directory() -> dict[str, int]:
         synced_at,
     )
 
-    result["responsible_officials"] = sync_responsible_official_directory(service, synced_at)
+    result["responsible_officials"] = sync_responsible_official_directory(service, synced_at, rows=official_rows)
 
     return result
 
@@ -1136,11 +1126,14 @@ def sync_object_directory() -> dict[str, int]:
 def sync_responsible_official_directory(
     service: WowiportService,
     synced_at: datetime,
+    *,
+    rows: list[dict[str, Any]] | None = None,
 ) -> int:
-    rows = service.read_all_rows(
-        "CommercialInventory/ResponsibleOfficial",
-        {"showNullValues": "true"},
-    )
+    if rows is None:
+        rows = service.read_all_rows(
+            "CommercialInventory/ResponsibleOfficial",
+            {"showNullValues": "true"},
+        )
     _require_rows(rows, "Sachbearbeiter")
     records = {}
     for row in rows:

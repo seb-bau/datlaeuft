@@ -35,7 +35,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         extensions.db = cls.db
         extensions.jwt = JWTManager(cls.app)
         modules = {cls.package_name: package, extensions.__name__: extensions}
-        sources = ("object_directory", "commission_service", "wowiport", "tenant_notifications", "api")
+        sources = ("object_directory", "commission_service", "wowiport", "location_sync", "tenant_notifications", "api")
         real_modules = {"models", "extensions", "settings", "utils", "blacklist", "email_templates", *sources}
         for source_name in sources:
             source = ast.parse((cls.root / "app" / (source_name + ".py")).read_text())
@@ -57,6 +57,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         cls.directory = importlib.import_module(cls.package_name + ".object_directory")
         cls.service = importlib.import_module(cls.package_name + ".commission_service")
         cls.gateway = importlib.import_module(cls.package_name + ".wowiport")
+        cls.location = importlib.import_module(cls.package_name + ".location_sync")
         cls.notifications = importlib.import_module(cls.package_name + ".tenant_notifications")
         cls.api = importlib.import_module(cls.package_name + ".api")
         cls.api.serialize_accepted_appointment_from.return_value = None
@@ -482,9 +483,8 @@ class CommissionObjectLevelTests(unittest.TestCase):
         self.assertFalse(choices[1]["is_future"])
         self.assertEqual(choices[1]["license_agreement"]["end_date"], "2026-11-13")
 
-    def test_object_sync_keeps_former_tenants_for_invoices_and_excludes_them_from_current_choices(self):
-        service = Mock()
-        rows = {
+    def object_sync_rows(self):
+        return {
             "CommercialInventory/EconomicUnits": [{"Id": 1001, "IdNum": "WE-COMMON", "CompanyCode": {"Id": 77, "Code": "BW"}}],
             "CommercialInventory/BuildingLands": [{"Id": 2002, "IdNum": "GE-COMMON", "EconomicUnit": {"Id": 1001}, "EstateAddress": {"StreetComplete": "COMMON Straße 1"}}],
             "CommercialInventory/UseUnits": [{"Id": 3003, "IdNum": "NE-COMMON", "BuildingLand": {"Id": 2002}}],
@@ -500,6 +500,10 @@ class CommissionObjectLevelTests(unittest.TestCase):
             ],
             "CommercialInventory/ResponsibleOfficial": [{"Id": 900, "PersonId": 101}],
         }
+
+    def test_object_sync_keeps_former_tenants_for_invoices_and_excludes_them_from_current_choices(self):
+        service = Mock()
+        rows = self.object_sync_rows()
         service.read_all_rows.side_effect = lambda endpoint, parameters: rows.get(endpoint, [])
         with patch.object(self.directory, "WowiportService", return_value=service):
             result = self.directory.sync_object_directory()
@@ -520,6 +524,104 @@ class CommissionObjectLevelTests(unittest.TestCase):
             if call.args[0] in {"RentAccounting/LicenseAgreements", "RentAccountingPersonDetails/Contractors"}:
                 self.assertNotIn("licenseAgreementActiveOn", call.args[1])
                 self.assertNotIn("contractualUseActiveOn", call.args[1])
+
+    def test_object_sync_never_holds_directory_write_locks_during_remote_requests(self):
+        rows = self.object_sync_rows()
+        writes = []
+
+        def track_writes(connection, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith(("INSERT", "UPDATE", "DELETE")):
+                writes.append(statement)
+
+        def fetch_rows(endpoint, parameters):
+            self.assertEqual(writes, [], endpoint)
+            return rows.get(endpoint, [])
+
+        sa.event.listen(self.db.engine, "before_cursor_execute", track_writes)
+        self.addCleanup(sa.event.remove, self.db.engine, "before_cursor_execute", track_writes)
+        service = Mock()
+        service.read_all_rows.side_effect = fetch_rows
+        with patch.object(self.directory, "WowiportService", return_value=service):
+            self.directory.sync_object_directory()
+        self.db.session.commit()
+        self.assertTrue(writes)
+        self.assertEqual(len(service.read_all_rows.call_args_list), 7)
+
+    def test_object_sync_remote_failure_leaves_the_directory_untouched(self):
+        rows = self.object_sync_rows()
+        rows["CommercialInventory/EconomicUnits"][0]["Name"] = "Geänderter ERP-Name"
+
+        def fetch_rows(endpoint, parameters):
+            if endpoint == "CommercialInventory/ResponsibleOfficial":
+                raise RuntimeError("Wowiport nicht erreichbar")
+            return rows.get(endpoint, [])
+
+        service = Mock()
+        service.read_all_rows.side_effect = fetch_rows
+        with patch.object(self.directory, "WowiportService", return_value=service):
+            with self.assertRaisesRegex(RuntimeError, "nicht erreichbar"):
+                self.directory.sync_object_directory()
+        self.assertFalse(self.db.session.dirty)
+        self.assertFalse(self.db.session.new)
+        self.db.session.commit()
+        self.assertEqual(self.economic.name, "COMMON Siedlung")
+        self.assertTrue(self.agreement.active)
+
+    def test_former_invoice_search_keeps_contracts_from_multiple_years(self):
+        rows = self.object_sync_rows()
+        rows["RentAccounting/LicenseAgreements"] = []
+        rows["RentAccountingPersonDetails/Contractors"] = []
+        expected = []
+        for index, end_date in enumerate(("2026-10-31", "2026-09-30", "2026-01-31", "2025-10-31", "2020-12-31")):
+            agreement_id = 4004 + index
+            expected.append(agreement_id)
+            rows["RentAccounting/LicenseAgreements"].append({
+                "Id": agreement_id, "IdNum": f"MV-PAST-{index}", "UseUnit": {"Id": 3003}, "EndOfContract": end_date,
+            })
+            rows["RentAccountingPersonDetails/Contractors"].append({
+                "Id": 5005 + index, "LicenseAgreementId": agreement_id,
+                "Name": f"Ehemaliger COMMON {index}", "ContractualUseValidTo": end_date,
+            })
+        service = Mock()
+        service.read_all_rows.side_effect = lambda endpoint, parameters: rows.get(endpoint, [])
+        with patch.object(self.directory, "WowiportService", return_value=service):
+            self.directory.sync_object_directory()
+        self.db.session.commit()
+        former = self.directory.search_invoice_contracts("Ehemaliger COMMON", [77], former_tenants=True)
+        self.assertEqual([item["license_agreement"]["erp_id"] for item in former], expected)
+        self.assertEqual(self.directory.search_invoice_contracts("MV-PAST", [77]), [])
+
+    def test_unchanged_use_unit_refresh_does_not_update_the_directory(self):
+        previous_sync = datetime(2026, 10, 1)
+        self.unit.building_erp_id = self.building.erp_id
+        self.unit.synced_at = previous_sync
+        self.db.session.commit()
+        payload = types.SimpleNamespace(
+            id_=self.unit.erp_id, id_num=self.unit.id_num,
+            building_land=types.SimpleNamespace(id_=self.building.erp_id),
+            floor=types.SimpleNamespace(name=self.unit.floor_name),
+            position=types.SimpleNamespace(name=self.unit.position_name),
+            description_of_position=self.unit.description_of_position,
+            estate_address=types.SimpleNamespace(street_complete=self.unit.address),
+        )
+        writes = []
+
+        def track_writes(connection, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("UPDATE WOWI_USE_UNIT"):
+                writes.append(statement)
+
+        sa.event.listen(self.db.engine, "before_cursor_execute", track_writes)
+        self.addCleanup(sa.event.remove, self.db.engine, "before_cursor_execute", track_writes)
+        self.assertIs(self.location.upsert_wowi_use_unit(payload), self.unit)
+        self.db.session.commit()
+        self.assertEqual(writes, [])
+        self.assertEqual(self.unit.synced_at, previous_sync)
+        payload.description_of_position = "Neue Lagebeschreibung"
+        self.location.upsert_wowi_use_unit(payload)
+        self.db.session.commit()
+        self.assertEqual(len(writes), 1)
+        self.assertEqual(self.unit.description_of_position, "Neue Lagebeschreibung")
+        self.assertGreater(self.unit.synced_at, previous_sync)
 
     def test_economic_unit_search_accepts_units_without_buildings(self):
         for text in ("WE-EMPTY", "Freifläche", "Innenhof"):

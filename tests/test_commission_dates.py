@@ -10,6 +10,8 @@ from unittest.mock import Mock, patch
 
 from flask import Flask
 from flask_sqlalchemy import SQLAlchemy
+from sqlalchemy import event
+from sqlalchemy.exc import OperationalError
 
 
 class CommissionDateTests(unittest.TestCase):
@@ -49,7 +51,7 @@ class CommissionDateTests(unittest.TestCase):
         cls.workflow = importlib.import_module(cls.package_name + ".commission_workflow_service")
         cls.tables = [model.__table__ for model in (
             cls.models.User, cls.models.ExternalCraftsman, cls.models.Commission,
-            cls.models.CommissionPosition, cls.models.ErpOutboxOperation,
+            cls.models.CommissionPosition, cls.models.ErpOutboxOperation, cls.models.WebhookEvent,
         )]
 
     def setUp(self):
@@ -92,6 +94,75 @@ class CommissionDateTests(unittest.TestCase):
     def assert_status_date(self, commission, expected):
         actual = commission.status_changed_at
         self.assertEqual(actual.replace(tzinfo=timezone.utc) if actual else None, expected)
+
+    def test_context_and_location_database_errors_reach_the_transaction_owner(self):
+        commission = self.commission()
+        error = OperationalError("UPDATE wowi_use_unit", {}, Exception(1205, "Lock wait timeout exceeded"))
+        service = Mock()
+        service.get_commission_context.side_effect = error
+        with self.assertRaises(OperationalError) as raised:
+            self.wowiport.refresh_commission_context_safely(commission, service, 100, None)
+        self.assertIs(raised.exception, error)
+        location = self.modules[self.package_name + ".location_sync"]
+        with patch.object(location, "sync_wowi_use_unit", side_effect=error):
+            with self.assertRaises(OperationalError) as raised:
+                self.wowiport.apply_commission_context(commission, {"use_unit_id": 3003})
+        self.assertIs(raised.exception, error)
+        service.get_commission_context.side_effect = None
+        service.get_commission_context.return_value = {"use_unit_id": 3003}
+        with patch.object(location, "sync_wowi_use_unit", side_effect=error):
+            with self.assertRaises(OperationalError) as raised:
+                self.wowiport.refresh_commission_context_safely(commission, service, 100, None)
+        self.assertIs(raised.exception, error)
+
+    def test_document_api_failure_keeps_the_order_and_records_the_error(self):
+        commission = self.commission()
+        commission.title = "Geänderter Auftrag"
+        with patch.object(self.wowiport, "sync_commission_documents", side_effect=RuntimeError("Dokumentabruf fehlgeschlagen")):
+            with self.assertLogs(self.app.logger, level="ERROR"):
+                self.wowiport.sync_commission_documents_safely(commission, Mock())
+        self.db.session.commit()
+        self.assertEqual(commission.title, "Geänderter Auftrag")
+        self.assertEqual(commission.document_sync_error, "Dokumentabruf fehlgeschlagen")
+
+    def test_document_database_failure_requeues_the_webhook_without_a_rollback_followup_error(self):
+        commission = self.commission(title="Vorheriger Auftrag")
+        commission_id = commission.id
+        failed_event = self.models.WebhookEvent(entity_type="Commission", entity_id=100, action="Updated", payload={})
+        next_event = self.models.WebhookEvent(entity_type="Commission", entity_id=200, action="Updated", payload={})
+        self.db.session.add_all([failed_event, next_event])
+        self.db.session.commit()
+        failed_event_id, next_event_id = failed_event.id, next_event.id
+        error = OperationalError("UPDATE commission", {}, Exception(1205, "Lock wait timeout exceeded"))
+
+        def fail_update(connection, cursor, statement, parameters, context, executemany):
+            if statement.lstrip().upper().startswith("UPDATE COMMISSION "):
+                raise error
+
+        def sync_documents(**kwargs):
+            commission.title = "Nicht abgeschlossene Änderung"
+            self.db.session.flush()
+
+        def sync_commission(erp_id):
+            if erp_id == 100:
+                self.wowiport.sync_commission_documents_safely(commission, Mock())
+            return commission
+
+        event.listen(self.db.engine, "before_cursor_execute", fail_update)
+        self.addCleanup(event.remove, self.db.engine, "before_cursor_execute", fail_update)
+        with patch.object(self.wowiport, "sync_commission_documents", side_effect=sync_documents):
+            with patch.object(self.outbox, "sync_commission_from_erp", side_effect=sync_commission), patch.object(self.outbox, "audit"):
+                with self.assertLogs(self.app.logger, level="ERROR") as logged:
+                    self.assertEqual(self.outbox.process_webhook_batch(2), 2)
+        self.assertNotIn("PendingRollbackError", "\n".join(logged.output))
+        failed_event = self.db.session.get(self.models.WebhookEvent, failed_event_id)
+        self.assertFalse(failed_event.processed)
+        self.assertIsNone(failed_event.processing_at)
+        self.assertIsNotNone(failed_event.next_attempt_at)
+        self.assertIn("1205", failed_event.message)
+        self.assertIn("Lock wait timeout", failed_event.message)
+        self.assertTrue(self.db.session.get(self.models.WebhookEvent, next_event_id).processed)
+        self.assertEqual(self.db.session.get(self.models.Commission, commission_id).title, "Vorheriger Auftrag")
 
     def test_import_uses_the_date_for_the_current_erp_status(self):
         for status_id, status_code, date_field in (

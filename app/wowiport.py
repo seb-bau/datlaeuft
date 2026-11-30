@@ -11,6 +11,7 @@ from zoneinfo import ZoneInfo
 
 from flask import current_app
 from sqlalchemy import or_
+from sqlalchemy.exc import SQLAlchemyError
 from wowipy import wowipy
 from wowipy.models import CommissioningCommission, Communication, Contractor, LicenseAgreement, UseUnit
 from .wowiport_client import WowiportClient
@@ -2953,6 +2954,8 @@ def refresh_commission_context_safely(
             commission,
             context,
         )
+    except SQLAlchemyError:
+        raise
     except Exception as exc:
         current_app.logger.exception(
             "commission_context_sync_failed "
@@ -2994,6 +2997,8 @@ def sync_commission_documents_safely(
             commission.erp_id,
             result,
         )
+    except SQLAlchemyError:
+        raise
     except Exception as exc:
         commission.document_sync_error = (
             str(exc)[:4000]
@@ -4297,6 +4302,8 @@ def apply_commission_context(commission: Commission, context: dict[str, Any]) ->
                 commission.building_erp_id = use_unit_location.building.erp_id
                 commission.latitude = use_unit_location.building.latitude
                 commission.longitude = use_unit_location.building.longitude
+        except SQLAlchemyError:
+            raise
         except Exception as ex:
             current_app.logger.exception(
                 "commission_location_sync_failed commission_id=%s use_unit_id=%s ex %s",
