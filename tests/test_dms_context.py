@@ -91,6 +91,128 @@ class DmsContextTests(unittest.TestCase):
             {"id": "object", "name": "Objekt", "dataType": data_type, "isMultiValue": multiple},
         ]}
 
+    def invoice_archive_queue(self, count=2):
+        invoice = self.models.Invoice(
+            company_code=self.company, company_code_erp_id=self.company.erp_id,
+            company_code_code=self.company.code, created_by=self.user,
+        )
+        self.db.session.add(invoice)
+        self.settings.settings.set(self.settings.SettingKeys.DMS_ENABLED, True)
+        self.settings.settings.set(self.settings.SettingKeys.DMS_PROCESSING_PAUSED, True)
+        self.db.session.commit()
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        profile = {"category_id": "invoices", "key_property_id": "", "schema": {"fields": []}, "mappings": {}}
+        self.enterContext(patch.object(self.app, "instance_path", directory.name))
+        self.enterContext(patch.object(self.service, "connection", return_value=("dms.example.invalid", "key", "repository")))
+        self.enterContext(patch.object(self.service, "profile_snapshot", return_value=profile))
+        documents = [
+            self.service.register_generated_pdf(
+                "invoice", "invoice", invoice.id, "Rechnung.pdf", f"%PDF-1.4\nVersion {version}".encode(), {},
+            )
+            for version in range(1, count + 1)
+        ]
+        self.db.session.commit()
+        return invoice, documents
+
+    def test_manual_invoice_transfer_during_pause_archives_dependencies_in_order_only(self):
+        invoice, documents = self.invoice_archive_queue(count=4)
+        unrelated = self.service.register_generated_pdf("work_report", "commission", 77, "Bericht.pdf", b"%PDF-1.4\nBericht", {})
+        self.db.session.commit()
+        remote_id = "D000000001"
+        remote_content = {}
+        archive_calls = []
+
+        def new_client(*_args, before_create):
+            client = Mock()
+
+            def create(path, **_kwargs):
+                before_create()
+                remote_content[remote_id] = Path(path).read_bytes()
+                archive_calls.append(("create", remote_id, remote_content[remote_id]))
+                return remote_id
+
+            def version(path, document_id):
+                before_create()
+                remote_content[document_id] = path.read_bytes()
+                archive_calls.append(("version", document_id, remote_content[document_id]))
+
+            client.archive_file.side_effect = create
+            client.archive_invoice_version.side_effect = version
+            client.document_sha256.side_effect = lambda document_id: sha256(remote_content[document_id]).hexdigest()
+            return client
+
+        self.service.retry_document(documents[2], manual=True)
+        self.db.session.commit()
+        with patch.object(self.service, "CloudDmsClient", side_effect=new_client):
+            self.assertEqual(self.service.process_dms_batch(), 3)
+
+        self.assertEqual([document.status for document in documents], ["archived", "archived", "archived", "pending"])
+        self.assertEqual([document.dms_document_id for document in documents[:3]], [remote_id] * 3)
+        self.assertEqual(archive_calls, [
+            ("create", remote_id, b"%PDF-1.4\nVersion 1"),
+            ("version", remote_id, b"%PDF-1.4\nVersion 2"),
+            ("version", remote_id, b"%PDF-1.4\nVersion 3"),
+        ])
+        self.assertEqual(unrelated.status, "pending")
+        self.assertIsNone(invoice.dms_document_id)
+        self.assertTrue(self.settings.settings.get(self.settings.SettingKeys.DMS_PROCESSING_PAUSED))
+
+    def test_manual_invoice_transfer_preserves_completed_released_and_running_dependencies(self):
+        _, documents = self.invoice_archive_queue(count=6)
+        statuses = ["archived", "cancelled", "disabled", "manual_pending", "processing", "pending"]
+        for document, status in zip(documents, statuses):
+            document.status = status
+        documents[4].lock_token = "running-transfer"
+        self.db.session.commit()
+
+        self.service.retry_document(documents[-1], manual=True)
+        self.db.session.commit()
+
+        self.assertEqual([document.status for document in documents], [*statuses[:-1], "manual_pending"])
+        self.assertEqual(documents[4].lock_token, "running-transfer")
+
+    def test_manual_invoice_transfer_does_not_confirm_an_unknown_earlier_upload(self):
+        _, documents = self.invoice_archive_queue()
+        documents[0].status = "uncertain"
+        documents[0].upload_started = True
+        self.db.session.commit()
+
+        with self.assertRaisesRegex(self.service.DmsError, "Rechnungsstand 1.*vorhandene d.velop-ID"):
+            self.service.retry_document(documents[1], manual=True, confirmed_absent=True)
+        self.db.session.rollback()
+
+        self.assertEqual([document.status for document in documents], ["uncertain", "pending"])
+        self.assertTrue(documents[0].upload_started)
+
+    def test_manual_invoice_transfer_preserves_a_reconcilable_earlier_upload(self):
+        _, documents = self.invoice_archive_queue()
+        documents[0].status = "uncertain"
+        documents[0].upload_started = True
+        documents[0].dms_document_id = "D000000001"
+        self.db.session.commit()
+
+        self.service.retry_document(documents[1], manual=True, confirmed_absent=True)
+        self.db.session.commit()
+
+        self.assertEqual([document.status for document in documents], ["manual_pending", "manual_pending"])
+        self.assertTrue(documents[0].upload_started)
+        self.assertEqual(documents[0].dms_document_id, "D000000001")
+
+    def test_automatic_invoice_retry_keeps_dependencies_and_pause_unchanged(self):
+        _, documents = self.invoice_archive_queue()
+        documents[1].status = "blocked"
+        self.db.session.commit()
+
+        self.service.retry_document(documents[1])
+        self.db.session.commit()
+        with patch.object(self.service, "CloudDmsClient") as client:
+            self.assertEqual(self.service.process_dms_batch(), 0)
+
+        client.assert_not_called()
+        self.assertEqual([document.status for document in documents], ["pending", "pending"])
+        self.assertTrue(self.settings.settings.get(self.settings.SettingKeys.DMS_PROCESSING_PAUSED))
+
     def test_object_fields_are_available_for_invoices_work_reports_and_all_protocol_levels(self):
         for document_type in (
             "invoice", "cancellation_invoice", "invoice_with_work_reports", "work_report",
@@ -691,3 +813,4 @@ class DmsInvoiceVersionMigrationTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+

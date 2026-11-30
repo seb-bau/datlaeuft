@@ -525,6 +525,22 @@ def upload_properties(document, client):
 def retry_document(document, *, confirmed_absent=False, manual=False):
     if document.invoice_version is not None:
         lock_invoice_archive(document.entity_id)
+    _retry_single_document(document, confirmed_absent=confirmed_absent, manual=manual)
+    if manual and document.invoice_version is not None:
+        earlier_documents = invoice_archive_documents(document.entity_id).filter(
+            DmsDocument.invoice_version < document.invoice_version,
+            DmsDocument.status.notin_((*COMPLETED_INVOICE_JOBS, "manual_pending", "processing")),
+        ).order_by(DmsDocument.invoice_version).with_for_update().all()
+        for earlier_document in earlier_documents:
+            try:
+                _retry_single_document(earlier_document, manual=True)
+            except DmsError as exc:
+                raise DmsError(
+                    f"Rechnungsstand {earlier_document.invoice_version} muss zuerst geprüft werden: {exc}"
+                ) from exc
+
+
+def _retry_single_document(document, *, confirmed_absent=False, manual=False):
     db.session.refresh(document, with_for_update=True)
     if document.status == "cancelled":
         raise DmsError("Dieses Dokument wurde aus der Warteschlange entfernt.")
@@ -1150,3 +1166,4 @@ def archive_new_document(document, client, path):
         str(path), category_id=snapshot["category_id"],
         properties=upload_properties(document, client),
     ) or "")
+
