@@ -7746,7 +7746,7 @@ def invoice_create() -> Any:
             elif mode == "agreement":
                 agreement_id = required_form_int(request.form.get("agreement_id"), "Mietvertrag")
                 person_id = optional_form_int(request.form.get("person_id"), "Vertragspartner")
-                agreement = tenant_billing_agreement(agreement_id)
+                agreement = tenant_billing_agreement(agreement_id, allow_former=request.form.get("former_tenants") == "1")
                 invoice_agreement_companies(agreement)
                 recipient = choose_contract_recipient(invoice_contract_recipients(agreement_id), person_id)
                 invoice = create_agreement_invoice_draft(agreement, recipient, current_user)
@@ -7837,7 +7837,7 @@ def invoice_contract_recipients(agreement_id: int) -> list[dict]:
         raise ValueError("Die Empfängeranschrift konnte nicht aus Wowiport geladen werden.") from exc
 
 
-def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None = None) -> list[dict]:
+def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None = None, former_tenants: bool = False) -> list[dict]:
     if len(search_text) < 2:
         return []
     company_erp_ids = []
@@ -7847,16 +7847,17 @@ def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None
         except ValueError:
             continue
         company_erp_ids.append(company.erp_id)
-    return search_invoice_contracts(search_text, company_erp_ids)
+    return search_invoice_contracts(search_text, company_erp_ids, former_tenants=former_tenants)
 
 
 def render_invoice_create(company_codes, commissions):
     search_text = request.args.get("q", "").strip()[:160]
+    former_tenants = request.args.get("former_tenants", request.form.get("former_tenants")) == "1"
     selection = None
     try:
         agreement_id = optional_form_int(request.args.get("agreement_id"), "Mietvertrag")
         if agreement_id is not None:
-            agreement = tenant_billing_agreement(agreement_id)
+            agreement = tenant_billing_agreement(agreement_id, allow_former=former_tenants)
             company, issuer = invoice_agreement_companies(agreement)
             recipients = invoice_contract_recipients(agreement_id)
             if not recipients:
@@ -7870,7 +7871,8 @@ def render_invoice_create(company_codes, commissions):
 
     return render_template(
         "admin/invoice_create.html", company_codes=company_codes, commissions=commissions,
-        search_text=search_text, contract_results=invoice_contract_results(search_text), contract_selection=selection,
+        search_text=search_text, former_tenants=former_tenants,
+        contract_results=invoice_contract_results(search_text, former_tenants=former_tenants), contract_selection=selection,
         tenant_charge_type_ids=Commission.tenant_charge_type_ids(),
     )
 

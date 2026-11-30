@@ -178,6 +178,63 @@ class InvoiceTenantBillingTests(unittest.TestCase):
             self.assertEqual(response.status_code, 409)
         self.assertIsNone(invoice.cover_letter_title)
 
+    def test_former_tenant_search_is_exclusive_and_keeps_selection_through_draft_creation(self):
+        today = sys.modules[self.package_name + ".object_directory"].directory_today()
+        former = self.models.WowiLicenseAgreement(
+            erp_id=4900, id_num="MV-FORMER", use_unit=self.unit,
+            start_date=today - timedelta(days=730), end_date=today - timedelta(days=1), active=False, is_vacancy=False,
+        )
+        tenant = self.models.WowiContractor(
+            erp_id=5900, person_erp_id=self.party["person_id"], license_agreement=former,
+            license_agreement_erp_id=4900, display_name="Erika Vormieterin", active=False,
+            contractual_use_to=former.end_date,
+        )
+        self.db.session.add_all([former, tenant])
+        self.db.session.commit()
+        normal = self.client.get("/admin/invoices/new?q=MV-FORMER").get_data(as_text=True)
+        self.assertNotIn("agreement_id=4900", normal)
+        page = self.client.get("/admin/invoices/new?q=Vormieterin&former_tenants=1").get_data(as_text=True)
+        self.assertIn("In Vormietern suchen", page)
+        self.assertIn("Erika Vormieterin", page)
+        self.assertIn("agreement_id=4900", page)
+        self.assertIn("former_tenants=1", page)
+        current = self.client.get("/admin/invoices/new?q=MV-COMMON&former_tenants=1").get_data(as_text=True)
+        self.assertNotIn(f"agreement_id={self.agreement.erp_id}", current)
+        selection = self.client.get("/admin/invoices/new?agreement_id=4900&former_tenants=1").get_data(as_text=True)
+        self.assertIn('name="former_tenants" value="1"', selection)
+        rejected = self.client.post("/admin/invoices/new", data={"mode": "agreement", "agreement_id": 4900})
+        self.assertEqual(rejected.status_code, 200)
+        self.assertEqual(self.models.Invoice.query.count(), 0)
+        response = self.client.post("/admin/invoices/new", data={
+            "mode": "agreement", "agreement_id": 4900, "person_id": self.party["person_id"], "former_tenants": "1",
+        })
+        self.assertEqual(response.status_code, 302, response.data[:1000])
+        invoice = self.models.Invoice.query.one()
+        self.assertEqual(invoice.tenant_billing_reference["agreement_erp_id"], 4900)
+        self.assertEqual(invoice.company_code_id, self.issuer.id)
+        self.assertEqual(self.client.get(response.location).status_code, 200)
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"])
+        finalized = self.client.post(f"/admin/invoices/{invoice.id}/finalize", data=form)
+        self.assertEqual(finalized.status_code, 302, finalized.data[:1000])
+        self.assertEqual(invoice.status, "finalized")
+
+    def test_former_search_excludes_current_future_vacant_and_unrelated_contracts(self):
+        today = sys.modules[self.package_name + ".object_directory"].directory_today()
+        self.agreement.end_date = today
+        for erp_id, fields in (
+            (4910, {"start_date": today + timedelta(days=1)}),
+            (4911, {"end_date": today - timedelta(days=1), "is_vacancy": True}),
+            (4912, {"active": False}),
+        ):
+            agreement = self.models.WowiLicenseAgreement(erp_id=erp_id, id_num=f"SEARCH-{erp_id}", use_unit=self.unit, active=True, is_vacancy=False)
+            for key, value in fields.items():
+                setattr(agreement, key, value)
+            self.db.session.add(agreement)
+        self.db.session.commit()
+        for query in ("MV-COMMON", "SEARCH"):
+            self.assertEqual(self.admin.invoice_contract_results(query, former_tenants=True), [])
+
     def test_inactive_issuer_and_foreign_person_are_rejected(self):
         for person_id, blocked in ((123, False), (self.party["person_id"], True)):
             with self.subTest(person_id=person_id, blocked=blocked):

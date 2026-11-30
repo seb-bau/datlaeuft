@@ -14,11 +14,19 @@ class TenantBillingAgreement:
     use_unit: WowiUseUnit
 
 
-def tenant_billing_agreement(agreement_id: int) -> WowiLicenseAgreement:
+def tenant_billing_agreement(agreement_id: int, *, allow_former: bool = False) -> WowiLicenseAgreement:
+    from .object_directory import directory_today
+
     agreement = WowiLicenseAgreement.query.filter_by(
-        erp_id=agreement_id, active=True, is_vacancy=False,
+        erp_id=agreement_id, is_vacancy=False,
     ).one_or_none()
     if agreement is None or agreement.use_unit is None or agreement.use_unit.economic_unit is None:
+        raise ValueError("Der ausgewählte Mietvertrag ist nicht verfügbar.")
+    if not agreement.active and not (
+        allow_former and agreement.end_date is not None and agreement.end_date < directory_today()
+        and agreement.use_unit.active and agreement.use_unit.economic_unit.active
+        and agreement.use_unit.building is not None and agreement.use_unit.building.active
+    ):
         raise ValueError("Der ausgewählte Mietvertrag ist nicht verfügbar.")
     return agreement
 

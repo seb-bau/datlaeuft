@@ -63,6 +63,9 @@
           <input class="form-check-input" type="checkbox" name="{{ definition.key }}" value="true" {% if value %}checked{% endif %}>
           <label class="form-check-label">Aktiv</label>
         </div>
+        {% elif definition.key == "time.completed_commission_days" %}
+        <input class="form-control" type="number" name="{{ definition.key }}" value="{{ value if value else '' }}" min="0" max="36500" step="1" placeholder="Unbegrenzt">
+        <div class="form-text">Gilt nur, wenn neue Zeiten auf abgeschlossenen Aufträgen erlaubt sind. Leer oder 0 bedeutet unbegrenzt. Bei einer Frist von X Tagen sind neue Einträge bis einschließlich zum X. Kalendertag nach Abschluss möglich (deutsche Zeit). Maßgeblich ist die Erfassung, nicht das Leistungsdatum.</div>
         {% elif definition.key == "invoice.tenant_charge_cutoff_day" %}
         <input class="form-control" type="number" name="{{ definition.key }}" value="{{ value }}" min="1" max="31" step="1" required>
         <div class="form-text">Vor dem Stichtag wird der 1. des Folgemonats vorgeschlagen. Ab dem Stichtag wird der 1. des übernächsten Monats vorgeschlagen.</div>

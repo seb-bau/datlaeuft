@@ -623,8 +623,6 @@ def sync_object_directory() -> dict[str, int]:
 
     for row in agreement_rows:
         end_date = _as_date(_value(row, "EndOfContract", "endOfContract", "EndDate", "endDate"))
-        if end_date is not None and end_date < today:
-            continue
         erp_id = _as_int(
             _value(row, "Id", "id")
         )
@@ -706,7 +704,7 @@ def sync_object_directory() -> dict[str, int]:
                 "isVacancy",
             )
         )
-        item.active = True
+        item.active = end_date is None or end_date >= today
         item.synced_at = synced_at
 
         seen_agreement_ids.add(erp_id)
@@ -732,8 +730,6 @@ def sync_object_directory() -> dict[str, int]:
         valid_to = _as_date(_value(
             row, "ContractualUseValidTo", "contractualUseValidTo", "ContractualUseTo", "contractualUseTo",
         ))
-        if valid_to is not None and valid_to < today:
-            continue
         erp_id = _as_int(
             _value(row, "Id", "id")
         )
@@ -768,10 +764,7 @@ def sync_object_directory() -> dict[str, int]:
             )
             .one_or_none()
         )
-        if (
-            agreement is None
-            or not agreement.active
-        ):
+        if agreement is None:
             continue
         person = _object(
             row,
@@ -832,7 +825,7 @@ def sync_object_directory() -> dict[str, int]:
             )
         )
         item.contractual_use_to = valid_to
-        item.active = agreement is not None
+        item.active = agreement.active and (valid_to is None or valid_to >= today)
         item.synced_at = synced_at
 
         seen_contractor_keys.add(
@@ -1914,7 +1907,7 @@ def _building_house_number_filter(house_number):
     return func.lower(street).regexp_match(pattern)
 
 
-def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit: int = 50) -> list[dict[str, Any]]:
+def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit: int = 50, *, former_tenants: bool = False) -> list[dict[str, Any]]:
     normalized = " ".join(search_text.split())
     if len(normalized) < 2 or not company_erp_ids:
         return []
@@ -1924,9 +1917,13 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
     patterns = _search_patterns(address_text)
     unit_matches = [_unit_search_pattern(pattern) for pattern in patterns]
     today = directory_today()
-    tenant_match = WowiLicenseAgreement.contractors.any(and_(
+    agreement_filter = WowiLicenseAgreement.end_date < today if former_tenants else _available_agreement_filter(today)
+    tenant_filter = [] if former_tenants else [
         WowiContractor.active.is_(True),
         or_(WowiContractor.contractual_use_to.is_(None), WowiContractor.contractual_use_to >= today),
+    ]
+    tenant_match = WowiLicenseAgreement.contractors.any(and_(
+        *tenant_filter,
         *(or_(_search_patterns_filter([pattern], WowiContractor.display_name), unit_match)
           for pattern, unit_match in zip(patterns, unit_matches)),
     ))
@@ -1935,7 +1932,7 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
         WowiLicenseAgreement.query.join(WowiLicenseAgreement.use_unit)
         .join(WowiUseUnit.building).join(WowiUseUnit.economic_unit)
         .filter(
-            _available_agreement_filter(today),
+            agreement_filter,
             WowiLicenseAgreement.is_vacancy.is_(False),
             WowiUseUnit.active.is_(True), WowiBuilding.active.is_(True), WowiEconomicUnit.active.is_(True),
             WowiEconomicUnit.company_code_erp_id.in_(company_erp_ids),
@@ -1951,7 +1948,7 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
     choices = []
     seen = set()
     for agreement in agreements:
-        _append_choice(choices, seen, ("license_agreement", agreement.id))
+        _append_choice(choices, seen, ("license_agreement", agreement.id), former_tenants=former_tenants)
     return choices
 
 
@@ -2333,12 +2330,14 @@ def _append_choice(
     choices: list[dict[str, Any]],
     seen: set[tuple[str, int]],
     key: tuple[str, int],
+    *,
+    former_tenants: bool = False,
 ) -> None:
     if key in seen:
         return
 
     try:
-        choice = _serialize_choice(*key)
+        choice = _serialize_choice(*key, former_tenants=former_tenants)
     except ValueError:
         return
 
@@ -2351,6 +2350,7 @@ def _serialize_choice(
     object_id: int,
     *,
     mobile_context: bool = False,
+    former_tenants: bool = False,
 ) -> dict[str, Any]:
     economic_unit = None
     today = directory_today()
@@ -2362,7 +2362,10 @@ def _serialize_choice(
 
         if (
             agreement is None
-            or not _agreement_is_available(agreement, today)
+            or not (
+                agreement.end_date is not None and agreement.end_date < today
+                if former_tenants else _agreement_is_available(agreement, today)
+            )
         ):
             raise ValueError(
                 "Der Mietvertrag ist nicht verfügbar."
@@ -2388,7 +2391,7 @@ def _serialize_choice(
                 contractor.display_name
                 for contractor
                 in agreement.contractors
-                if contractor.active and (contractor.contractual_use_to is None or contractor.contractual_use_to >= today)
+                if former_tenants or (contractor.active and (contractor.contractual_use_to is None or contractor.contractual_use_to >= today))
             ]
             if not agreement.is_vacancy
             else []
