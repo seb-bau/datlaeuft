@@ -360,7 +360,8 @@ def commissions() -> Any:
     user_id_filter = request.args.get("user_id", "").strip()
 
     query = Commission.query.filter(
-        Commission.local_status.notin_((CommissionLocalStatus.DELETED.value, CommissionLocalStatus.CANCELED.value))
+        Commission.deleted_at.is_(None),
+        Commission.local_status != CommissionLocalStatus.DELETED.value,
     )
     allowed_user_ids = (
         viewable_commission_user_ids(user)
@@ -3725,7 +3726,7 @@ def can_edit_time_entry(entry: TimeEntry, user: User) -> bool:
 
 def viewable_commission(commission_id: int, user: User) -> Commission:
     commission = db.session.get(Commission, commission_id)
-    if commission is None or commission.local_status in {CommissionLocalStatus.DELETED.value, CommissionLocalStatus.CANCELED.value}:
+    if commission is None or commission.deleted_at is not None or commission.local_status == CommissionLocalStatus.DELETED.value:
         abort(404)
     if commission.approval_state == "pending":
         if commission.created_by_user_id != user.id:

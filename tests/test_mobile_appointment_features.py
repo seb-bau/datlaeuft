@@ -136,6 +136,23 @@ class MobileAppointmentFeaturesTests(unittest.TestCase):
                 self.assertEqual(response.json["item"]["created_by_name"], expected_name)
                 self.assertEqual(response.json["item"]["assigned_user"]["display_name"], self.user.display_name)
 
+    def test_canceled_orders_are_visible_in_all_and_canceled_filters_with_read_only_details(self):
+        canceled = self.commission(local_status="canceled")
+        active = self.commission()
+        deleted = self.commission(local_status="deleted")
+        soft_deleted = self.commission(deleted_at=self.models.utc_now())
+        foreign = self.commission(local_status="canceled", user=self.other_user)
+        for status, expected in (("", {active.id, canceled.id}), ("canceled", {canceled.id}), ("active", {active.id})):
+            response = self.client.get("/api/commissions", query_string={"scope": "mine", "status": status}, headers=self.headers())
+            self.assertEqual(response.status_code, 200, response.json)
+            self.assertEqual({item["id"] for item in response.json["items"]}, expected)
+        detail = self.client.get(f"/api/commissions/{canceled.id}", headers=self.headers())
+        self.assertEqual(detail.status_code, 200, detail.json)
+        self.assertFalse(detail.json["item"]["can_edit"])
+        self.assertEqual(self.client.post(f"/api/commissions/{canceled.id}/start", headers=self.headers()).status_code, 403)
+        for commission, status in ((deleted, 404), (soft_deleted, 404), (foreign, 403)):
+            self.assertEqual(self.client.get(f"/api/commissions/{commission.id}", headers=self.headers()).status_code, status)
+
     def test_administrator_sees_all_assigned_and_external_orders_without_visibility_selections(self):
         self.user.is_admin = True
         own = self.commission()

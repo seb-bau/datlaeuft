@@ -724,6 +724,7 @@ def _deliver(delivery_id: int) -> None:
                 == user.id,
                 Commission.deleted_at
                 .is_(None),
+                Commission.approval_state != "pending",
                 Commission.local_status
                 != CommissionLocalStatus
                 .DELETED.value,

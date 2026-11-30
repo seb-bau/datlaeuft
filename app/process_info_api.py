@@ -25,6 +25,7 @@ from .models import (
 from .process_info_service import (
     create_outgoing_info,
     is_info_unread,
+    mark_all_process_infos_read,
     mark_process_infos_read,
     sync_process_infos,
     unread_summary_for_user,
@@ -280,6 +281,15 @@ def read_commission_infos(
             user.id
         )
     )
+
+
+@process_info_api_bp.post("/process-infos/read-all")
+@jwt_required()
+def read_all_process_infos() -> Any:
+    user = current_api_user()
+    read_items = mark_all_process_infos_read(user.id)
+    commit_mobile_changes()
+    return jsonify(summary=unread_summary_for_user(user.id), read_items=read_items)
 
 
 @process_info_api_bp.get(

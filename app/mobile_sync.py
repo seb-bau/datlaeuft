@@ -130,8 +130,8 @@ def matching_booking(user_id, path, fingerprint, device_id, known_ids):
 @mobile_sync_bp.post("/offline-data")
 @jwt_required()
 def offline_data():
-    from .api import current_api_user
-    current_api_user()
+    from .api import current_api_user, viewable_commission
+    user = current_api_user()
     data = request.get_json(silent=True) or {}
     resources = data.get("resources")
     if not isinstance(resources, list) or not 1 <= len(resources) <= 30:
@@ -147,6 +147,24 @@ def offline_data():
                 return jsonify(message="Dieser Datenbereich ist nicht freigegeben."), 400
             response = dispatch(path, query=query)
             payload = response.get_json(silent=True)
+            if response.status_code in {403, 404, 410}:
+                match = parent_pattern.match(path)
+                if match:
+                    try:
+                        viewable_commission(int(match.group(1)), user)
+                    except HTTPException as exc:
+                        if exc.code not in {403, 404, 410}:
+                            raise
+                        payload = {
+                            "code": "commission_unavailable",
+                            "message": "Der Auftrag ist nicht mehr verfügbar oder diesem Benutzer nicht mehr zugänglich.",
+                        }
+                    else:
+                        payload = {
+                            **(payload if isinstance(payload, dict) else {}),
+                            "code": "resource_unavailable",
+                            "message": (payload.get("message") if isinstance(payload, dict) else None) or "Dieser Datenbereich ist nicht verfügbar.",
+                        }
             items.append({"path": path, "query": query, "status": response.status_code, "payload": payload})
         db.session.rollback()
         return jsonify(items=items)
@@ -220,15 +238,21 @@ def offline_operation():
         settled = False
         if match:
             commission_id = int(match.group(1))
+            reading_infos = method == "POST" and path == parent + "/infos/read"
             commission = db.session.get(Commission, commission_id, populate_existing=True, with_for_update=True)
-            if commission is None or commission.local_status in {CommissionLocalStatus.CANCELED.value, CommissionLocalStatus.DELETED.value}:
+            if (
+                commission is None or commission.deleted_at is not None
+                or commission.local_status == CommissionLocalStatus.DELETED.value
+            ):
                 return jsonify(message="Der Auftrag ist nicht mehr verfügbar. Lokale Änderungen bleiben zur Prüfung erhalten.", code="commission_unavailable"), 404
             commission = viewable_commission(commission_id, user)
-            if commission.rejected_at is not None or commission.review_resolved_at is not None:
+            if commission.local_status == CommissionLocalStatus.CANCELED.value and not reading_infos:
+                return jsonify(message="Der Auftrag wurde storniert. Lokale Änderungen bleiben zur Prüfung erhalten.", code="commission_closed"), 409
+            if not reading_infos and (commission.rejected_at is not None or commission.review_resolved_at is not None):
                 return jsonify(message="Der Auftrag wurde abgelehnt oder abschließend geprüft.", code="commission_closed"), 409
-            if commission.approval_state == "pending" and not re.search(r"/photos(?:/\d+)?$", path):
+            if not reading_infos and commission.approval_state == "pending" and not re.search(r"/photos(?:/\d+)?$", path):
                 return jsonify(message="Der Auftrag wartet auf die Freigabe.", code="awaiting_approval"), 503
-            if not commission.is_actionable and not re.search(r"/photos(?:/\d+)?$", path):
+            if not reading_infos and not commission.is_actionable and not re.search(r"/photos(?:/\d+)?$", path):
                 return jsonify(message="Der Auftrag wartet noch auf die Wowiport-Bestätigung.", code="awaiting_erp"), 503
             settled = status_change and already_applied_status(commission, path.rsplit("/", 1)[-1], body) and can_edit_commission(commission, user)
         predecessor = db.session.get(MobileSyncOperation, (user_id, predecessor_id)) if predecessor_id and predecessor_id != operation_id else None

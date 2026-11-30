@@ -258,6 +258,114 @@ class InitialProcessDescriptionTests(unittest.TestCase):
         self.assertEqual(read.json["total"], 1)
         self.assertIsNone(self.db.session.get(self.models.ProcessInfoRead, (original.id, self.craftsman.id)))
 
+    def test_canceled_order_infos_can_be_found_and_read_without_leaving_a_badge(self):
+        self.known_thread()
+        self.remote.get_process_notes.return_value = [self.note(101, "Bitte die Stornierung beachten.")]
+        self.commission.local_status = "canceled"
+        self.db.session.commit()
+        response = self.client.get(f"/api/commissions/{self.commission.id}/infos", headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        message_id = response.json["items"][0]["id"]
+        summary = self.client.get("/api/process-infos/unread", headers=self.headers)
+        self.assertEqual(summary.json, {"total": 1, "by_commission": {str(self.commission.id): 1}})
+        read = self.client.post(f"/api/commissions/{self.commission.id}/infos/read", headers=self.headers, json={"info_ids": [message_id]})
+        self.assertEqual(read.status_code, 200)
+        self.assertEqual(read.json["total"], 0)
+        self.assertEqual(self.service.unread_count_for_user(self.craftsman.id), 0)
+
+    def test_inaccessible_orders_do_not_contribute_to_the_unread_badge(self):
+        self.known_thread()
+        self.remote.get_process_notes.return_value = [self.note(101, "Echte Zusatzinformation")]
+        self.client.get(f"/api/commissions/{self.commission.id}/infos", headers=self.headers)
+        self.assertEqual(self.service.unread_count_for_user(self.craftsman.id), 1)
+        for fields in ({"approval_state": "pending"}, {"local_status": "deleted"}, {"deleted_at": self.models.utc_now()}, {"user_id": self.office.id}):
+            with self.subTest(fields=fields):
+                self.commission.approval_state = "not_required"
+                self.commission.local_status = "open"
+                self.commission.deleted_at = None
+                self.commission.user_id = self.craftsman.id
+                for key, value in fields.items():
+                    setattr(self.commission, key, value)
+                self.db.session.commit()
+                self.assertEqual(self.service.unread_count_for_user(self.craftsman.id), 0)
+                self.assertEqual(self.service.unread_summary_for_user(self.craftsman.id), {"total": 0, "by_commission": {}})
+
+    def test_read_all_marks_only_own_visible_office_infos_including_canceled_orders(self):
+        commissions = [self.commission]
+        for process_id, fields in (
+            (901, {"local_status": "canceled"}),
+            (902, {"user_id": self.office.id}),
+            (903, {"local_status": "deleted"}),
+            (904, {"deleted_at": self.models.utc_now()}),
+            (905, {"approval_state": "pending"}),
+            (900, {}),
+        ):
+            commission = self.models.Commission(
+                crafts_process_erp_id=process_id, user_id=self.craftsman.id,
+                created_by=self.office, local_official=self.office, local_status="open", source="web",
+            )
+            for key, value in fields.items():
+                setattr(commission, key, value)
+            commissions.append(commission)
+            self.db.session.add(commission)
+        messages = [self.models.ProcessInfo(
+            process_erp_id=process_id, direction="office", body="Zusatzinfo", erp_body="Zusatzinfo", state="synced",
+        ) for process_id in range(900, 906)]
+        messages.extend(self.models.ProcessInfo(
+            process_erp_id=900, direction=direction, body="Andere Information", erp_body="Andere Information", state=state,
+        ) for direction, state in (("craftsman", "synced"), ("office", "initial_description"), ("office", "pending")))
+        self.db.session.add_all(messages)
+        self.db.session.commit()
+
+        response = self.client.post("/api/process-infos/read-all", headers=self.headers, json={"user_id": self.office.id})
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["summary"], {
+            "total": 0, "by_commission": {str(commission.id): 0 for commission in (commissions[0], commissions[1], commissions[-1])},
+        })
+        self.assertEqual({item["id"] for item in response.json["read_items"]}, {message.id for message in messages[:2]})
+        self.assertEqual(self.models.ProcessInfoRead.query.count(), 2)
+        for message in messages[:2]:
+            receipt = self.db.session.get(self.models.ProcessInfoRead, (message.id, self.craftsman.id))
+            self.assertEqual(receipt.read_version, message.version)
+            self.assertTrue(receipt.read_verified)
+            self.assertIsNotNone(receipt.read_at)
+        self.assertEqual(self.service.unread_count_for_user(self.office.id), 1)
+
+    def test_read_all_is_idempotent_and_later_messages_or_versions_stay_unread(self):
+        message = self.models.ProcessInfo(
+            process_erp_id=900, direction="office", body="Zusatzinfo", erp_body="Zusatzinfo", state="synced", version=2,
+        )
+        self.db.session.add(message)
+        self.db.session.commit()
+        receipt = self.models.ProcessInfoRead(
+            process_info_id=message.id, user_id=self.craftsman.id, read_version=2, read_verified=False,
+        )
+        self.db.session.add(receipt)
+        self.db.session.commit()
+        first = self.client.post("/api/process-infos/read-all", headers=self.headers, json={})
+        self.assertEqual(first.status_code, 200)
+        self.assertTrue(receipt.read_verified)
+        read_at = receipt.read_at
+        second = self.client.post("/api/process-infos/read-all", headers=self.headers, json={})
+        self.assertEqual(second.json, first.json)
+        self.assertEqual(receipt.read_at, read_at)
+        self.assertEqual(self.models.ProcessInfoRead.query.count(), 1)
+        message.version += 1
+        later = self.models.ProcessInfo(
+            process_erp_id=900, direction="office", body="Neue Zusatzinfo", erp_body="Neue Zusatzinfo", state="synced",
+        )
+        self.db.session.add(later)
+        self.db.session.commit()
+        self.assertEqual(self.service.unread_count_for_user(self.craftsman.id), 2)
+        self.assertEqual(receipt.read_version, 2)
+        self.assertTrue(self.service.is_info_unread(later, self.craftsman.id))
+
+    def test_read_all_requires_authentication(self):
+        response = self.client.post("/api/process-infos/read-all", json={})
+        self.assertEqual(response.status_code, 401)
+        self.assertEqual(self.models.ProcessInfoRead.query.count(), 0)
+
     def test_web_order_passes_only_additional_messages_to_its_template(self):
         self.remote.get_process_notes.return_value = [self.note(100, self.commission.description), self.note(101, "Echte Zusatzinfo.")]
         view = self.detail_context("app/admin.py", commission_id=self.commission.id)

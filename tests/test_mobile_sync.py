@@ -49,7 +49,7 @@ class MobileSynchronizationTests(unittest.TestCase):
 
         def viewable(commission_id, user):
             commission = cls.db.session.get(cls.models.Commission, commission_id)
-            if commission is None:
+            if commission is None or commission.deleted_at is not None or commission.local_status == "deleted":
                 abort(404)
             if commission.user_id != user.id:
                 abort(403)
@@ -144,6 +144,20 @@ class MobileSynchronizationTests(unittest.TestCase):
         def times(commission_id):
             viewable(commission_id, current_user())
             return jsonify(items=[{"id": entry.id, "minutes": entry.minutes} for entry in cls.models.TimeEntry.query.filter_by(commission_id=commission_id).all()])
+
+        @cls.app.get("/api/commissions/<int:commission_id>/completion-check")
+        def completion_check(commission_id):
+            commission = viewable(commission_id, current_user())
+            if commission.local_status == "canceled":
+                abort(403)
+            return jsonify(ready=True)
+
+        @cls.app.post("/api/commissions/<int:commission_id>/infos/read")
+        def read_infos(commission_id):
+            commission = viewable(commission_id, current_user())
+            commission.raw_payload = {"read": request.get_json()["items"]}
+            cls.transactions.commit_mobile_changes()
+            return jsonify(total=0, by_commission={})
 
         cls.tables = [model.__table__ for model in (
             cls.models.User, cls.models.Commission, cls.models.TimeEntry,
@@ -297,6 +311,39 @@ class MobileSynchronizationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.json["items"][0]["status"], 403)
         self.assertNotIn("item", response.json["items"][0]["payload"] or {})
+        self.assertEqual(response.json["items"][0]["payload"]["code"], "commission_unavailable")
+
+    def test_subresource_errors_distinguish_an_unavailable_parent_from_an_unavailable_resource(self):
+        url = "/api/mobile/offline-data"
+        resource = {"path": "/api/commissions/10/completion-check", "query": []}
+        commission = self.db.session.get(self.models.Commission, 10)
+        for status in ("canceled", "deleted"):
+            commission.local_status = status
+            self.db.session.commit()
+            response = self.client.post(url, json={"resources": [resource]}, headers=self.headers)
+            item = response.json["items"][0]
+            self.assertEqual((item["status"], item["payload"]["code"]), (403, "resource_unavailable") if status == "canceled" else (404, "commission_unavailable"))
+        commission.local_status = "open"
+        commission.user_id = 2
+        self.db.session.commit()
+        response = self.client.post(url, json={"resources": [resource]}, headers=self.headers)
+        self.assertEqual(response.json["items"][0]["payload"]["code"], "commission_unavailable")
+        self.assertEqual(response.json["items"][0]["status"], 403)
+
+    def test_canceled_orders_can_acknowledge_visible_infos_without_accepting_bookings(self):
+        commission = self.db.session.get(self.models.Commission, 10)
+        commission.local_status = "canceled"
+        commission.review_resolved_at = self.sync.utc_now()
+        self.db.session.commit()
+        operation = self.operation(path="/api/commissions/10/infos/read", body={"items": [{"id": "info", "version": 1}]})
+        operation.pop("base")
+        response = self.post(operation)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(self.post(operation).json, response.json)
+        self.assertEqual(commission.raw_payload, {"read": [{"id": "info", "version": 1}]})
+        booking = self.post(self.operation())
+        self.assertEqual((booking.status_code, booking.json["code"]), (409, "commission_closed"))
+        self.assertEqual(self.models.TimeEntry.query.count(), 0)
 
     def test_delivery_is_atomic_and_not_created_again_on_retry(self):
         operation = self.operation(body={"minutes": 60, "delivery": True})
@@ -437,11 +484,11 @@ class MobileSynchronizationTests(unittest.TestCase):
 
     def test_removed_and_closed_orders_have_terminal_results(self):
         commission = self.db.session.get(self.models.Commission, 10)
-        for status in ("canceled", "deleted"):
+        for status, expected in (("canceled", (409, "commission_closed")), ("deleted", (404, "commission_unavailable"))):
             commission.local_status = status
             self.db.session.commit()
             response = self.post(self.operation())
-            self.assertEqual((response.status_code, response.json["code"]), (404, "commission_unavailable"))
+            self.assertEqual((response.status_code, response.json["code"]), expected)
         commission.local_status = "completion_review"
         commission.review_resolved_at = self.sync.utc_now()
         self.db.session.commit()

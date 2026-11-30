@@ -211,3 +211,14 @@ Bearer
 Dateien vorerst auf Blacklist stellen, damit alle Typen erlaubt sind.
 
 Dies ist ein Testsatz in der README-Datei von datlaeuft.
+
+
+# WattNu: Synchronisierung und ungelesene Zusatzinfos
+
+Stornierte Aufträge bleiben für berechtigte Benutzer in der mobilen Auftragsliste unter „Alle Status“ und „Storniert“ lesbar. Fachliche Änderungen an stornierten Aufträgen werden abgewiesen; sichtbare Zusatzinformationen dürfen weiterhin als gelesen bestätigt werden. Gelöschte Aufträge, entfernte Zuordnungen und noch nicht freigegebene Aufträge anderer Benutzer bleiben geschützt. Die Zähler für ungelesene Infos verwenden dieselben Sichtbarkeitsregeln.
+
+Unter „Einstellungen“ → „Mitteilungen“ kann WattNu alle bisherigen Zusatzinfos als gelesen markieren. Die Aktion benötigt eine Serververbindung und bestätigt nach Rückfrage den Lesestatus für den angemeldeten Benutzer auf allen Geräten. `POST /api/process-infos/read-all` erfasst nur aktuelle Nachrichtenversionen der eigenen sichtbaren Aufträge, einschließlich stornierter Aufträge, und liefert den aktuellen Zähler sowie die bestätigten Nachrichten-IDs und Versionen zurück. Neue oder später geänderte Zusatzinfos bleiben ungelesen. Die App aktualisiert Zähler und lokale Lesemarkierungen erst nach erfolgreicher Serverantwort; ungesendete Buchungen und Dateien bleiben erhalten.
+
+Beim Laden von Offline-Daten unterscheidet das Backend zwischen einem nicht mehr zugänglichen Auftrag (`commission_unavailable`) und einem nicht verfügbaren Unterbereich (`resource_unavailable`). WattNu kann dadurch veraltete Ladeaufträge beenden, ohne lokale Zeitbuchungen, Fotos oder andere ungesendete Eingaben zu verlieren. Buchungsversuche für stornierte Aufträge erhalten `commission_closed`; der lesbare Auftrag bleibt erhalten.
+
+Für die automatische Bereinigung bereits gespeicherter Ladefehler zuerst das Backend und danach WattNu 1.8.3 (Build 82) einspielen. Die App prüft vorhandene Fehler bei aktiver Verbindung erneut. Nicht mehr erforderliche Ladeaufträge werden entfernt; echte Übertragungsprobleme und fachliche Konflikte bleiben zur Prüfung sichtbar. Änderungen und gelöste Probleme ersetzen den alten Gerätebericht bei der nächsten Meldung, ohne die Drosselung für unveränderte Berichte abzuwarten. Ein manuelles Leeren des App-Speichers ist für diese Bereinigung nicht erforderlich.
