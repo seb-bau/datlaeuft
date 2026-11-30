@@ -117,6 +117,10 @@ class WowiportRestAdapter(RestAdapter):
             raise WowiPyException("Ungültige OPENWOWI-Anmeldedaten erhalten.") from exc
 
     def _do(self, http_method, endpoint, ep_params=None, data=None, force_refresh=False):
+        if http_method.upper() == "GET" and endpoint.strip("/").split("?", 1)[0].casefold() in {
+            "rentaccountingpersondetails/contractors", "rentaccounting/licenseagreements",
+        }:
+            force_refresh = True
         params = dict(ep_params or {})
         if http_method.upper() == "GET":
             params.setdefault("limit", 100)

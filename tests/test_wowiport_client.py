@@ -40,6 +40,20 @@ class WowiportClientTests(unittest.TestCase):
     def token_response(self):
         return response(data={"access_token": "first-token", "refresh_token": "refresh-token"})
 
+    def test_contract_and_partner_reads_always_bypass_the_http_cache(self):
+        for endpoint, forced, expected in (
+            ("RentAccountingPersonDetails/Contractors", False, True),
+            ("RentAccounting/LicenseAgreements", False, True),
+            ("CommissioningRead/Craftsmen", False, False),
+            ("CommissioningRead/Craftsmen", True, True),
+        ):
+            with self.subTest(endpoint=endpoint, forced=forced):
+                with patch.object(transport.requests, "request", side_effect=[self.token_response(), response()]):
+                    client = self.client()
+                    with patch.object(transport.requests_cache, "disabled") as disabled:
+                        client._rest_adapter.get(endpoint, force_refresh=forced)
+                self.assertEqual(disabled.call_count, int(expected))
+
     def test_login_and_all_api_methods_use_timeouts(self):
         with patch.object(transport.requests, "request", side_effect=[
             self.token_response(), *[response(data=[{"Id": 12}]) for _ in range(4)],

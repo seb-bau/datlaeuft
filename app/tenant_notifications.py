@@ -23,6 +23,7 @@ from .settings import SettingKeys, normalize_ticket_source_ids, settings
 from .sms_service import sms_is_suppressed
 from .user_sync import extract_craftsman_display_name
 from .email_templates import commission_email_context, render_email_template, set_email_content
+from .utils import contractor_valid_on
 
 
 def resolve_tenant_notification_choice(value: Any) -> bool:
@@ -63,29 +64,18 @@ def current_tenant_date() -> date:
 
 
 def is_current_contractor(contractor: Any, today: date) -> bool:
-    for name, fallback, is_start in (
-        ("contractual_use_valid_from", "valid_from", True),
-        ("contractual_use_valid_to", "valid_to", False),
-    ):
-        value = read_value(contractor, name)
-        if value in (None, ""):
-            value = read_value(contractor, fallback)
-        if value in (None, ""):
-            continue
-        try:
-            value = value.date() if isinstance(value, datetime) else (
-                value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
-            )
-        except (ValueError, TypeError):
-            return False
-        if (is_start and value > today) or (not is_start and value < today):
-            return False
-    return True
+    return contractor_valid_on(contractor, today)
 
 
 def current_tenant_contractors(commission: Commission, service: Any) -> list[Any]:
     if commission.license_agreement_id is None:
         return []
+    today = current_tenant_date()
+    agreement = WowiLicenseAgreement.query.filter_by(erp_id=commission.license_agreement_id).one_or_none()
+    if agreement is not None and agreement.end_date is not None and agreement.end_date < today:
+        return []
+    if agreement is not None and agreement.start_date is not None:
+        today = max(today, agreement.start_date)
     contractors = service.client.get_contractors(
         license_agreement_id=commission.license_agreement_id,
         fetch_all=True,
@@ -95,10 +85,6 @@ def current_tenant_contractors(commission: Commission, service: Any) -> list[Any
             "includePersonBankAccounts": "false",
         },
     )
-    today = current_tenant_date()
-    agreement = WowiLicenseAgreement.query.filter_by(erp_id=commission.license_agreement_id).one_or_none()
-    if agreement is not None and agreement.start_date is not None:
-        today = max(today, agreement.start_date)
     return [item for item in contractors or [] if is_current_contractor(item, today)]
 
 
@@ -384,9 +370,11 @@ def execute_tenant_notification(item_id: int) -> None:
     from .wowiport import WowiportService
 
     service = WowiportService()
+    current_addresses = tenant_email_addresses(commission, service) if not mail_complete else []
+    eligible = {address.casefold() for address in current_addresses}
     if item.payload is None or ("tickets" not in item.payload and not item.payload.get("delivered")):
         previous_payload = item.payload
-        addresses = previous_payload["recipients"] if previous_payload else tenant_email_addresses(commission, service)
+        addresses = [address for address in previous_payload["recipients"] if address.casefold() in eligible] if previous_payload else current_addresses
         if not addresses:
             item.state = "no_recipients"
             item.locked_at = None
@@ -423,6 +411,17 @@ def execute_tenant_notification(item_id: int) -> None:
         }
         db.session.commit()
 
+    if not mail_complete:
+        recipients = [address for address in item.payload["recipients"] if address in item.payload["delivered"] or address.casefold() in eligible]
+        if recipients != item.payload["recipients"]:
+            item.payload = {**item.payload, "recipients": recipients}
+            db.session.commit()
+        if not recipients:
+            item.state = "no_recipients"
+            item.locked_at = None
+            item.last_error = None
+            db.session.commit()
+            return
     pending = [address for address in item.payload["recipients"] if address not in item.payload["delivered"]]
     if pending:
         smtp_host = settings.get(SettingKeys.SMTP_HOST).strip()
@@ -459,6 +458,8 @@ def execute_tenant_notification(item_id: int) -> None:
         db.session.commit()
 
     document_tenant_notification(item, service)
+    if item.sent_at is None:
+        item.sent_at = utc_now()
     item.state = "sent"
     item.locked_at = None
     item.last_error = None

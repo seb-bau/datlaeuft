@@ -30,7 +30,7 @@ from .openai_service import (
     analyze_ticket_content,
 )
 from .settings import SettingKeys, settings
-from .utils import parse_datetime
+from .utils import contractor_valid_on, parse_datetime
 from .wowiport import WowiportService
 
 
@@ -1033,7 +1033,7 @@ def ticket_list_object_details(tickets: list[TicketMirror]) -> dict[int, tuple[s
             tenant_names = {
                 contractor.display_name.strip()
                 for contractor in agreement.contractors
-                if contractor.active and (contractor.contractual_use_to is None or contractor.contractual_use_to >= today)
+                if contractor.active and contractor_valid_on(contractor, max(today, agreement.start_date or today))
             }
         address = (unit.address if unit else None) or (building.address if building else None)
         position = ""

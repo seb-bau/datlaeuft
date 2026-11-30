@@ -118,7 +118,7 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertEqual(contacts.status_code, 200, contacts.data)
         self.assertEqual(contacts.json["items"][0]["street"], "Weiterleitungsweg 42")
         self.assertEqual(contacts.json["items"][0]["email"], "vormieterin@example.invalid")
-        self.remote.get_invoice_recipient_candidates.assert_called_with(self.agreement.erp_id)
+        self.remote.get_invoice_recipient_candidates.assert_called_with(self.agreement.erp_id, on_date=self.agreement.end_date)
         _, mode = self.configure_former_payment()
         payment = self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id})
         self.assertEqual(payment.status_code, 200, payment.data)
@@ -448,6 +448,16 @@ class InvoiceTenantBillingTests(unittest.TestCase):
             response = self.client.post(url + suffix, data={"title": "Rechnung", "text": "An {recipient_name}"})
             self.assertEqual(response.status_code, 409)
         self.assertIsNone(invoice.cover_letter_title)
+
+    def test_an_outdated_person_selection_cannot_create_a_contract_invoice(self):
+        response = self.client.post("/admin/invoices/new", data={
+            "mode": "agreement", "agreement_id": self.agreement.erp_id, "person_id": 5999,
+        })
+        self.assertEqual(response.status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertIn(("danger", "Die ausgewählte Person gehört nicht zum Mietvertrag."), session.get("_flashes", []))
+        self.assertEqual(self.models.Invoice.query.count(), 0)
+        self.remote.get_invoice_recipient_candidates.assert_called_once_with(self.agreement.erp_id)
 
     def test_former_tenant_search_is_exclusive_and_keeps_selection_through_draft_creation(self):
         today = sys.modules[self.package_name + ".object_directory"].directory_today()

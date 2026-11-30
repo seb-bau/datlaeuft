@@ -172,6 +172,10 @@ class TicketViewTests(unittest.TestCase):
                 erp_id=502, license_agreement_erp_id=401, license_agreement=agreement,
                 display_name="Vorheriger Mieter", contractual_use_to=date(2026, 10, 31),
             ),
+            self.models.WowiContractor(
+                erp_id=503, license_agreement_erp_id=401, license_agreement=agreement,
+                display_name="Späterer Vertragspartner", contractual_use_from=date(2027, 1, 1),
+            ),
         ])
         ticket = self.first_open_ticket
         ticket.ai_state = "ready"
@@ -184,6 +188,7 @@ class TicketViewTests(unittest.TestCase):
         self.assertIn("Erika &amp; Max Muster · Beispielweg 3, 44532 Lünen · 2. OG, links, Hinterhaus", html)
         self.assertNotIn("Vorschlag vorhanden", html)
         self.assertNotIn("Vorheriger Mieter", html)
+        self.assertNotIn("Späterer Vertragspartner", html)
         self.assertNotIn("Beispielweg 1", html)
         self.assertNotIn(self.second_open_ticket.subject, html)
 

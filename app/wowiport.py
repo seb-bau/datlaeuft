@@ -38,6 +38,7 @@ from .models import (
 )
 from .settings import SettingKeys, settings
 from .utils import (
+    contractor_valid_on,
     normalize_country_code,
     parse_datetime,
     ensure_utc,
@@ -2253,6 +2254,8 @@ class WowiportService:
     def get_invoice_recipient_candidates(
         self,
         license_agreement_id: int,
+        *,
+        on_date: date | None = None,
     ) -> list[dict[str, Any]]:
         contractors = self.client.get_contractors(
             license_agreement_id=(
@@ -2265,11 +2268,23 @@ class WowiportService:
                 "includePersonCommunications": "true",
                 "showNullValues": "true",
             },
+            fetch_all=True,
         )
 
         candidates = []
+        today = datetime.now(ZoneInfo("Europe/Berlin")).date()
 
         for contractor in contractors:
+            start = _contact_date(_attr(contractor, "start_contract"))
+            end = _contact_date(_attr(contractor, "end_of_contract"))
+            reference_date = on_date or max(today, start or today)
+            if (
+                _as_int(_attr(contractor, "license_agreement_id")) not in (None, license_agreement_id)
+                or (start is not None and start > reference_date)
+                or (end is not None and end < reference_date)
+                or not contractor_valid_on(contractor, reference_date)
+            ):
+                continue
             person = _attr(
                 contractor,
                 "person",
@@ -2575,8 +2590,10 @@ class WowiportService:
                     continue
                 contractors = self.client.get_contractors(license_agreement_id=agreement_id, fetch_all=True)
                 for contractor in contractors:
-                    contractor_end = _contact_date(_attr(contractor, "contractual_use_valid_to"))
-                    if contractor_end is not None and contractor_end < today:
+                    if (
+                        _as_int(_attr(contractor, "license_agreement_id")) not in (None, agreement_id)
+                        or not contractor_valid_on(contractor, max(today, start or today))
+                    ):
                         continue
                     item = _build_contact_item(contractor)
                     if item is None:
@@ -2622,9 +2639,10 @@ class WowiportService:
         contractors = self.client.get_contractors(license_agreement_id=license_agreement_id, fetch_all=True)
         seen = set()
         for contractor in contractors:
-            start = _contact_date(_attr(contractor, "contractual_use_valid_from"))
-            end = _contact_date(_attr(contractor, "contractual_use_valid_to"))
-            if start is not None and start > today or end is not None and end < today:
+            if (
+                _as_int(_attr(contractor, "license_agreement_id")) not in (None, license_agreement_id)
+                or not contractor_valid_on(contractor, today)
+            ):
                 continue
             contact = _build_contact_item(contractor)
             if contact is None:
@@ -2656,9 +2674,7 @@ class WowiportService:
             agreement_id = _as_int(_attr(contractor, "license_agreement_id"))
             if agreement_id is not None and agreement_id != license_agreement_id:
                 continue
-            start = _contact_date(_attr(contractor, "contractual_use_valid_from"))
-            end = _contact_date(_attr(contractor, "contractual_use_valid_to"))
-            if start is not None and start > today or end is not None and end < today:
+            if not contractor_valid_on(contractor, today):
                 break
             contact = _build_contact_item(contractor)
             if contact is None or not contact["name"]:
@@ -2703,7 +2719,7 @@ class WowiportService:
         if license_agreement_id:
             agreement_list = self.client.get_license_agreements(
                 add_args={"licenseAgreementId": license_agreement_id},
-                add_contractors=True,
+                add_contractors=False,
                 limit=1,
             )
             return agreement_list[0] if agreement_list else None
@@ -2712,7 +2728,7 @@ class WowiportService:
             agreement_list = self.client.get_license_agreements(
                 license_agreement_active_on=datetime.now(),
                 add_args={"useUnitId": use_unit_id},
-                add_contractors=True,
+                add_contractors=False,
                 limit=1,
             )
 
@@ -2726,17 +2742,27 @@ class WowiportService:
             license_agreement: LicenseAgreement | None,
             license_agreement_id: int | None,
     ) -> list[Contractor]:
+        today = datetime.now(ZoneInfo("Europe/Berlin")).date()
+        start = _contact_date(_attr(license_agreement, "start_contract"))
+        end = _contact_date(_attr(license_agreement, "end_of_contract"))
+        reference_date = max(today, start or today)
+        if end is not None and end < reference_date:
+            return []
+        contractors = []
         if license_agreement is not None:
-            contractors = license_agreement.contractors
-            if contractors:
-                return list(contractors)
+            contractors = list(_attr(license_agreement, "contractors") or [])
 
-        if license_agreement_id:
-            return self.client.get_contractors(
+        if not contractors and license_agreement_id:
+            contractors = self.client.get_contractors(
                 license_agreement_id=license_agreement_id,
+                fetch_all=True,
             )
 
-        return []
+        return [
+            item for item in contractors
+            if _as_int(_attr(item, "license_agreement_id")) in (None, license_agreement_id)
+            and contractor_valid_on(item, reference_date)
+        ]
 
     def get_craft_activities(self) -> list[Any]:
         return self.client.get_commissioning_craft_activities(show_null_values=True)
@@ -4321,8 +4347,8 @@ def apply_commission_context(commission: Commission, context: dict[str, Any]) ->
     if context.get("apartment_location"):
         commission.apartment_location = context["apartment_location"]
 
-    if context.get("tenant_name"):
-        commission.tenant_name = context["tenant_name"]
+    if "tenant_name" in context:
+        commission.tenant_name = context["tenant_name"] or None
 
 
 def mark_commission_deleted(erp_id: int) -> Commission | None:
