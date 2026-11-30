@@ -1907,7 +1907,7 @@ def _building_house_number_filter(house_number):
     return func.lower(street).regexp_match(pattern)
 
 
-def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit: int = 50, *, former_tenants: bool = False) -> list[dict[str, Any]]:
+def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit: int = 50, *, former_tenants: bool = False, current_agreement_id: int | None = None) -> list[dict[str, Any]]:
     normalized = " ".join(search_text.split())
     if len(normalized) < 2 or not company_erp_ids:
         return []
@@ -1922,6 +1922,10 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
         WowiContractor.active.is_(True),
         or_(WowiContractor.contractual_use_to.is_(None), WowiContractor.contractual_use_to >= today),
     ]
+    if current_agreement_id is not None and not former_tenants:
+        selected_former = and_(WowiLicenseAgreement.erp_id == current_agreement_id, WowiLicenseAgreement.end_date < today)
+        agreement_filter = or_(agreement_filter, selected_former)
+        tenant_filter = [or_(and_(*tenant_filter), selected_former)]
     tenant_match = WowiLicenseAgreement.contractors.any(and_(
         *tenant_filter,
         *(or_(_search_patterns_filter([pattern], WowiContractor.display_name), unit_match)
@@ -1948,7 +1952,8 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
     choices = []
     seen = set()
     for agreement in agreements:
-        _append_choice(choices, seen, ("license_agreement", agreement.id), former_tenants=former_tenants)
+        ended = agreement.end_date is not None and agreement.end_date < today
+        _append_choice(choices, seen, ("license_agreement", agreement.id), former_tenants=ended)
     return choices
 
 

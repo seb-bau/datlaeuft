@@ -44,6 +44,7 @@ from .logging_service import configure_logging
 from .settings import all_definitions, grouped_definitions, settings, SettingKeys
 from .catalog import sync_catalogs_from_wowiport
 from .object_directory import (
+    directory_today,
     commission_creation_tasks,
     get_commission_object_choice,
     resolve_commission_assignment,
@@ -7837,7 +7838,7 @@ def invoice_contract_recipients(agreement_id: int) -> list[dict]:
         raise ValueError("Die Empfängeranschrift konnte nicht aus Wowiport geladen werden.") from exc
 
 
-def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None = None, former_tenants: bool = False) -> list[dict]:
+def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None = None, former_tenants: bool = False, current_agreement_id: int | None = None) -> list[dict]:
     if len(search_text) < 2:
         return []
     company_erp_ids = []
@@ -7847,7 +7848,7 @@ def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None
         except ValueError:
             continue
         company_erp_ids.append(company.erp_id)
-    return search_invoice_contracts(search_text, company_erp_ids, former_tenants=former_tenants)
+    return search_invoice_contracts(search_text, company_erp_ids, former_tenants=former_tenants, current_agreement_id=current_agreement_id)
 
 
 def render_invoice_create(company_codes, commissions):
@@ -8178,7 +8179,9 @@ def invoice_recipient_search(
     if not invoice.can_edit_agreement:
         return jsonify(message="Mietverträge können nur für einen Entwurf ausgewählt werden."), 409
     search_text = request.args.get("q", "").strip()[:160]
-    return jsonify(items=invoice_contract_results(search_text, existing_issuer_id=invoice.company_code_id))
+    return jsonify(items=invoice_contract_results(
+        search_text, existing_issuer_id=invoice.company_code_id, current_agreement_id=invoice.billing_contract_erp_id,
+    ))
 
 
 @admin_bp.get(
@@ -8196,7 +8199,9 @@ def invoice_recipient_candidates(
         return jsonify(message="Mietverträge können nur für einen Entwurf ausgewählt werden."), 409
     try:
         license_agreement_id = required_form_int(request.args.get("license_agreement_id"), "Vertrag")
-        agreement = tenant_billing_agreement(license_agreement_id)
+        agreement = tenant_billing_agreement(
+            license_agreement_id, allow_former=license_agreement_id == invoice.billing_contract_erp_id,
+        )
         company, issuer = invoice_agreement_companies(agreement, invoice)
     except ValueError as exc:
         return jsonify(message=str(exc)), 400
@@ -8724,7 +8729,7 @@ def save_invoice_draft_form(item: Invoice) -> None:
     if agreement_id is not None:
         if not item.can_edit_agreement:
             raise ValueError("Der Mietvertrag kann nur in einem Rechnungsentwurf geändert werden.")
-        agreement = tenant_billing_agreement(agreement_id)
+        agreement = tenant_billing_agreement(agreement_id, allow_former=agreement_id == item.billing_contract_erp_id)
         person_id = optional_form_int(request.form.get("pending_agreement_person_id"), "Vertragspartner")
         recipient = choose_contract_recipient(invoice_contract_recipients(agreement_id), person_id)
         assign_invoice_agreement(item, agreement, recipient)
@@ -8820,13 +8825,19 @@ def invoice_agreement(
         WowiLicenseAgreement.query
         .filter_by(
             erp_id=license_agreement_erp_id,
-            active=True,
         )
         .one_or_none()
     )
 
     if (
         agreement is None
+        or not (
+            agreement.active
+            or (
+                agreement.erp_id == invoice.billing_contract_erp_id
+                and agreement.end_date is not None and agreement.end_date < directory_today()
+            )
+        )
         or agreement.use_unit is None
         or agreement.use_unit.economic_unit
         is None
