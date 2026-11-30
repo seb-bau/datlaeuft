@@ -1,8 +1,9 @@
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import importlib
 import sys
 import unittest
 from uuid import uuid4
+from unittest.mock import patch
 
 import test_mobile_appointment_features as fixtures
 
@@ -41,6 +42,59 @@ class CompletedCommissionTimeTests(unittest.TestCase):
         self.assertTrue(response.json["allow_time_on_completed_commissions"])
         self.set_allowed(False)
         self.assertFalse(self.client.get("/api/mobile/config").json["allow_time_on_completed_commissions"])
+
+    def test_day_limit_is_optional_validated_and_included_in_mobile_configuration(self):
+        key = self.settings.SettingKeys.TIME_COMPLETED_COMMISSION_DAYS
+        self.assertEqual(self.client.get("/api/mobile/config").json["completed_commission_time_days"], 0)
+        self.settings.settings.set_from_form(key, "7")
+        self.db.session.commit()
+        self.assertEqual(self.client.get("/api/mobile/config").json["completed_commission_time_days"], 7)
+        self.settings.settings.set_from_form(key, None)
+        self.assertEqual(self.settings.settings.get(key), 7)
+        for value in ("-1", "1.5", "36501"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                self.settings.settings.set_from_form(key, value)
+        self.settings.settings.set_from_form(key, "")
+        self.db.session.commit()
+        self.assertEqual(self.settings.settings.get(key), 0)
+
+    def test_day_limit_uses_inclusive_german_calendar_days_even_across_dst(self):
+        self.settings.settings.set(self.settings.SettingKeys.TIME_COMPLETED_COMMISSION_DAYS, 7)
+        self.db.session.commit()
+        for status in ("done", "awaiting_invoice", "tenant_charge_review"):
+            with self.subTest(status=status):
+                commission = self.commission(local_status=status, completed_at=datetime(2026, 10, 24, 22, 30, tzinfo=timezone.utc))
+                with patch.object(self.models, "utc_now", return_value=datetime(2026, 11, 1, 22, 59, tzinfo=timezone.utc)):
+                    self.assertEqual(self.book(commission, service_date="2020-01-01").status_code, 201)
+                with patch.object(self.models, "utc_now", return_value=datetime(2026, 11, 1, 23, tzinfo=timezone.utc)):
+                    response = self.book(commission, service_date="2020-01-01")
+                    self.assertEqual((response.status_code, response.json["code"]), (409, "completed_commission_time_disabled"))
+                self.assertTrue(commission.allows_new_time_entries(allow_on_completed=True, max_days=7, on_date=date(2026, 11, 1)))
+
+    def test_missing_completion_date_and_reopening_follow_the_limited_policy(self):
+        self.settings.settings.set(self.settings.SettingKeys.TIME_COMPLETED_COMMISSION_DAYS, 7)
+        self.db.session.commit()
+        commission = self.commission(local_status="done")
+        self.assertEqual(self.book(commission).status_code, 409)
+        self.assertTrue(commission.allows_new_time_entries(allow_on_completed=True))
+        commission.local_status = "in_progress"
+        self.db.session.commit()
+        self.assertEqual(self.book(commission).status_code, 201)
+
+    def test_expired_offline_operations_keep_successful_receipts_and_cannot_bypass_the_deadline(self):
+        self.settings.settings.set(self.settings.SettingKeys.TIME_COMPLETED_COMMISSION_DAYS, 7)
+        self.db.session.commit()
+        commission = self.commission(local_status="done", completed_at=datetime(2026, 11, 20))
+        operation = {"id": str(uuid4()), "path": f"/api/commissions/{commission.id}/time", "method": "POST", "body": {"minutes": 30, "service_date": "2020-01-01"}}
+        with patch.object(self.models, "utc_now", return_value=datetime(2026, 11, 27, 12, tzinfo=timezone.utc)):
+            saved = self.client.post("/api/mobile/offline-operations", headers=self.headers(), json=operation)
+        self.assertEqual(saved.status_code, 200, saved.data)
+        with patch.object(self.models, "utc_now", return_value=datetime(2026, 11, 28, 12, tzinfo=timezone.utc)):
+            replay = self.client.post("/api/mobile/offline-operations", headers=self.headers(), json=operation)
+            rejected = self.client.post("/api/mobile/offline-operations", headers=self.headers(), json={**operation, "id": str(uuid4())})
+        self.assertEqual(replay.json, saved.json)
+        self.assertEqual(rejected.status_code, 409, rejected.data)
+        self.assertEqual(self.models.TimeEntry.query.count(), 1)
 
     def test_disabling_blocks_new_entries_and_keeps_existing_entries_visible(self):
         commission = self.commission(local_status="done")

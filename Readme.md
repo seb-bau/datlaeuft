@@ -180,6 +180,26 @@ Unter Buchwerke → Rechnungs- und Angebotseinstellungen → Automatische Rechnu
 
 „ohne Anhänge versenden/archivieren“ lässt Arbeitsnachweise und manuelle PDF-Anhänge bei allen Empfängern und im Archiv weg. Das Anschreiben und die eingebettete ZUGFeRD-Datei bleiben enthalten. Die Auswahl wird dauerhaft an der Rechnung gespeichert und gilt auch bei späteren Änderungen am Anschreiben oder erneuter PDF-Erzeugung. „Nur Rechnung als PDF anzeigen“ öffnet unabhängig davon eine Ansicht ohne Anschreiben und Anhänge.
 
+# Vormieter bei der Rechnungserstellung
+
+Vor dem Anlegen eines Rechnungsentwurfs schränkt „In Vormietern suchen“ die Mietvertragssuche auf bereits beendete Verträge ein. Verträge mit heutigem Vertragsende und zukünftige Verträge gehören nicht zu dieser Auswahl. Die Auswahl bleibt beim Öffnen des Vertrags und beim Anlegen des Entwurfs erhalten. Das lokale Objektverzeichnis übernimmt auch ehemalige Mietverträge und Vertragspartner, hält sie aber für die normalen Auftragssuchen inaktiv. Nach dem Einspielen der Änderung den bestehenden Objektabgleich ausführen oder dessen nächsten regulären Lauf abwarten, damit die bisher übersprungenen historischen Verträge vorhanden sind.
+
+Der bereits zugeordnete Vormietervertrag bleibt im Rechnungsentwurf nach Name oder Vertragsnummer auffindbar. Er kann dort erneut ausgewählt werden, um aktuelle Kontaktanschriften und Vertragspartner aus Wowiport zu übernehmen. Die Freigabe gilt für den gebundenen Vertrag und öffnet keinen allgemeinen Zugriff auf andere inaktive Verträge. Kontakt- und Zahlungsdaten lassen sich trotz des Vertragsendes abrufen; die bisherigen Buchwerk- und Bearbeitungsgrenzen bleiben erhalten.
+
+Die Anschrift wird bei der Auswahl aus den Personendaten in Wowiport übernommen und an der Rechnung gespeichert. Sie wird nicht automatisch durch Daten eines Nachmieters ersetzt. Zahlungsinformationen werden über die konkrete Vertrags-ID geladen.
+
+Für Vormieter und bereits ausgeschiedene Vertragsparteien gilt in Rechnung und Mieteranschreiben ausschließlich Überweisung. Das Backend prüft Vertragsende, lokalen Aktivstatus und die hinterlegten Nutzungszeiträume der ausgewählten Person. Ein von Wowiport weiterhin als aktiv gemeldetes SEPA-Mandat wird dabei ignoriert. Für beendete Verträge werden keine SEPA-Zahlungsmodalitäten abgerufen; geliefert wird ausschließlich die Überweisungs-IBAN aus den Vertragsdaten. Fehlt diese, kann das Mieteranschreiben erst nach Klärung der Daten erstellt werden. Aktuelle Mietverträge behalten die bisherige Zahlungsartenprüfung.
+
+Auch manuell übermittelte SEPA-Angaben werden für Vormieter abgewiesen. Alte SEPA-Entwürfe zeigen Überweisung ohne übernommene Einzugs-IBAN und laden die korrekten Vertragsdaten neu. Gespeicherte SEPA-Mieteranschreiben müssen erneut mit Überweisungsdaten gespeichert werden, bevor sie erzeugt oder versendet werden können. Festgeschriebene Originalrechnungen bleiben unverändert; ein neuer Versand einer alten Vormieterrechnung ohne bestätigte Überweisungsdaten wird gesperrt und verlangt eine Prüfung beziehungsweise Rechnungskorrektur. Die Sperre gilt auch für vorgemerkte E-Mail- und DMS-Übergaben. Ändern sich Zahlungsdaten nach dem Speichern des Mieteranschreibens, muss es vor dem Versand erneut geprüft und gespeichert werden.
+
+# Nachträgliche Zeiterfassung
+
+Unter Einstellungen → Zeiterfassung bleibt die Freigabe neuer Zeiten auf abgeschlossenen Aufträgen erhalten. Zusätzlich kann eine Anzahl von Tagen nach Abschluss hinterlegt werden (`time.completed_commission_days`). Leer oder 0 bedeutet unbegrenzt und bewahrt das bisherige Verhalten. Bei X Tagen sind neue Einträge bis einschließlich zum X. Kalendertag nach dem Abschluss in Europe/Berlin erlaubt. Das Leistungsdatum verlängert die Frist nicht. Bei begrenzter Freigabe benötigen abgeschlossene Aufträge ein Abschlussdatum; wieder geöffnete Aufträge unterliegen der Abschlussfrist nicht. Bestehende Rechte für das Lesen, Ändern und Löschen erfasster Zeiten bleiben erhalten.
+
+Die mobile Konfiguration überträgt die Frist als `completed_commission_time_days`; ältere Konfigurationen ohne diesen Wert gelten für die App als unbegrenzt. Die aktualisierte App prüft die zwischengespeicherte Einstellung auch beim Offline-Erfassen. Beim Übertragen entscheidet das Backend anhand seiner aktuellen Einstellung und des aktuellen Kalendertags; nach Fristablauf abgewiesene lokale Einträge bleiben zur Prüfung erhalten. Bereits bestätigte Offline-Operationen sind auch nach Ablauf weiterhin wiederholbar und erzeugen keine doppelten Zeiten.
+
+Die Frist wird nur bei der Zeiterfassung aus vorhandenem Abschlussdatum und Konfiguration berechnet. Dafür sind keine zusätzlichen ERP-Abfragen, Auftragslisten-Abfragen, Zeitgeber oder Hintergrundläufe erforderlich. Zuerst das Backend bereitstellen, danach die App aktualisieren. Eine Datenbankmigration ist nicht erforderlich.
+
 # Webhooks
 
 URL: https://example.com/webhooks/wowiport

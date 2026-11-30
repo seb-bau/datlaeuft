@@ -6,7 +6,7 @@ from markupsafe import escape
 from .document_previews import address_lines
 from .invoice_correspondence import SIGNATURE_ANCHOR, letter_date, prepend_letter_pdf, render_letter_pdf
 from .invoice_document import _format_money
-from .invoice_payments import masked_payment_iban, payment_options_from_wowiport
+from .invoice_payments import invoice_bank_transfer_only, masked_payment_iban, payment_options_from_wowiport
 from .settings import LEGACY_TENANT_CHARGE_CLOSING_TEMPLATE, SettingKeys, settings
 from .tenant_billing import choose_contract_recipient, contract_recipients
 
@@ -41,7 +41,10 @@ def tenant_letter_recipients(invoice, service) -> list[dict]:
 def tenant_letter_payment(invoice, company, service) -> dict:
     agreement_id = invoice.tenant_billing_reference["agreement_erp_id"]
     creditor_id = (company.seller_creditor_id or "").strip()
-    available = payment_options_from_wowiport(service, agreement_id, creditor_id)
+    available = payment_options_from_wowiport(
+        service, agreement_id, creditor_id, force_transfer=invoice_bank_transfer_only(invoice),
+        person_id=invoice.tenant_billing_reference.get("person_erp_id"),
+    )
     debit_options = [option for option in available["options"] if option["method"] == "sepa_debit"]
 
     if debit_options:
@@ -64,7 +67,8 @@ def tenant_letter_payment(invoice, company, service) -> dict:
     transfer = next((option for option in available["options"] if option["method"] == "bank_transfer"), {})
     if not transfer.get("iban"):
         raise ValueError("Für diesen Mietvertrag ist in Wowiport keine IBAN für Überweisungen hinterlegt.")
-    return {field: transfer[field] for field in ("method", "source", "iban", "bic")}
+    return {**{field: transfer[field] for field in ("method", "source", "iban", "bic")},
+            **({"bank_transfer_only": True} if available.get("bank_transfer_only") else {})}
 
 
 def tenant_letter_purpose(invoice) -> str:
@@ -104,6 +108,8 @@ def tenant_letter_form_values(invoice, company, today, caseworker_name) -> dict:
 
 
 def tenant_letter_context(invoice, company, letter) -> dict:
+    if invoice_bank_transfer_only(invoice) and letter.get("payment", {}).get("method") == "sepa_debit":
+        raise ValueError("Für Vormieter ist nur Überweisung möglich. Bitte das Mieteranschreiben mit aktuellen Überweisungsdaten neu speichern.")
     name = company.seller_name or company.name
     sender_address = address_lines(company, "seller")
     if not company.seller_name:

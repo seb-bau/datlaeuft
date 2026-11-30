@@ -670,6 +670,10 @@ class SettingKeys:
         "Neue Zeiten auf abgeschlossenen Aufträgen erlauben",
         "Zeiterfassung",
     )
+    TIME_COMPLETED_COMMISSION_DAYS = SettingDefinition[int](
+        "time.completed_commission_days", SettingValueType.INT, 0,
+        "Nachträgliche Zeiterfassung: Tage nach Auftragsabschluss", "Zeiterfassung",
+    )
     MOBILE_SHOW_SERVICE_TARGET_TIMES = SettingDefinition[bool](
         "mobile.show_service_target_times",
         SettingValueType.BOOL,
@@ -1032,6 +1036,10 @@ class SettingsService:
         return cast(T, self._deserialize(row.value_text, definition.value_type))
 
     def set(self, definition: SettingDefinition[T], value: T) -> None:
+        if definition.key == SettingKeys.TIME_COMPLETED_COMMISSION_DAYS.key and (
+            isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 36500
+        ):
+            raise ValueError("Die Nachtragsfrist muss eine ganze Zahl von 1 bis 36.500 Tagen sein. Leer oder 0 bedeutet unbegrenzt.")
         if definition.key == SettingKeys.INVOICE_COVER_LETTER_LAYOUT.key:
             value = cast(T, validate_cover_letter_layout(value))
         if definition.key == SettingKeys.INVOICE_LAYOUT.key and value != "":
@@ -1109,6 +1117,7 @@ class SettingsService:
             SettingKeys.INVOICE_TENANT_CHARGE_CUTOFF_DAY.key,
             SettingKeys.INVOICE_TENANT_CHARGE_PURPOSE_TEMPLATE.key,
             SettingKeys.INVOICE_TENANT_CHARGE_CLOSING_TEMPLATE.key,
+            SettingKeys.TIME_COMPLETED_COMMISSION_DAYS.key,
         }:
             return
 

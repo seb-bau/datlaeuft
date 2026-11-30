@@ -482,7 +482,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         self.assertFalse(choices[1]["is_future"])
         self.assertEqual(choices[1]["license_agreement"]["end_date"], "2026-11-13")
 
-    def test_object_sync_includes_future_contracts_and_vacancies_but_excludes_ended_tenancies(self):
+    def test_object_sync_keeps_former_tenants_for_invoices_and_excludes_them_from_current_choices(self):
         service = Mock()
         rows = {
             "CommercialInventory/EconomicUnits": [{"Id": 1001, "IdNum": "WE-COMMON", "CompanyCode": {"Id": 77, "Code": "BW"}}],
@@ -504,14 +504,18 @@ class CommissionObjectLevelTests(unittest.TestCase):
         with patch.object(self.directory, "WowiportService", return_value=service):
             result = self.directory.sync_object_directory()
         self.db.session.commit()
-        self.assertEqual(result["license_agreements"], 2)
+        self.assertEqual(result["license_agreements"], 3)
         self.assertFalse(self.agreement.active)
         self.assertFalse(self.tenant.active)
         choices = self.directory.search_commission_objects("Künftiger", "tenant")
         self.assertEqual(len(choices), 1)
         self.assertTrue(choices[0]["is_future"])
         self.assertEqual(choices[0]["license_agreement"]["erp_id"], 4005)
-        self.assertFalse(self.models.WowiContractor.query.filter_by(erp_id=5007).count())
+        self.assertFalse(self.models.WowiContractor.query.filter_by(erp_id=5007).one().active)
+        former = self.directory.search_invoice_contracts("Erika COMMON", [77], former_tenants=True)
+        self.assertEqual([item["license_agreement"]["erp_id"] for item in former], [4004])
+        self.assertIn("Erika COMMON", former[0]["label"])
+        self.assertEqual(self.directory.search_invoice_contracts("MV-FUTURE", [77], former_tenants=True), [])
         for call in service.read_all_rows.call_args_list:
             if call.args[0] in {"RentAccounting/LicenseAgreements", "RentAccountingPersonDetails/Contractors"}:
                 self.assertNotIn("licenseAgreementActiveOn", call.args[1])

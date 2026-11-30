@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timezone
 from enum import Enum
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from flask_login import UserMixin
 from sqlalchemy import UniqueConstraint, false, true
@@ -1532,6 +1533,25 @@ class Commission(db.Model):
                     CommissionLocalStatus.DELETED.value,
                 }
         )
+
+    def allows_new_time_entries(self, *, allow_on_completed: bool, max_days: int = 0, on_date: date | None = None) -> bool:
+        if self.local_status not in {
+            CommissionLocalStatus.DONE.value, CommissionLocalStatus.AWAITING_INVOICE.value,
+            CommissionLocalStatus.TENANT_CHARGE_REVIEW.value,
+        }:
+            return True
+        if not allow_on_completed:
+            return False
+        if max_days <= 0:
+            return True
+        if self.completed_at is None:
+            return False
+        zone = ZoneInfo("Europe/Berlin")
+        completed = self.completed_at
+        if completed.tzinfo is None:
+            completed = completed.replace(tzinfo=timezone.utc)
+        today = on_date or utc_now().astimezone(zone).date()
+        return (today - completed.astimezone(zone).date()).days <= max_days
 
     @property
     def can_be_canceled(self) -> bool:

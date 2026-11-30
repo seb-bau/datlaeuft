@@ -13,6 +13,8 @@ document.addEventListener("DOMContentLoaded", () => {
   const errorMessage = document.getElementById("paymentEditError");
   const fields = {iban: "paymentIban", bic: "paymentBic", mandate_reference: "paymentMandateReference", creditor_id: "paymentCreditorId", account_holder: "paymentAccountHolder"};
   let value = JSON.parse(input.value);
+  let bankTransferOnly = section.dataset.bankTransferOnly === "true" || value.bank_transfer_only === true;
+  let protectedAgreement = bankTransferOnly ? agreement.value : null;
   let options = [];
   let controller;
   let loading = false;
@@ -33,6 +35,12 @@ document.addEventListener("DOMContentLoaded", () => {
   }
 
   function updateMethod() {
+    if (bankTransferOnly) method.value = "bank_transfer";
+    const sepaOption = document.getElementById("paymentSepaOption");
+    if (sepaOption) {
+      sepaOption.disabled = bankTransferOnly;
+      sepaOption.hidden = bankTransferOnly;
+    }
     const sepa = method.value === "sepa_debit";
     modal.querySelectorAll("[data-sepa-field]").forEach(element => { element.hidden = !sepa; });
     document.getElementById("paymentAccountHelp").textContent = sepa
@@ -55,6 +63,7 @@ document.addEventListener("DOMContentLoaded", () => {
   async function load() {
     controller?.abort();
     const selectedAgreement = agreement.value;
+    bankTransferOnly = bankTransferOnly && protectedAgreement === selectedAgreement;
     options = [];
     if (!selectedAgreement) return;
     const active = new AbortController();
@@ -74,11 +83,18 @@ document.addEventListener("DOMContentLoaded", () => {
       const data = await response.json().catch(() => ({}));
       if (active.signal.aborted || agreement.value !== selectedAgreement) return;
       if (!response.ok || response.redirected || !data.selected || !Array.isArray(data.options)) throw new Error(data.message || "Die Zahlungsinformationen konnten nicht geladen werden.");
-      options = data.options;
-      commit(data.selected);
-      message.textContent = data.requires_selection ? "Mehrere gültige Zahlungsmodalitäten gefunden. Bitte über „ändern“ auswählen."
-        : data.selected.method === "sepa_debit" && (!data.selected.mandate_reference || !data.selected.creditor_id) ? "Bitte Mandatsreferenz und Gläubiger-ID über „ändern“ vervollständigen."
-        : !data.selected.iban ? "In Wowiport ist keine passende Bankverbindung hinterlegt. Bitte über „ändern“ ergänzen." : "Aus Wowiport übernommen.";
+      bankTransferOnly = bankTransferOnly || data.bank_transfer_only === true || data.selected.bank_transfer_only === true;
+      protectedAgreement = bankTransferOnly ? selectedAgreement : null;
+      options = data.options.filter(item => !bankTransferOnly || item.method === "bank_transfer");
+      const selected = bankTransferOnly && data.selected.method !== "bank_transfer"
+        ? options[0] || {method: "bank_transfer", iban: "", bic: "", source: "unresolved", license_agreement_erp_id: Number(selectedAgreement)}
+        : data.selected;
+      commit({...selected, ...(bankTransferOnly ? {bank_transfer_only: true} : {})});
+      updateMethod();
+      message.textContent = !bankTransferOnly && data.requires_selection ? "Mehrere gültige Zahlungsmodalitäten gefunden. Bitte über „ändern“ auswählen."
+        : value.method === "sepa_debit" && (!value.mandate_reference || !value.creditor_id) ? "Bitte Mandatsreferenz und Gläubiger-ID über „ändern“ vervollständigen."
+        : !value.iban ? "In Wowiport ist keine passende Bankverbindung hinterlegt. Bitte über „ändern“ ergänzen."
+        : bankTransferOnly ? "Für Vormieter wird ausschließlich Überweisung verwendet." : "Aus Wowiport übernommen.";
     } catch (error) {
       if (agreement.value !== selectedAgreement || active.signal.aborted && !timedOut) return;
       message.className = "small mt-2 text-danger";
@@ -107,7 +123,13 @@ document.addEventListener("DOMContentLoaded", () => {
     fill(options.find(item => item.method === selected) || {method: selected});
   });
   document.getElementById("paymentApply").addEventListener("click", () => {
+    if (bankTransferOnly && method.value !== "bank_transfer") {
+      errorMessage.textContent = "Für Vormieter ist nur Überweisung möglich.";
+      errorMessage.hidden = false;
+      return;
+    }
     const next = {method: method.value, source: "manual", license_agreement_erp_id: agreement.value ? Number(agreement.value) : null};
+    if (bankTransferOnly) next.bank_transfer_only = true;
     Object.entries(fields).forEach(([name, id]) => { next[name] = document.getElementById(id).value.trim(); });
     next.iban = next.iban.replace(/\s+/g, "").toUpperCase();
     next.bic = next.bic.replace(/\s+/g, "").toUpperCase();
@@ -129,5 +151,6 @@ document.addEventListener("DOMContentLoaded", () => {
     message.textContent = "Die Zahlungsinformationen werden noch geladen. Bitte kurz warten.";
   });
   refresh.disabled = !agreement.value;
+  updateMethod();
   if (agreement.value && value.source === "unresolved") load();
 });

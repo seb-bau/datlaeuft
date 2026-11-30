@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
 from decimal import Decimal
 import importlib.util
 from io import BytesIO
@@ -101,6 +102,48 @@ class InvoicePaymentTests(unittest.TestCase):
         self.assertEqual(selected["method"], "bank_transfer")
         self.assertEqual(selected["iban"], TRANSFER_IBAN)
         self.assertEqual(selected["bic"], "COBADEFFXXX")
+
+    def test_ended_contract_returns_only_transfer_even_when_the_local_cache_and_mandate_are_active(self):
+        agreement, mode = self.api_rows()
+        agreement["EndOfContract"] = (date.today() - timedelta(days=1)).isoformat()
+        service = Mock()
+        service.read_all_rows.return_value = [agreement]
+        result = self.invoice_payments.payment_options_from_wowiport(service, self.agreement.erp_id)
+        self.assertTrue(result["bank_transfer_only"])
+        self.assertEqual(len(result["options"]), 1)
+        self.assertEqual(result["selected"]["method"], "bank_transfer")
+        self.assertEqual(result["selected"]["iban"], TRANSFER_IBAN)
+        self.assertNotIn(DEBIT_IBAN, json.dumps(result))
+        self.assertNotIn("MANDAT-1", json.dumps(result))
+        self.assertEqual(service.read_all_rows.call_count, 1)
+
+    def test_contract_end_is_inclusive_and_future_contracts_keep_the_current_payment_policy(self):
+        agreement, mode = self.api_rows()
+        today = datetime.now(ZoneInfo("Europe/Berlin")).date()
+        for end_date in (today, today + timedelta(days=1)):
+            with self.subTest(end_date=end_date):
+                agreement["EndOfContract"] = end_date.isoformat()
+                service = Mock()
+                service.read_all_rows.side_effect = [[agreement], [mode]]
+                result = self.invoice_payments.payment_options_from_wowiport(service, self.agreement.erp_id)
+                self.assertFalse(result["bank_transfer_only"])
+                self.assertEqual(result["selected"]["method"], "sepa_debit")
+
+    def test_a_departed_party_on_an_existing_contract_also_requires_transfer(self):
+        person_id = 98101
+        self.db.session.add(self.models.WowiContractor(
+            erp_id=98102, license_agreement=self.agreement, license_agreement_erp_id=self.agreement.erp_id,
+            person_erp_id=person_id, display_name="Ausgeschiedene Vertragspartei", active=False,
+            contractual_use_to=date.today() - timedelta(days=1),
+        ))
+        self.db.session.commit()
+        agreement, _ = self.api_rows()
+        service = Mock()
+        service.read_all_rows.return_value = [agreement]
+        result = self.invoice_payments.payment_options_from_wowiport(service, self.agreement.erp_id, person_id=person_id)
+        self.assertTrue(result["bank_transfer_only"])
+        self.assertEqual(result["selected"]["method"], "bank_transfer")
+        self.assertEqual(result["selected"]["iban"], TRANSFER_IBAN)
 
     def test_transfer_uses_the_account_selected_in_contract_banking(self):
         agreement, mode = self.api_rows()

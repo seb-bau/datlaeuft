@@ -165,6 +165,7 @@ def mobile_config() -> Any:
         "show_work_time_target_times": settings.get(SettingKeys.MOBILE_SHOW_WORK_TIME_TARGET_TIMES),
         "time_components_enabled": settings.get(SettingKeys.MOBILE_TIME_COMPONENTS_ENABLED),
         "allow_time_on_completed_commissions": settings.get(SettingKeys.TIME_ALLOW_ON_COMPLETED_COMMISSIONS),
+        "completed_commission_time_days": settings.get(SettingKeys.TIME_COMPLETED_COMMISSION_DAYS),
     })
 
 
@@ -3354,10 +3355,13 @@ def add_time_entry(commission_id: int) -> Any:
             CommissionLocalStatus.AWAITING_INVOICE.value,
             CommissionLocalStatus.TENANT_CHARGE_REVIEW.value,
         }
-        and not settings.get(SettingKeys.TIME_ALLOW_ON_COMPLETED_COMMISSIONS)
+        and not commission.allows_new_time_entries(
+            allow_on_completed=settings.get(SettingKeys.TIME_ALLOW_ON_COMPLETED_COMMISSIONS),
+            max_days=settings.get(SettingKeys.TIME_COMPLETED_COMMISSION_DAYS),
+        )
     ):
         return jsonify(
-            message="Für diesen abgeschlossenen Auftrag können keine neuen Zeiten erfasst werden.",
+            message="Für diesen abgeschlossenen Auftrag können keine neuen Zeiten erfasst werden. Die nachträgliche Zeiterfassung ist deaktiviert, die Nachtragsfrist ist abgelaufen oder das Abschlussdatum fehlt.",
             code="completed_commission_time_disabled",
         ), 409
     data = request.get_json(silent=True) or {}

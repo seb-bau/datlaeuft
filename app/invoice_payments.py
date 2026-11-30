@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 import json
 import re
@@ -10,10 +10,49 @@ from flask import request
 from stdnum.iban import is_valid as valid_iban
 
 from .settings import SettingKeys, settings, validate_invoice_payment_text
+from .models import WowiContractor, WowiLicenseAgreement
 
 
 PAYMENT_LABELS = {"bank_transfer": "Überweisung", "sepa_debit": "SEPA-Mandat"}
 PAYMENT_FIELDS = {"iban": 80, "bic": 40, "mandate_reference": 140, "creditor_id": 80, "account_holder": 255}
+
+
+def former_tenant(agreement_id, person_id=None, *, today=None):
+    if agreement_id is None:
+        return False
+    today = today or datetime.now(ZoneInfo("Europe/Berlin")).date()
+    agreement = WowiLicenseAgreement.query.filter_by(erp_id=agreement_id).one_or_none()
+    if agreement is not None and (not agreement.active or (agreement.end_date is not None and agreement.end_date < today)):
+        return True
+    if person_id is None:
+        return False
+    contractors = WowiContractor.query.filter_by(
+        license_agreement_erp_id=agreement_id, person_erp_id=person_id,
+    ).all()
+    return bool(contractors) and all(item.contractual_use_to is not None and item.contractual_use_to < today for item in contractors)
+
+
+def invoice_bank_transfer_only(invoice):
+    reference = getattr(invoice, "tenant_billing_reference", None) or {}
+    payment = getattr(invoice, "payment_information", None) or {}
+    letter = getattr(invoice, "tenant_charge_letter", None) or {}
+    if payment.get("bank_transfer_only") or letter.get("payment", {}).get("bank_transfer_only"):
+        return True
+    return former_tenant(
+        reference.get("agreement_erp_id") or getattr(invoice, "recipient_license_agreement_erp_id", None),
+        reference.get("person_erp_id") or getattr(invoice, "recipient_person_erp_id", None),
+    )
+
+
+def validate_invoice_payment_policy(invoice):
+    if getattr(invoice, "invoice_kind", "") == "cancellation" or not invoice_bank_transfer_only(invoice):
+        return
+    if getattr(invoice, "tenant_billing_reference", None):
+        payment = (getattr(invoice, "tenant_charge_letter", None) or {}).get("payment", {})
+        if payment.get("method") == "sepa_debit":
+            raise ValueError("Für Vormieter ist nur Überweisung möglich. Bitte das Mieteranschreiben mit aktuellen Überweisungsdaten neu speichern.")
+    elif (getattr(invoice, "payment_information", None) or {}).get("method") != "bank_transfer":
+        raise ValueError("Für Vormieter ist nur Überweisung möglich. Bitte die festgeschriebene Rechnung vor einem neuen Versand auf Überweisungsdaten prüfen und gegebenenfalls korrigieren.")
 
 
 def payment_value(row, key, default=None):
@@ -45,6 +84,8 @@ def normalize_payment_information(value, complete=False):
             raise ValueError("Der Vertrag der Zahlungsinformationen ist ungültig.") from exc
     if "terms_text" in value:
         result["terms_text"] = str(value["terms_text"] or "")
+    if value.get("bank_transfer_only") is True:
+        result["bank_transfer_only"] = True
     if complete:
         if not result["method"] or not result["iban"]:
             raise ValueError("Bitte die Zahlungsinformationen abrufen oder über „ändern“ vervollständigen.")
@@ -56,10 +97,13 @@ def normalize_payment_information(value, complete=False):
 def invoice_payment_information(invoice):
     value = getattr(invoice, "payment_information", None)
     agreement_id = invoice.recipient_license_agreement_erp_id
+    transfer_only = invoice_bank_transfer_only(invoice)
+    if transfer_only and (not isinstance(value, dict) or value.get("method") == "sepa_debit"):
+        return {"method": "bank_transfer", "iban": "", "bic": "", "source": "unresolved", "license_agreement_erp_id": agreement_id, "bank_transfer_only": True}
     if isinstance(value, dict):
         if value.get("license_agreement_erp_id") != agreement_id:
             return {"method": "", "iban": "", "bic": "", "source": "unresolved", "license_agreement_erp_id": agreement_id}
-        return dict(value)
+        return {**value, **({"bank_transfer_only": True, "mandate_reference": "", "creditor_id": ""} if transfer_only else {})}
     company = invoice.company_code
     if agreement_id is not None and invoice.status == "draft":
         return {"method": "", "iban": "", "bic": "", "source": "unresolved", "license_agreement_erp_id": agreement_id}
@@ -79,6 +123,11 @@ def save_invoice_payment_form(invoice):
     value = normalize_payment_information(value)
     if value.get("license_agreement_erp_id") != invoice.recipient_license_agreement_erp_id:
         raise ValueError("Die Zahlungsinformationen gehören zu einem anderen Vertrag. Bitte neu abrufen.")
+    if invoice_bank_transfer_only(invoice) or value.get("bank_transfer_only"):
+        if value["method"] == "sepa_debit":
+            raise ValueError("Für Vormieter ist nur Überweisung möglich. Bitte die Überweisungsdaten neu aus Wowiport laden.")
+        value["bank_transfer_only"] = True
+        value["mandate_reference"] = value["creditor_id"] = ""
     value.pop("terms_text", None)
     invoice.payment_information = value
 
@@ -120,7 +169,7 @@ def freeze_invoice_payment_information(invoice):
                                    "terms_text": context["payment_terms_text"]}
 
 
-def payment_options_from_wowiport(service, agreement_id, creditor_id=""):
+def payment_options_from_wowiport(service, agreement_id, creditor_id="", *, force_transfer=False, person_id=None):
     today = datetime.now(ZoneInfo("Europe/Berlin")).date()
     agreements = service.read_all_rows("RentAccounting/LicenseAgreements", {
         "licenseAgreementId": agreement_id, "includeBanking": "true", "showNullValues": "true",
@@ -128,6 +177,9 @@ def payment_options_from_wowiport(service, agreement_id, creditor_id=""):
     agreement = next((row for row in agreements if int(payment_value(row, "Id") or 0) == agreement_id), None)
     if agreement is None:
         raise ValueError("Der Vertrag konnte nicht aus Wowiport geladen werden.")
+    end_value = payment_value(agreement, "EndOfContract") or payment_value(agreement, "EndDate")
+    end_date = date.fromisoformat(str(end_value)[:10]) if end_value else None
+    transfer_only = force_transfer or former_tenant(agreement_id, person_id, today=today) or (end_date is not None and end_date < today)
     banking = payment_value(agreement, "Banking") or {}
     collective = payment_value(banking, "CollectiveAccount") or {}
     virtual_iban = payment_value(banking, "VirtualIban")
@@ -138,6 +190,10 @@ def payment_options_from_wowiport(service, agreement_id, creditor_id=""):
         transfer_iban = None if payment_value(collective, "NoRealBankAccount") else payment_value(collective, "Iban")
     transfer = {"method": "bank_transfer", "iban": transfer_iban or "", "bic": payment_value(collective, "Bic") or "",
                 "account_holder": payment_value(collective, "AccountHolder") or "", "source": "wowiport", "license_agreement_erp_id": agreement_id}
+    if transfer_only:
+        transfer["bank_transfer_only"] = True
+        transfer = normalize_payment_information(transfer)
+        return {"selected": transfer, "options": [transfer], "requires_selection": False, "bank_transfer_only": True}
     rows = service.read_all_rows("RentAccountingPersonDetails/PaymentModes", {
         "licenseAgreementId": agreement_id, "paymentModeActiveOn": today.isoformat(), "showNullValues": "true",
     })
@@ -179,4 +235,4 @@ def payment_options_from_wowiport(service, agreement_id, creditor_id=""):
     normalized_transfer = normalize_payment_information(transfer)
     if normalized_transfer["iban"] and normalized_transfer not in alternatives:
         alternatives.append(normalized_transfer)
-    return {"selected": selected, "options": alternatives, "requires_selection": len(options) > 1}
+    return {"selected": selected, "options": alternatives, "requires_selection": len(options) > 1, "bank_transfer_only": False}

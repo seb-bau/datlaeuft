@@ -3,6 +3,7 @@ from email import policy
 from email.parser import BytesParser
 from hashlib import sha256
 from io import BytesIO
+from types import SimpleNamespace
 import importlib
 import json
 import sys
@@ -43,6 +44,7 @@ class InvoiceTenantBillingTests(unittest.TestCase):
             "invoice_create", "invoice_edit", "invoice_cover_letter", "invoice_cover_letter_preview",
             "invoice_correspondence", "invoice_complete", "invoice_tenant_charge",
             "invoice_tenant_charge_preview", "invoice_tenant_charge_document",
+            "invoice_recipient_search", "invoice_recipient_candidates", "invoice_payment_information_fetch",
         ):
             view = cls.app.view_functions["admin." + endpoint]
             cls.app.view_functions["admin." + endpoint] = guard(view.__wrapped__)
@@ -77,6 +79,166 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertEqual(response.status_code, 302, response.data[:1000])
         return self.models.Invoice.query.one()
 
+    def create_former_invoice(self, billing="company"):
+        self.agreement.active = False
+        self.agreement.end_date = sys.modules[self.package_name + ".object_directory"].directory_today() - timedelta(days=30)
+        for contractor in self.agreement.contractors:
+            contractor.active = False
+            contractor.contractual_use_to = self.agreement.end_date
+        self.party.update(street="Weiterleitungsweg 42", email="vormieterin@example.invalid")
+        if billing != "company":
+            self.company.tenant_billing_issuer = None
+            self.company.document_creation_disabled = False
+            self.company.tenant_charge_letter_enabled = billing == "self"
+        self.db.session.commit()
+        response = self.client.post("/admin/invoices/new", data={
+            "mode": "agreement", "agreement_id": self.agreement.erp_id,
+            "person_id": self.party["person_id"], "former_tenants": "1",
+        })
+        self.assertEqual(response.status_code, 302, response.data[:1000])
+        return self.models.Invoice.query.order_by(self.models.Invoice.id.desc()).first()
+
+    def configure_former_payment(self, method="sepa"):
+        agreement, mode = self.api_rows(method)
+        agreement["EndOfContract"] = self.agreement.end_date.isoformat()
+        if method == "sepa":
+            mode["SepaMandate"]["CreditorIdentifier"] = self.company.seller_creditor_id
+        def rows(endpoint, params=None, **kwargs):
+            self.assertEqual(params["licenseAgreementId"], self.agreement.erp_id)
+            self.assertNotIn("licenseAgreementActiveOn", params)
+            return [agreement] if endpoint.endswith("LicenseAgreements") else [mode]
+        self.remote.read_all_rows.side_effect = rows
+        return agreement, mode
+
+    def test_former_direct_invoice_reloads_contacts_and_payment_then_sends_to_the_forwarding_address(self):
+        invoice = self.create_former_invoice("ordinary")
+        url = f"/admin/invoices/{invoice.id}"
+        self.assertIsNone(invoice.tenant_billing_reference)
+        contacts = self.client.get(url + "/recipient-candidates", query_string={"license_agreement_id": self.agreement.erp_id})
+        self.assertEqual(contacts.status_code, 200, contacts.data)
+        self.assertEqual(contacts.json["items"][0]["street"], "Weiterleitungsweg 42")
+        self.assertEqual(contacts.json["items"][0]["email"], "vormieterin@example.invalid")
+        self.remote.get_invoice_recipient_candidates.assert_called_with(self.agreement.erp_id)
+        _, mode = self.configure_former_payment()
+        payment = self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id})
+        self.assertEqual(payment.status_code, 200, payment.data)
+        self.assertEqual(payment.json["selected"]["method"], "bank_transfer")
+        self.assertTrue(payment.json["bank_transfer_only"])
+        self.assertEqual([item["method"] for item in payment.json["options"]], ["bank_transfer"])
+        mode["ActiveTo"] = "2020-01-02"
+        payment = self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id})
+        self.assertEqual(payment.status_code, 200, payment.data)
+        selected = payment.json["selected"]
+        self.assertEqual((selected["method"], selected["iban"]), ("bank_transfer", TRANSFER_IBAN))
+        form = self.draft_form()
+        form.update(
+            save_draft="1", service_date_from=form["invoice_date"],
+            recipient_license_agreement_erp_id=str(self.agreement.erp_id), recipient_person_erp_id=str(self.party["person_id"]),
+            saved_contract_erp_id=str(self.agreement.erp_id), payment_information_data=json.dumps(selected),
+            **{"recipient_" + field: self.party.get(field, "") for field in ("name", "street", "postal_code", "town", "email", "country_code")},
+        )
+        self.assertEqual(self.client.post(url, data=form).status_code, 302)
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        self.assertEqual(invoice.status, "finalized")
+        self.assertFalse(self.agreement.active)
+        self.assertEqual(invoice.payment_information["license_agreement_erp_id"], self.agreement.erp_id)
+        self.assertEqual(invoice.recipient_street, "Weiterleitungsweg 42")
+        pdf = PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice)))
+        self.assertIn("Weiterleitungsweg 42", pdf.pages[0].extract_text())
+        self.assertIn(TRANSFER_IBAN, pdf.pages[0].extract_text())
+        self.assertEqual(self.queue(invoice, recipient=self.party["email"], complete_invoice=True).status_code, 202)
+        self.workflow.process_workflow_notification_batch()
+        self.assertEqual(self.mail.call_count, 1)
+        self.assertEqual(str(self.mail.call_args.args[0]["To"]), self.party["email"])
+        self.assertEqual(self.client.get(url + "/recipient-candidates", query_string={"license_agreement_id": self.agreement.erp_id}).status_code, 409)
+        self.assertEqual(self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id}).status_code, 409)
+
+    def test_selected_former_contract_is_searchable_by_name_and_can_reload_a_changed_party(self):
+        invoice = self.create_former_invoice()
+        url = f"/admin/invoices/{invoice.id}"
+        other = self.models.WowiLicenseAgreement(
+            erp_id=4901, id_num="MV-UNRELATED", use_unit=self.unit, active=False, is_vacancy=False,
+            end_date=self.agreement.end_date,
+        )
+        self.db.session.add(self.models.WowiContractor(
+            erp_id=5901, license_agreement=other, license_agreement_erp_id=4901,
+            display_name=self.agreement.contractors[0].display_name, active=False,
+        ))
+        self.db.session.commit()
+        name = self.agreement.contractors[0].display_name
+        result = self.client.get(url + "/recipients/search", query_string={"q": name})
+        self.assertEqual(result.status_code, 200)
+        self.assertEqual([item["license_agreement"]["erp_id"] for item in result.json["items"]], [self.agreement.erp_id])
+        self.assertEqual(self.client.get(url + "/recipient-candidates", query_string={"license_agreement_id": 4901}).status_code, 400)
+        new_party = {**self.party, "person_id": 8102, "name": "Andere frühere Vertragspartei", "street": "Neue Kontaktstraße 9"}
+        self.remote.get_invoice_recipient_candidates.return_value = [self.party, new_party]
+        result = self.client.get(url + "/recipient-candidates", query_string={"license_agreement_id": self.agreement.erp_id})
+        self.assertEqual(result.status_code, 200, result.data)
+        form = self.draft_form()
+        form.update(saved_contract_erp_id=str(self.agreement.erp_id), pending_agreement_erp_id=str(self.agreement.erp_id), pending_agreement_person_id=str(new_party["person_id"]))
+        self.assertEqual(self.client.post(url, data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        self.assertEqual(invoice.tenant_billing_reference["person_erp_id"], 8102)
+        self.assertEqual(invoice.tenant_billing_reference["tenant_address"]["street"], "Neue Kontaktstraße 9")
+        self.assertEqual(invoice.billing_contract_erp_id, self.agreement.erp_id)
+
+    def test_former_company_invoice_uses_transfer_for_expired_mandates_and_preserves_contact_snapshot(self):
+        invoice = self.create_former_invoice()
+        url = f"/admin/invoices/{invoice.id}"
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"])
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        _, mode = self.configure_former_payment()
+        mode["ActiveTo"] = "2020-01-02"
+        self.remote.get_invoice_recipient_candidates.return_value = [{**self.party, "person_id": 9902, "name": "Nachmieter"}]
+        letter_form = {
+            "revision": 0, "person_id": self.party["person_id"], "purpose": "Reparatur vor Auszug", "payment_method": "bank_transfer",
+            "due_date": (date.today() + timedelta(days=10)).isoformat(),
+        }
+        self.assertEqual(self.client.post(url + "/tenant-charge?complete=1", data=letter_form).status_code, 302)
+        self.db.session.refresh(invoice)
+        self.assertEqual(invoice.tenant_charge_letter["recipient"]["street"], "Weiterleitungsweg 42")
+        self.assertEqual(invoice.tenant_charge_letter["recipient"]["person_id"], self.party["person_id"])
+        self.assertEqual(invoice.tenant_charge_letter["payment"]["iban"], TRANSFER_IBAN)
+        self.company.invoice_delivery_recipients = ["eg-vormieter@example.invalid"]
+        self.issuer.invoice_delivery_recipients = ["gmbh-falsch@example.invalid"]
+        self.db.session.commit()
+        self.assertEqual(self.queue(invoice, recipient="pruefung@example.invalid", complete_invoice=True).status_code, 202)
+        self.workflow.process_workflow_notification_batch()
+        self.assertEqual({str(call.args[0]["To"]) for call in self.mail.call_args_list}, {"pruefung@example.invalid", "eg-vormieter@example.invalid"})
+        attachment = next(self.mail.call_args.args[0].iter_attachments())
+        pdf = PdfReader(BytesIO(attachment.get_payload(decode=True)))
+        text = pdf.pages[0].extract_text()
+        self.assertIn("Weiterleitungsweg 42", text)
+        self.assertIn(TRANSFER_IBAN, text)
+        self.assertNotIn("Nachmieter", text)
+
+    def test_former_self_billing_forces_transfer_despite_an_active_mandate_and_blocks_changed_accounts(self):
+        self.start_patch(patch.object(self.admin, "WorkReportDocumentError", RuntimeError))
+        invoice = self.create_former_invoice("self")
+        url = f"/admin/invoices/{invoice.id}"
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"])
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        agreement, mode = self.configure_former_payment()
+        values = {"revision": 0, "person_id": self.party["person_id"], "purpose": "Reparatur", "payment_method": "sepa_debit", "due_date": (date.today() + timedelta(days=10)).isoformat()}
+        self.assertEqual(self.client.post(url + "/tenant-charge?complete=1", data=values).status_code, 200)
+        self.assertIsNone(invoice.tenant_charge_letter)
+        values["payment_method"] = "bank_transfer"
+        self.assertEqual(self.client.post(url + "/tenant-charge?complete=1", data=values).status_code, 302)
+        self.assertEqual(invoice.tenant_charge_letter["payment"]["method"], "bank_transfer")
+        agreement["Banking"]["VirtualIBAN"] = DEBIT_IBAN
+        response = self.queue(invoice, recipient=self.party["email"], complete_invoice=True)
+        self.assertEqual(response.status_code, 400, response.data)
+        self.assertIsNone(invoice.completed_at)
+        values.update(revision=1, payment_method="bank_transfer")
+        self.assertEqual(self.client.post(url + "/tenant-charge?complete=1", data=values).status_code, 302)
+        agreement["Banking"]["VirtualIBAN"] = None
+        letters = importlib.import_module(self.package_name + ".tenant_charge_letter")
+        with self.assertRaisesRegex(ValueError, "keine IBAN"):
+            letters.tenant_letter_payment(invoice, self.company, self.remote)
+
     def finalized_delivery_invoice(self):
         invoice = self.create_invoice()
         self.assertEqual(self.upload(invoice, [(self.pdf("MANUELLER BELEG"), "beleg.pdf")]).status_code, 201)
@@ -92,6 +254,115 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         })
         self.assertEqual(saved.location, url + "/delivery/complete", saved.data[:500])
         return invoice
+
+    def test_former_draft_never_relabels_a_saved_debit_account_as_a_transfer_account(self):
+        invoice = self.create_former_invoice("ordinary")
+        payments = importlib.import_module(self.package_name + ".invoice_payments")
+        stale = {
+            "method": "sepa_debit", "iban": DEBIT_IBAN, "bic": "INGDDEFFXXX",
+            "mandate_reference": "MANDAT-1", "creditor_id": self.company.seller_creditor_id,
+            "source": "manual", "license_agreement_erp_id": self.agreement.erp_id,
+            "terms_text": "SEPA-Einzug zum alten Vertrag.",
+        }
+        invoice.payment_information = stale
+        self.db.session.commit()
+        safe = payments.invoice_payment_information(invoice)
+        self.assertEqual((safe["method"], safe["iban"], safe["source"]), ("bank_transfer", "", "unresolved"))
+        self.assertNotIn("terms_text", safe)
+        self.assertEqual(invoice.payment_information, stale)
+        url = f"/admin/invoices/{invoice.id}"
+        page = self.client.get(url).get_data(as_text=True)
+        self.assertIn('data-bank-transfer-only="true"', page)
+        self.assertIn('id="paymentSepaOption" disabled', page)
+        form = self.draft_form()
+        form.update(
+            recipient_license_agreement_erp_id=str(self.agreement.erp_id), saved_contract_erp_id=str(self.agreement.erp_id),
+            payment_information_data=json.dumps(stale), service_date_from=form["invoice_date"], save_draft="1",
+        )
+        rejected = self.client.post(url, data=form)
+        self.assertEqual(rejected.status_code, 200)
+        with self.client.session_transaction() as session:
+            self.assertTrue(any("nur Überweisung" in message for _, message in session.get("_flashes", [])))
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        self.assertEqual(invoice.status, "draft")
+        self.assertIsNone(invoice.invoice_number)
+        self.configure_former_payment()
+        fresh = self.client.get(url + "/payment-information", query_string={"license_agreement_id": self.agreement.erp_id})
+        self.assertEqual(fresh.json["selected"]["iban"], TRANSFER_IBAN)
+        form["payment_information_data"] = json.dumps(fresh.json["selected"])
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        pdf = PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice)))
+        xml = pdf.attachments["factur-x.xml"][0]
+        self.assertIn(TRANSFER_IBAN.encode(), xml)
+        self.assertNotIn(DEBIT_IBAN.encode(), xml)
+        self.assertNotIn(b"MANDAT-1", xml)
+        self.assertNotIn("SEPA-Einzug", pdf.pages[0].extract_text())
+
+    def test_saved_former_sepa_letters_are_blocked_until_saved_with_transfer_data(self):
+        self.start_patch(patch.object(self.admin, "WorkReportDocumentError", RuntimeError))
+        invoice = self.create_former_invoice()
+        url = f"/admin/invoices/{invoice.id}"
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"])
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.configure_former_payment()
+        values = {"revision": 0, "person_id": self.party["person_id"], "purpose": "Reparatur", "payment_method": "bank_transfer", "due_date": (date.today() + timedelta(days=10)).isoformat()}
+        self.assertEqual(self.client.post(url + "/tenant-charge", data=values).status_code, 302)
+        legacy = dict(invoice.tenant_charge_letter)
+        legacy["payment"] = {
+            "method": "sepa_debit", "source": "wowiport", "mandate_reference": "ALTES-MANDAT",
+            "creditor_id": self.company.seller_creditor_id, "iban_display": "DE12 **** **** **** 9890",
+        }
+        invoice.tenant_charge_letter = legacy
+        self.db.session.commit()
+        letters = importlib.import_module(self.package_name + ".tenant_charge_letter")
+        with self.assertRaisesRegex(ValueError, "nur Überweisung"):
+            letters.tenant_charge_package(invoice, self.company, legacy)
+        rejected = self.queue(invoice, complete_invoice=True)
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertIn("nur Überweisung", rejected.json["message"])
+        values["revision"] = 1
+        self.assertEqual(self.client.post(url + "/tenant-charge", data=values).status_code, 302)
+        self.assertEqual(self.queue(invoice, complete_invoice=True).status_code, 202)
+
+    def test_old_finalized_sepa_invoice_stays_immutable_but_cannot_be_sent_again_for_a_former_tenant(self):
+        self.company.tenant_billing_issuer = None
+        self.company.document_creation_disabled = False
+        self.db.session.commit()
+        invoice = self.create_invoice()
+        payments = importlib.import_module(self.package_name + ".invoice_payments")
+        form = self.draft_form()
+        form.update(
+            recipient_license_agreement_erp_id=str(self.agreement.erp_id), service_date_from=form["invoice_date"], save_draft="1",
+            payment_information_data=json.dumps({
+                "method": "sepa_debit", "iban": DEBIT_IBAN, "bic": "INGDDEFFXXX", "mandate_reference": "ALT-SEPA",
+                "creditor_id": self.company.seller_creditor_id, "license_agreement_erp_id": self.agreement.erp_id,
+            }),
+        )
+        self.assertEqual(self.client.post(f"/admin/invoices/{invoice.id}/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        with self.client.session_transaction() as session:
+            messages = session.get("_flashes", [])
+        self.assertEqual(invoice.status, "finalized", messages)
+        original = self.delivery.final_invoice_pdf(invoice)
+        self.agreement.end_date = date.today() - timedelta(days=1)
+        self.agreement.active = False
+        self.db.session.commit()
+        rejected = self.queue(invoice, complete_invoice=True)
+        self.assertEqual(rejected.status_code, 400, rejected.data)
+        self.assertIn("nur Überweisung", rejected.json["message"])
+        self.assertEqual(self.delivery.final_invoice_pdf(invoice), original)
+        with self.assertRaisesRegex(ValueError, "nur Überweisung"):
+            payments.validate_invoice_payment_policy(invoice)
+        with self.assertRaisesRegex(ValueError, "nur Überweisung"):
+            self.dispatch.queue_invoice_dispatch(invoice, original, "dms", "archive", self.creator)
+        queued = SimpleNamespace(payload={
+            "invoice_id": invoice.id, "document_filename": invoice.document_filename,
+            "document_sha256": invoice.document_sha256, "complete_invoice": True,
+        })
+        self.assertFalse(self.delivery.invoice_delivery_is_current(queued))
 
     def test_automatic_copy_uses_the_charged_tenants_company_and_the_sending_caseworker(self):
         self.company.invoice_delivery_recipients = ["eg@example.invalid"]
@@ -177,6 +448,63 @@ class InvoiceTenantBillingTests(unittest.TestCase):
             response = self.client.post(url + suffix, data={"title": "Rechnung", "text": "An {recipient_name}"})
             self.assertEqual(response.status_code, 409)
         self.assertIsNone(invoice.cover_letter_title)
+
+    def test_former_tenant_search_is_exclusive_and_keeps_selection_through_draft_creation(self):
+        today = sys.modules[self.package_name + ".object_directory"].directory_today()
+        former = self.models.WowiLicenseAgreement(
+            erp_id=4900, id_num="MV-FORMER", use_unit=self.unit,
+            start_date=today - timedelta(days=730), end_date=today - timedelta(days=1), active=False, is_vacancy=False,
+        )
+        tenant = self.models.WowiContractor(
+            erp_id=5900, person_erp_id=self.party["person_id"], license_agreement=former,
+            license_agreement_erp_id=4900, display_name="Erika Vormieterin", active=False,
+            contractual_use_to=former.end_date,
+        )
+        self.db.session.add_all([former, tenant])
+        self.db.session.commit()
+        normal = self.client.get("/admin/invoices/new?q=MV-FORMER").get_data(as_text=True)
+        self.assertNotIn("agreement_id=4900", normal)
+        page = self.client.get("/admin/invoices/new?q=Vormieterin&former_tenants=1").get_data(as_text=True)
+        self.assertIn("In Vormietern suchen", page)
+        self.assertIn("Erika Vormieterin", page)
+        self.assertIn("agreement_id=4900", page)
+        self.assertIn("former_tenants=1", page)
+        current = self.client.get("/admin/invoices/new?q=MV-COMMON&former_tenants=1").get_data(as_text=True)
+        self.assertNotIn(f"agreement_id={self.agreement.erp_id}", current)
+        selection = self.client.get("/admin/invoices/new?agreement_id=4900&former_tenants=1").get_data(as_text=True)
+        self.assertIn('name="former_tenants" value="1"', selection)
+        rejected = self.client.post("/admin/invoices/new", data={"mode": "agreement", "agreement_id": 4900})
+        self.assertEqual(rejected.status_code, 200)
+        self.assertEqual(self.models.Invoice.query.count(), 0)
+        response = self.client.post("/admin/invoices/new", data={
+            "mode": "agreement", "agreement_id": 4900, "person_id": self.party["person_id"], "former_tenants": "1",
+        })
+        self.assertEqual(response.status_code, 302, response.data[:1000])
+        invoice = self.models.Invoice.query.one()
+        self.assertEqual(invoice.tenant_billing_reference["agreement_erp_id"], 4900)
+        self.assertEqual(invoice.company_code_id, self.issuer.id)
+        self.assertEqual(self.client.get(response.location).status_code, 200)
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"])
+        finalized = self.client.post(f"/admin/invoices/{invoice.id}/finalize", data=form)
+        self.assertEqual(finalized.status_code, 302, finalized.data[:1000])
+        self.assertEqual(invoice.status, "finalized")
+
+    def test_former_search_excludes_current_future_vacant_and_unrelated_contracts(self):
+        today = sys.modules[self.package_name + ".object_directory"].directory_today()
+        self.agreement.end_date = today
+        for erp_id, fields in (
+            (4910, {"start_date": today + timedelta(days=1)}),
+            (4911, {"end_date": today - timedelta(days=1), "is_vacancy": True}),
+            (4912, {"active": False}),
+        ):
+            agreement = self.models.WowiLicenseAgreement(erp_id=erp_id, id_num=f"SEARCH-{erp_id}", use_unit=self.unit, active=True, is_vacancy=False)
+            for key, value in fields.items():
+                setattr(agreement, key, value)
+            self.db.session.add(agreement)
+        self.db.session.commit()
+        for query in ("MV-COMMON", "SEARCH"):
+            self.assertEqual(self.admin.invoice_contract_results(query, former_tenants=True), [])
 
     def test_inactive_issuer_and_foreign_person_are_rejected(self):
         for person_id, blocked in ((123, False), (self.party["person_id"], True)):
