@@ -400,8 +400,10 @@ class MobileAppointmentFeaturesTests(unittest.TestCase):
         self.assertEqual(self.models.WorkflowNotification.query.count(), 0)
         self.assertIsNone(self.db.session.get(self.models.Commission, commission.id).accepted_appointment_from)
 
-    def test_related_orders_are_classified_without_duplicates_and_open_read_only(self):
+    def test_related_orders_are_classified_without_duplicates_with_regular_access(self):
         anchor = self.commission()
+        self.user.visible_commission_users = [self.other_user]
+        self.db.session.commit()
         contract = self.commission(user=self.other_user, created_by=self.user, source="web")
         unit = self.commission(user=self.other_user, license_agreement_id=3001, license_agreement_idnum="V-2")
         building = self.commission(user=self.other_user, license_agreement_id=None, license_agreement_idnum=None, use_unit_id=None, use_unit_idnum=None)
@@ -412,14 +414,59 @@ class MobileAppointmentFeaturesTests(unittest.TestCase):
         self.assertEqual(result.json["counts"], {"license_agreement": 1, "use_unit": 1, "building": 1})
         self.assertEqual({item["commission"]["id"]: item["relationship"] for item in result.json["items"]}, {contract.id: "license_agreement", unit.id: "use_unit", building.id: "building"})
         for item in result.json["items"]:
-            self.assertFalse(item["direct_access"])
-            self.assertFalse(item["commission"]["can_edit"])
+            self.assertTrue(item["direct_access"])
+            self.assertTrue(item["commission"]["can_edit"])
         detail = self.client.get(f"/api/commissions/{anchor.id}/related/{contract.id}", headers=self.headers())
         self.assertEqual(detail.status_code, 200)
         self.assertEqual(detail.json["item"]["created_by_name"], self.user.display_name)
         self.assertEqual(self.client.get(f"/api/commissions/{anchor.id}/related/{unrelated.id}", headers=self.headers()).status_code, 404)
-        self.assertEqual(self.client.post(f"/api/commissions/{contract.id}/start", headers=self.headers()).status_code, 403)
-        self.assertEqual(self.client.get(f"/api/commissions/{contract.id}/related", headers=self.headers()).status_code, 403)
+        self.assertFalse(detail.json["item"]["can_edit"])
+
+    def test_related_orders_do_not_grant_access_to_unselected_colleagues(self):
+        anchor = self.commission()
+        own = self.commission()
+        colleague = self.commission(user=self.other_user)
+        external = self.commission(user=None, assignment_type="external")
+        for scope in ("mine", "all"):
+            result = self.client.get(f"/api/commissions/{anchor.id}/related?scope={scope}", headers=self.headers()).json
+            self.assertEqual(result["total"], 1)
+            self.assertEqual(result["counts"], {"license_agreement": 1})
+            self.assertEqual([item["commission"]["id"] for item in result["items"]], [own.id])
+        for hidden in (colleague, external):
+            self.assertEqual(self.client.get(f"/api/commissions/{anchor.id}/related/{hidden.id}", headers=self.headers()).status_code, 404)
+        self.assertEqual(self.client.get(f"/api/commissions/{colleague.id}/related", headers=self.headers()).status_code, 403)
+
+    def test_related_scope_mine_keeps_colleagues_out_for_workers_and_administrators(self):
+        anchor = self.commission()
+        own = self.commission()
+        colleague = self.commission(user=self.other_user)
+        self.user.visible_commission_users = [self.other_user]
+        self.db.session.commit()
+        for is_admin in (False, True):
+            self.user.is_admin = is_admin
+            self.db.session.commit()
+            mine = self.client.get(f"/api/commissions/{anchor.id}/related?scope=mine", headers=self.headers()).json
+            self.assertEqual([item["commission"]["id"] for item in mine["items"]], [own.id])
+            all_items = self.client.get(f"/api/commissions/{anchor.id}/related?scope=all", headers=self.headers()).json
+            self.assertEqual({item["commission"]["id"] for item in all_items["items"]}, {own.id, colleague.id})
+        self.assertEqual(self.client.get(f"/api/commissions/{anchor.id}/related?scope=unknown", headers=self.headers()).status_code, 400)
+
+    def test_related_orders_respect_revoked_and_inactive_colleague_access(self):
+        anchor = self.commission()
+        colleague = self.commission(user=self.other_user)
+        self.user.visible_commission_users = [self.other_user]
+        self.db.session.commit()
+        path = f"/api/commissions/{anchor.id}/related"
+        self.assertEqual(self.client.get(path, headers=self.headers()).json["total"], 1)
+        self.other_user.is_active_flag = False
+        self.db.session.commit()
+        self.assertEqual(self.client.get(path, headers=self.headers()).json["total"], 0)
+        self.assertEqual(self.client.get(f"{path}/{colleague.id}", headers=self.headers()).status_code, 404)
+        self.other_user.is_active_flag = True
+        self.user.visible_commission_users = []
+        self.db.session.commit()
+        self.assertEqual(self.client.get(path, headers=self.headers()).json["total"], 0)
+        self.assertEqual(self.client.get(f"{path}/{colleague.id}", headers=self.headers()).status_code, 404)
 
     def test_related_orders_hide_pending_deleted_and_unpublished_orders(self):
         anchor = self.commission()
@@ -428,6 +475,22 @@ class MobileAppointmentFeaturesTests(unittest.TestCase):
             self.assertEqual(self.client.get(f"/api/commissions/{anchor.id}/related/{hidden.id}", headers=self.headers()).status_code, 404)
         result = self.client.get(f"/api/commissions/{anchor.id}/related", headers=self.headers()).json
         self.assertEqual(result["total"], 0)
+
+    def test_related_orders_only_include_active_orders_in_lists_counts_and_details(self):
+        anchor = self.commission()
+        active = [self.commission(local_status=status) for status in ("waiting_for_acceptance", "open", "in_progress")]
+        inactive_values = [
+            {"local_status": status} for status in (
+                "recorded", "waiting_for_approval", "done", "canceled", "completion_review", "tenant_charge_review", "awaiting_invoice",
+            )
+        ] + [{"status_id": status_id} for status_id in (9, 10, 11)] + [{"completed_at": self.models.utc_now()}]
+        for values in inactive_values:
+            hidden = self.commission(**values)
+            self.assertEqual(self.client.get(f"/api/commissions/{anchor.id}/related/{hidden.id}", headers=self.headers()).status_code, 404)
+        result = self.client.get(f"/api/commissions/{anchor.id}/related", headers=self.headers()).json
+        self.assertEqual({item["commission"]["id"] for item in result["items"]}, {item.id for item in active})
+        self.assertEqual(result["total"], 3)
+        self.assertEqual(result["counts"], {"license_agreement": 3})
 
     def test_number_fallback_is_company_scoped_and_does_not_match_conflicting_ids(self):
         anchor = self.commission(building_erp_id=None, use_unit_id=None, license_agreement_id=None)
@@ -439,10 +502,12 @@ class MobileAppointmentFeaturesTests(unittest.TestCase):
         self.db.session.commit()
         self.assertEqual(self.client.get(f"/api/commissions/{anchor.id}/related", headers=self.headers()).json["total"], 0)
 
-    def test_related_pagination_keeps_open_orders_first(self):
+    def test_related_pagination_only_counts_active_visible_orders(self):
         anchor = self.commission()
         for _ in range(21):
             self.commission(local_status="done", completed_at=self.models.utc_now())
+            self.commission(user=self.other_user)
+            self.commission()
         open_order = self.commission()
         result = self.client.get(f"/api/commissions/{anchor.id}/related", headers=self.headers()).json
         self.assertEqual(result["total"], 22)

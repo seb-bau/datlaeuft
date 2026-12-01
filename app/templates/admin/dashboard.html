@@ -110,7 +110,7 @@
   </div>
   {% endif %}
   <div class="col-md-4">
-    <div class="card shadow-sm h-100">
+    <div class="card shadow-sm h-100 dashboard-card">
       <div class="card-body">
         <div class="text-muted">
           {% if current_user.is_admin or current_user.is_foreman %}
@@ -125,7 +125,7 @@
   </div>
   {% if current_user.can_review_work %}
   <div class="col-md-4">
-    <div class="card shadow-sm h-100">
+    <div class="card shadow-sm h-100 dashboard-card">
       <div class="card-body">
         <div class="text-muted">
           <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.performance_reviews', status='needs_review') }}">Zu prüfende Stundenzettel</a>
@@ -135,7 +135,7 @@
     </div>
   </div>
   <div class="col-md-4">
-    <div class="card shadow-sm h-100">
+    <div class="card shadow-sm h-100 dashboard-card">
       <div class="card-body">
         <div class="text-muted">
           <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.performance_reviews', status='needs_review') }}">Zu prüfende Materialbuchungen</a>
@@ -146,7 +146,7 @@
   </div>
   {% endif %}
   <div class="col-md-4">
-    <div class="card shadow-sm h-100">
+    <div class="card shadow-sm h-100 dashboard-card">
       <div class="card-body">
         <div class="text-muted">
           {% if current_user.is_admin or current_user.is_foreman %}

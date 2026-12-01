@@ -992,20 +992,21 @@ def commission_related(commission_id: int) -> Any:
     commission = viewable_commission(commission_id, user)
     if not commission.is_actionable:
         return jsonify({"items": [], "total": 0, "page": 1, "pages": 1, "counts": {}})
+    scope = request.args.get("scope", "all")
+    if scope not in {"mine", "all"}:
+        return jsonify({"message": "Die Auftragsauswahl ist ungültig."}), 400
     try:
         page = int(request.args.get("page", "1"))
         if page < 1:
             raise ValueError
     except ValueError:
         return jsonify({"message": "Die Seite ist ungültig."}), 400
-    result, items = related_commissions(commission, page)
-    visible_ids = viewable_commission_user_ids(user)
+    visible_ids = {user.id} if scope == "mine" else viewable_commission_user_ids(user)
+    result, items = related_commissions(commission, page, user_ids=visible_ids)
     result["items"] = []
     for related, relationship in items:
-        direct_access = visible_ids is None or related.user_id in visible_ids
         item = serialize_commission(related, viewer=user, include_creator=False)
-        item["can_edit"] = direct_access and item["can_edit"]
-        result["items"].append({"commission": item, "relationship": relationship, "direct_access": direct_access})
+        result["items"].append({"commission": item, "relationship": relationship, "direct_access": True})
     return jsonify(result)
 
 
@@ -1018,7 +1019,7 @@ def commission_related_detail(commission_id: int, related_id: int) -> Any:
     commission = viewable_commission(commission_id, user)
     if not commission.is_actionable:
         abort(404)
-    query, _ = related_commission_query(commission)
+    query, _ = related_commission_query(commission, user_ids=viewable_commission_user_ids(user))
     related = query.filter(Commission.id == related_id).one_or_none()
     if related is None:
         abort(404)
