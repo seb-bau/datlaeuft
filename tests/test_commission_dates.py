@@ -331,6 +331,86 @@ class CommissionDateTests(unittest.TestCase):
                 self.assert_status_date(commission, self.previous_date)
                 self.assertEqual(commission.local_status, "in_progress")
 
+    def test_equivalent_erp_snapshots_do_not_repeat_high_priority_pushes_or_emails(self):
+        self.user.craftsman_erp_id = 101
+        self.db.session.commit()
+        payload = {
+            "Id": 100, "IdNum": "A-100", "RecordingDate": "2026-10-01T10:00:00Z",
+            "CommissionStatus": {"Id": 7, "Code": "Accepted"}, "CommissionType": {"Id": 1},
+            "Craftsman": {"Id": 101}, "CommissionItems": [
+                {"Id": 501, "PositionNumber": 1, "CommissionText": "Heizung reparieren", "Units": 1},
+                {"Id": 502, "PositionNumber": 2, "CommissionText": "Thermostat prüfen", "Units": 2},
+            ],
+        }
+        commission = self.wowiport.upsert_commission(payload, sync_signature=self.wowiport._commission_sync_signature(payload))
+        commission.is_high_priority = True
+        self.db.session.commit()
+        service = Mock()
+        push = Mock()
+        email = self.modules[self.package_name + ".workflow_notifications"].enqueue_priority_notification
+        email.reset_mock()
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(self.wowiport, "WowiportService", return_value=service))
+            stack.enter_context(patch.object(self.wowiport, "configured_commission_type_ids", return_value={1}))
+            stack.enter_context(patch.object(self.wowiport, "configured_commission_status_ids", return_value={7}))
+            stack.enter_context(patch.object(self.wowiport, "sync_commission_priority", return_value=False))
+            stack.enter_context(patch.object(self.wowiport, "enqueue_commission_push", push))
+            stack.enter_context(patch.object(self.wowiport, "refresh_commission_context_safely"))
+            stack.enter_context(patch.object(self.wowiport, "sync_commission_documents_safely"))
+            for mode in ("single", "regular"):
+                for recording_date, items in (
+                    ("2026-10-01T12:00:00+02:00", list(reversed(payload["CommissionItems"]))),
+                    ("2026-10-01T10:00:00.000+00:00", payload["CommissionItems"]),
+                ):
+                    equivalent = {**payload, "RecordingDate": recording_date, "CommissionItems": items}
+                    service.get_commission.return_value = equivalent
+                    if mode == "single":
+                        self.wowiport.sync_commission_from_erp(100)
+                    else:
+                        self.wowiport.sync_commission_payload_from_erp(
+                            types.SimpleNamespace(**equivalent, recording_date=recording_date),
+                            {7}, {1}, datetime(2026, 1, 1), datetime(2027, 1, 1),
+                            "recording_date", {101}, service,
+                        )
+                    self.db.session.commit()
+            push.assert_not_called()
+            email.assert_not_called()
+            changed = {**payload, "ContactPersonOnSite": "Neue Ansprechperson"}
+            service.get_commission.return_value = changed
+            self.wowiport.sync_commission_from_erp(100)
+            self.db.session.commit()
+            push.assert_called_once()
+            email.assert_called_once()
+            self.assertEqual(push.call_args.kwargs["event_type"], self.models.PushEventType.CHANGED_COMMISSION)
+            self.wowiport.sync_commission_from_erp(100)
+            push.assert_called_once()
+            email.assert_called_once()
+
+    def test_real_priority_assignment_and_content_changes_still_notify(self):
+        commission = self.commission(user=self.user, is_high_priority=True, craftsman_erp_id=101,
+                                     raw_payload={"sync_signature": "before"})
+        baseline = self.wowiport._commission_notification_signature(commission)
+        push = Mock()
+        email = self.modules[self.package_name + ".workflow_notifications"].enqueue_priority_notification
+        with patch.object(self.wowiport, "enqueue_commission_push", push):
+            for change in ("priority", "assignment", "content", "position"):
+                with self.subTest(change=change):
+                    commission.raw_payload = {"sync_signature": "after"}
+                    commission.contact_person = None
+                    commission.positions.clear()
+                    if change == "content":
+                        commission.contact_person = "Neue Ansprechperson"
+                    if change == "position":
+                        commission.positions.append(self.models.CommissionPosition(position_index=0, commission_text="Neue Position"))
+                    push.reset_mock()
+                    email.reset_mock()
+                    self.wowiport.enqueue_synced_commission_push(
+                        commission, True, None if change == "assignment" else self.user.id, False, "before",
+                        priority_raised=change == "priority", previous_notification_signature=baseline,
+                    )
+                    push.assert_called_once()
+                    email.assert_called_once()
+
     def test_acceptance_records_the_local_change_and_erp_confirmation_preserves_it(self):
         commission = self.commission(
             local_status="waiting_for_acceptance", status_id=12, status_code="WaitForCraftsmanFeedback",

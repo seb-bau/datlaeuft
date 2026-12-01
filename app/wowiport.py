@@ -3124,6 +3124,7 @@ def enqueue_synced_commission_push(
     previous_sync_signature: str | None,
     actor_user_id: int | None = None,
     priority_raised: bool = False,
+    previous_notification_signature: str | None = None,
 ) -> None:
     if (
         commission.approval_state == "pending" or commission.is_retrospective
@@ -3147,6 +3148,10 @@ def enqueue_synced_commission_push(
     elif (
         not previous_sync_signature
         or previous_sync_signature == current_sync_signature
+        or (
+            previous_notification_signature is not None
+            and previous_notification_signature == _commission_notification_signature(commission)
+        )
     ):
         return
     else:
@@ -3176,7 +3181,7 @@ def sync_commission_from_erp(
 
     existing = Commission.query.filter_by(
         erp_id=erp_id
-    ).one_or_none()
+    ).populate_existing().with_for_update().one_or_none()
     existed_before_sync = existing is not None
     previous_user_id = existing.user_id if existing is not None else None
     was_deleted_before_sync = bool(
@@ -3192,6 +3197,7 @@ def sync_commission_from_erp(
            and isinstance(existing.raw_payload, dict)
         else None
     )
+    previous_notification_signature = _commission_notification_signature(existing) if existing is not None else None
     allowed_type_ids = configured_commission_type_ids()
     visible_status_ids = configured_commission_status_ids()
 
@@ -3283,6 +3289,7 @@ def sync_commission_from_erp(
         previous_sync_signature=previous_sync_signature,
         actor_user_id=actor_user_id,
         priority_raised=priority_raised,
+        previous_notification_signature=previous_notification_signature,
     )
 
     return commission
@@ -3582,7 +3589,7 @@ def sync_commission_payload_from_erp(
     )
     existing = Commission.query.filter_by(
         erp_id=erp_id
-    ).one_or_none()
+    ).populate_existing().with_for_update().one_or_none()
     existed_before_sync = existing is not None
     previous_user_id = existing.user_id if existing is not None else None
     was_deleted_before_sync = bool(
@@ -3598,6 +3605,7 @@ def sync_commission_payload_from_erp(
            and isinstance(existing.raw_payload, dict)
         else None
     )
+    previous_notification_signature = _commission_notification_signature(existing) if existing is not None else None
     status_id = _commission_status_id(payload)
     commission_type_id = _commission_type_id(
         payload
@@ -3703,6 +3711,7 @@ def sync_commission_payload_from_erp(
         previous_sync_signature=previous_sync_signature,
         actor_user_id=actor_user_id,
         priority_raised=priority_raised,
+        previous_notification_signature=previous_notification_signature,
     )
 
     return "synced"
@@ -4537,6 +4546,24 @@ def _merge_reference_id(
         )
 
     return resolved_id
+
+
+def _commission_notification_signature(commission: Commission) -> str:
+    values = {name: getattr(commission, name) for name in (
+        "erp_idnum", "code", "status_id", "commission_type_erp_id", "crafts_process_erp_id",
+        "responsible_official_repair_erp_id", "craftsman_erp_id", "damage_location", "contact_person",
+        "title", "description",
+    )}
+    for name in ("recording_date", "release_date", "execution_from", "execution_to"):
+        value = getattr(commission, name)
+        values[name] = ensure_utc(value).isoformat() if value is not None else None
+    positions = [
+        {**position.to_erp_payload(), "internal_description": position.internal_description,
+         "position_number": position.position_number}
+        for position in commission.positions
+    ]
+    values["positions"] = sorted(positions, key=lambda item: json.dumps(item, sort_keys=True, default=str))
+    return hashlib.sha256(json.dumps(values, sort_keys=True, default=str).encode("utf-8")).hexdigest()
 
 
 def _commission_is_unchanged(

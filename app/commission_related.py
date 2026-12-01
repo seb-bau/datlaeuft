@@ -1,7 +1,6 @@
 from sqlalchemy import and_, case, func, or_
 from sqlalchemy.orm import selectinload
 
-from .commission_object_history import open_commission_filter
 from .models import Commission, CommissionLocalStatus
 
 
@@ -29,27 +28,36 @@ def related_identity(commission, id_attribute, number_attribute):
     return identity
 
 
-def related_commission_query(commission):
+def related_commission_query(commission, *, user_ids):
     relationships = [(name, related_identity(commission, id_attribute, number_attribute))
                      for name, id_attribute, number_attribute in RELATED_REFERENCES]
     relationship = case(*[(condition, name) for name, condition in relationships], else_="building")
     query = Commission.query.filter(
         Commission.id != commission.id,
         Commission.deleted_at.is_(None), Commission.local_status != CommissionLocalStatus.DELETED.value,
+        Commission.local_status.in_((
+            CommissionLocalStatus.WAITING_FOR_ACCEPTANCE.value,
+            CommissionLocalStatus.OPEN.value,
+            CommissionLocalStatus.IN_PROGRESS.value,
+        )),
+        Commission.completed_at.is_(None),
+        or_(Commission.status_id.is_(None), Commission.status_id.notin_((9, 10, 11))),
         Commission.approval_state != "pending",
         Commission.erp_id.is_not(None), Commission.erp_idnum.is_not(None), Commission.erp_idnum != "",
         or_(*(condition for _, condition in relationships)),
     )
+    if user_ids is not None:
+        query = query.filter(Commission.user_id.in_(user_ids))
     return query, relationship
 
 
-def related_commissions(commission, page=1):
-    query, relationship = related_commission_query(commission)
+def related_commissions(commission, page=1, *, user_ids):
+    query, relationship = related_commission_query(commission, user_ids=user_ids)
     total = query.count()
     pages = max(1, (total + 19) // 20)
     page = min(page, pages)
     items = query.options(selectinload(Commission.positions), selectinload(Commission.user)).add_columns(relationship).order_by(
-        case((open_commission_filter(), 0), else_=1), case((relationship == "license_agreement", 0), (relationship == "use_unit", 1), else_=2), Commission.recording_date.desc(), Commission.id.desc(),
+        case((relationship == "license_agreement", 0), (relationship == "use_unit", 1), else_=2), Commission.recording_date.desc(), Commission.id.desc(),
     ).offset((page - 1) * 20).limit(20).all()
     counts = {name: count for name, count in query.with_entities(relationship, func.count(Commission.id)).group_by(relationship).all()}
     return {"total": total, "page": page, "pages": pages, "counts": counts}, items

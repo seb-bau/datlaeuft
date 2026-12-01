@@ -501,14 +501,16 @@ html {
   border-color: rgba(255, 193, 7, .68) !important;
 }
 
-.app-body a.card {
+.app-body a.card,
+.app-body .dashboard-card {
   transition:
     border-color .16s ease,
     box-shadow .16s ease,
     transform .16s ease;
 }
 
-.app-body a.card:hover {
+.app-body a.card:hover,
+.app-body .dashboard-card:hover {
   border-color: rgba(8, 127, 98, .3);
   box-shadow:
     0 12px 30px rgba(13, 61, 48, .1) !important;
