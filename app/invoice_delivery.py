@@ -57,7 +57,9 @@ def final_invoice_pdf(invoice, *, include_attachments=None):
         from .invoice_attachments import invoice_pdf_without_attachments
 
         return invoice_pdf_without_attachments(invoice, data)
-    return data
+    from .invoice_attachments import invoice_pdf_with_duplex_separator
+
+    return invoice_pdf_with_duplex_separator(invoice, data)
 
 
 def invoice_pdf_filename(invoice):
@@ -490,8 +492,6 @@ def delivery_complete(invoice_id):
     correspondence = {}
     try:
         channel = dispatch_channel(mode, request.form.get("postal") == "on", request.form.get("portal") == "on")
-        if mode == "dms" and not channel:
-            channel = "archive"
         if dms_dispatch and dms_dispatch.invoice_dispatch["mode"] == "dms":
             if mode == "dms" and channel == dms_dispatch.invoice_dispatch["channel"]:
                 return invoice_response({"state": dms_dispatch.status}, 202)

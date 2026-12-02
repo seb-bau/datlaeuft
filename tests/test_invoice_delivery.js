@@ -22,14 +22,13 @@ function fixture({editable = true, mail = true, dms = false, fetchResult} = {}) 
   const elements = Object.fromEntries(names.map(name => [name, new Element()]));
   if (dms) {
     for (const name of [
-      "invoiceDeliveryDms", "invoiceDeliveryDmsPanel", "invoiceDmsOptions", "invoiceDmsPostalOption", "invoiceDmsPostal",
-      "invoiceDmsPortalOption", "invoiceDmsPortal", "invoiceDmsPortalViaPostal", "invoiceDeliveryDmsSubmit",
+      "invoiceDeliveryDms", "invoiceDeliveryDmsPanel", "invoiceDeliveryDmsSubmit",
     ]) elements[name] = new Element();
-    elements.invoiceDmsPostal.checked = elements.invoiceDmsPortal.checked = true;
   }
   elements.invoiceAttachments.dataset = {endpoint: "/admin/invoices/1/attachments", documentUrl: "/admin/invoices/1/attachments/0"};
   elements.invoiceAttachmentForm.elements = {csrf_token: {value: "csrf-test"}};
   elements.invoiceDeliveryCsrf.value = "csrf-test";
+  elements.invoiceDeliveryForm.action = "/complete";
   elements.invoiceDeliverySystem.checked = !dms;
   if (dms) elements.invoiceDeliveryDms.checked = true;
   elements.invoiceDeliverySend.disabled = true;
@@ -47,7 +46,10 @@ function fixture({editable = true, mail = true, dms = false, fetchResult} = {}) 
       createElement: () => new Element(), addEventListener: (name, callback) => callback()
     },
     window: {location: {origin: "https://example.invalid", assign: target => navigation.push(target)}}, URL, AbortController,
-    FormData: class { constructor(form) { this.form = form; } },
+    FormData: class {
+      constructor(form) { this.form = form; this.mode = elements.invoiceDeliveryDms?.checked ? "dms" : "print"; }
+      get(name) { return name === "mode" ? this.mode : null; }
+    },
     Option: class { constructor(text, value) { this.textContent = text; this.value = value; } },
     crypto: {randomUUID: () => `request-${++nonce}`},
     setTimeout: callback => { timers.set(++nextTimer, callback); return nextTimer; }, clearTimeout: id => timers.delete(id),
@@ -67,7 +69,7 @@ function fixture({editable = true, mail = true, dms = false, fetchResult} = {}) 
   });
   const fire = async (name, event, value = {}) => { for (const handler of elements[name].listeners[event] || []) await handler(value); };
   return {elements, calls, timers, items, fire, navigation,
-    openSystem: async () => { elements.invoiceDeliveryPrint.checked = false; elements.invoiceDeliverySystem.checked = true;  await fire("invoiceDeliverySystem", "change"); },
+    openSystem: async () => { elements.invoiceDeliveryPrint.checked = false; if (elements.invoiceDeliveryDms) elements.invoiceDeliveryDms.checked = false; elements.invoiceDeliverySystem.checked = true; await fire("invoiceDeliverySystem", "change"); },
     choose: async email => { elements.invoiceDeliveryEmail.value = email; await fire("invoiceDeliveryEmail", "input"); }};
 }
 
@@ -229,30 +231,35 @@ test("print mode shows only the print panel", async () => {
   assert.equal(state.elements.invoiceDeliveryEmail.disabled, true);
 });
 
-test("post carrier takes over portal sharing and print mode allows only the portal", async () => {
-  const {elements, fire} = fixture({dms: true});
-  assert.equal(elements.invoiceDmsPostal.checked, true);
-  assert.equal(elements.invoiceDmsPortal.checked, true);
-  assert.equal(elements.invoiceDmsPortal.disabled, true);
-  assert.equal(elements.invoiceDmsPortalViaPostal.hidden, false);
-
-  elements.invoiceDeliveryPrint.checked = true;
-  await fire("invoiceDeliveryPrint", "change");
-  assert.equal(elements.invoiceDmsPostalOption.hidden, true);
-  assert.equal(elements.invoiceDmsPostal.disabled, true);
-  assert.equal(elements.invoiceDmsPortal.disabled, false);
-  assert.equal(elements.invoiceDmsPortal.checked, true);
-  assert.equal(elements.invoiceDmsPortalViaPostal.hidden, true);
+test("postal delivery submits the selected mode without extra dispatch checkboxes", async () => {
+  const state = fixture({dms: true});
+  assert.equal(state.elements.invoiceDeliveryDmsPanel.hidden, false);
+  assert.equal(state.elements.invoiceDeliverySystemPanel.hidden, true);
+  await state.fire("invoiceDeliveryForm", "submit", {preventDefault() {}, submitter: state.elements.invoiceDeliveryDmsSubmit});
+  const request = state.calls.find(call => call.url.pathname === "/complete");
+  assert.equal(request.body.get("mode"), "dms");
+  assert.equal(request.body.get("postal"), null);
+  assert.equal(request.body.get("portal"), null);
+  assert.deepEqual(state.navigation, ["/invoice"]);
 });
 
-test("direct mail submits the selected postal route as an additional action", async () => {
+test("direct mail sends no additional postal or portal action", async () => {
   const state = fixture({dms: true});
   await state.openSystem();
   await state.choose("office@example.invalid");
   await state.fire("invoiceDeliverySend", "click");
   const data = JSON.parse(state.calls.find(call => call.url.pathname === "/send").body);
-  assert.equal(data.postal, true);
-  assert.equal(data.portal, false);
+  assert.equal(data.postal, undefined);
+  assert.equal(data.portal, undefined);
+});
+
+test("an unavailable postal option cannot be submitted", async () => {
+  const state = fixture({dms: true});
+  state.elements.invoiceDeliveryDms.disabled = true;
+  await state.fire("invoiceDeliveryDms", "change");
+  assert.equal(state.elements.invoiceDeliveryDmsSubmit.disabled, true);
+  await state.fire("invoiceDeliveryForm", "submit", {preventDefault() {}});
+  assert.equal(state.calls.some(call => call.url.pathname === "/complete"), false);
 });
 
 test("invalid free email input clears the preview and cannot queue mail", async () => {

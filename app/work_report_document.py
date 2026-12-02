@@ -22,6 +22,7 @@ from .models import (
 from .performance_review_service import (
     active_installed_material_movements,
 )
+from .pdf_sections import add_duplex_separator
 from hashlib import sha256
 import json
 
@@ -574,11 +575,16 @@ def create_invoice_with_work_reports_pdf(
             raise WorkReportDocumentError("Die Rechnungsdatei wurde nicht gefunden.") from exc
 
     try:
+        from .invoice_attachments import invoice_pdf_with_duplex_separator
+
+        invoice_pdf = invoice_pdf_with_duplex_separator(invoice, invoice_pdf)
         invoice_reader = PdfReader(BytesIO(invoice_pdf))
         writer = PdfWriter()
         writer.clone_document_from_reader(
             invoice_reader
         )
+        if not invoice.pdf_attachments:
+            add_duplex_separator(writer)
         report_buffers = []
 
         for commission, entries in groups:

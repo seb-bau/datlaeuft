@@ -1,5 +1,5 @@
 document.addEventListener("DOMContentLoaded", () => {
-    const form = document.getElementById("ticketFilters");
+    const form = document.getElementById("ticketFilters") || document.getElementById("commissionReviewFilters");
     if (!form) {
         return;
     }
@@ -15,10 +15,10 @@ document.addEventListener("DOMContentLoaded", () => {
             const canonical = new URL(form.dataset.currentUrl, current);
             const storageKey = `${form.dataset.stateKey}:${canonical.pathname}`;
             const storage = window.sessionStorage;
-            const names = new Set(["owner", "state", "priority", "department", "ai_state", "q", "page"]);
+            const names = new Set(form.dataset.filterNames?.split(",") || ["owner", "state", "priority", "department", "ai_state", "q", "page"]);
             if (current.searchParams.get("reset") === "1") {
                 storage.removeItem(storageKey);
-                storage.removeItem(searchFocusKey);
+                if (search) storage.removeItem(searchFocusKey);
                 window.history.replaceState(null, "", canonical.pathname);
             } else if (![...current.searchParams.keys()].some(name => names.has(name))) {
                 let saved = null;
@@ -37,14 +37,16 @@ document.addEventListener("DOMContentLoaded", () => {
         } catch {}
     }
 
-    try {
-        const saved = JSON.parse(window.sessionStorage.getItem(searchFocusKey) || "null");
-        window.sessionStorage.removeItem(searchFocusKey);
-        if (search && saved?.value === search.value) {
-            search.focus();
-            search.setSelectionRange(saved.start, saved.end);
-        }
-    } catch {}
+    if (search) {
+        try {
+            const saved = JSON.parse(window.sessionStorage.getItem(searchFocusKey) || "null");
+            window.sessionStorage.removeItem(searchFocusKey);
+            if (saved?.value === search.value) {
+                search.focus();
+                search.setSelectionRange(saved.start, saved.end);
+            }
+        } catch {}
+    }
 
     function cancelSearch() {
         clearTimeout(searchTimer);
@@ -108,7 +110,7 @@ document.addEventListener("DOMContentLoaded", () => {
             ? names[0]
             : names.length ? `${names.length} ausgewählt` : "Sachbearbeiter auswählen";
         summary.title = names.join(", ");
-        summary.setAttribute("aria-label", `Tickets nach Sachbearbeitern filtern: ${summary.textContent}`);
+        summary.setAttribute("aria-label", `${form.dataset.ownerLabel || "Tickets nach Sachbearbeitern filtern"}: ${summary.textContent}`);
     }
 
     filter.addEventListener("change", (event) => {

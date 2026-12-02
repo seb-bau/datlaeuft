@@ -7,30 +7,39 @@
   <div class="card-body">
     {% set queued_dms = dms_dispatch and dms_dispatch.invoice_dispatch.mode == 'dms' %}
     {% set locked_dispatch = queued_dms or pending_delivery %}
-    {% set default_dms = not locked_dispatch and dispatch_options.archive_available %}
+    {% set postal_available = dispatch_options.postal_available and dispatch_options.postal_signer_linked %}
+    {% set default_dms = not locked_dispatch and postal_available and dispatch_options.postal_default %}
     {% if queued_dms %}
-    <p class="mb-2">Übergabe an {{ 'die Poststelle' if dms_dispatch.invoice_dispatch.channel == 'postal' else 'die Mieter-App' if dms_dispatch.invoice_dispatch.channel == 'portal' else 'd.velop' }} vorgemerkt.</p>
+    <p class="mb-2">DMS-Übergabe vorgemerkt{% if dms_dispatch.invoice_dispatch.channel == 'postal' %}: Versand per Poststelle{% endif %}.</p>
     {% if dms_dispatch.error %}<div class="alert alert-warning mb-2" role="alert">{{ dms_dispatch.error }}</div>{% endif %}
     {% endif %}
     <form method="post" id="invoiceDeliveryForm" action="{{ url_for('invoice_delivery.delivery_complete', invoice_id=item.id) }}">
       <input type="hidden" name="csrf_token" id="invoiceDeliveryCsrf" value="{{ csrf_token() }}">
       <fieldset class="mb-3" id="invoiceDeliveryModes" {% if locked_dispatch %}disabled{% endif %}>
         <legend class="fs-6">Wie möchten Sie die Rechnung abschließen?</legend>
-        {% if dispatch_options.archive_available or queued_dms %}
         <div class="form-check mb-2">
-          <input class="form-check-input" type="radio" name="mode" id="invoiceDeliveryDms" value="dms" {% if default_dms or queued_dms %}checked{% endif %}>
-          <label class="form-check-label" for="invoiceDeliveryDms">Nur in d.velop archivieren</label>
+          <input class="form-check-input" type="radio" name="mode" id="invoiceDeliveryDms" value="dms" {% if default_dms or queued_dms %}checked{% endif %} {% if not postal_available %}disabled{% endif %} aria-describedby="invoicePostalHelp">
+          <label class="form-check-label" for="invoiceDeliveryDms">Versand per Poststelle</label>
+          <div class="form-text" id="invoicePostalHelp">
+            {% if not dispatch_options.postal_available %}
+            Die Poststelle ist in der DMS-Anbindung noch nicht eingerichtet.
+            {% elif dispatch_options.postal_signer_linked %}
+            Unterschrift und Freigabe für {{ current_user.display_name }}
+            {% else %}
+            Für dieses Konto fehlt eine gültige Paperwork-Zuordnung. Bitte die Benutzerverwaltung prüfen.
+            {% endif %}
+          </div>
         </div>
-        {% endif %}
         <div class="form-check">
           <input class="form-check-input" type="radio" name="mode" id="invoiceDeliverySystem" value="direct" {% if pending_delivery or (not locked_dispatch and not default_dms) %}checked{% endif %}>
-          <label class="form-check-label" for="invoiceDeliverySystem">Per E-Mail-Versenden</label>
+          <label class="form-check-label" for="invoiceDeliverySystem">Versand per E-Mail</label>
         </div>
         <div class="form-check mt-2">
           <input class="form-check-input" type="radio" name="mode" id="invoiceDeliveryPrint" value="print">
-          <label class="form-check-label" for="invoiceDeliveryPrint">Kein Versand (nur Druck)</label>
+          <label class="form-check-label" for="invoiceDeliveryPrint">Kein Versand</label>
         </div>
       </fieldset>
+      <p class="text-muted small">Die Rechnung wird bei jeder Auswahl archiviert.</p>
       <div class="form-check mb-3">
         <input class="form-check-input" type="checkbox" id="invoiceWithoutAttachments" name="without_attachments"
                {% if item.delivery_without_attachments %}checked data-persisted="true"{% endif %}
@@ -46,36 +55,9 @@
         <p class="mb-0">Für das Buchwerk des belasteten Mieters sind keine automatischen Rechnungsempfänger hinterlegt.</p>
         {% endif %}
       </div>
-      {% if dispatch_options.postal_property or dispatch_options.portal_property %}
-      <fieldset class="mb-3" id="invoiceDmsOptions" {% if locked_dispatch %}disabled{% endif %}>
-        <legend class="fs-6">Übergabe über d.velop</legend>
-        <div class="form-check" id="invoiceDmsPostalOption">
-          <input class="form-check-input" type="checkbox" id="invoiceDmsPostal" name="postal"
-                 {% if dispatch_options.postal_available and dispatch_options.postal_default %}checked{% endif %}
-                 {% if not dispatch_options.postal_available %}disabled{% endif %}>
-          <label class="form-check-label" for="invoiceDmsPostal">Zur Poststelle übertragen</label>
-          {% if not dispatch_options.postal_available %}
-          <div class="form-text">Die Poststelle ist in der DMS-Anbindung noch nicht eingerichtet.</div>
-          {% elif dispatch_options.postal_signer_linked %}
-          <div class="form-text">Unterschrift und Freigabe für {{ current_user.display_name }}</div>
-          {% else %}
-          <div class="form-text">Für dieses Konto fehlt eine gültige Paperwork-Zuordnung. Bitte die Benutzerverwaltung prüfen.</div>
-          {% endif %}
-        </div>
-        <div class="form-check mt-2" id="invoiceDmsPortalOption">
-          <input class="form-check-input" type="checkbox" id="invoiceDmsPortal" name="portal"
-                 {% if dispatch_options.portal_available and dispatch_options.portal_default %}checked{% endif %}
-                 {% if not dispatch_options.portal_available %}disabled{% endif %}>
-          <label class="form-check-label" for="invoiceDmsPortal">In Mieter-App hochladen</label>
-        </div>
-        <p class="small text-muted mb-0 mt-2" id="invoiceDmsPortalViaPostal" hidden>Die Poststelle stellt den Brief nach der Freigabe ins Mieterportal.</p>
-      </fieldset>
-      {% endif %}
-      {% if dispatch_options.archive_available or queued_dms %}
       <div id="invoiceDeliveryDmsPanel" {% if not default_dms %}hidden{% endif %}>
-        <button type="submit" class="btn btn-primary" id="invoiceDeliveryDmsSubmit">In d.velop archivieren und abschließen</button>
+        <button type="submit" class="btn btn-primary" id="invoiceDeliveryDmsSubmit">An die Poststelle übergeben und abschließen</button>
       </div>
-      {% endif %}
       <div id="invoiceDeliveryPrintPanel" hidden>
         <p>Laden Sie die Rechnungs-PDF{% if item.cover_letter_title or item.tenant_charge_letter %} mit Anschreiben{% endif %} zum Drucken herunter und schließen Sie den Vorgang ab.</p>
         <button type="submit" class="btn btn-primary">PDF herunterladen und abschließen</button>

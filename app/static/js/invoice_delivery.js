@@ -104,11 +104,7 @@ document.addEventListener("DOMContentLoaded", () => {
   const system = document.getElementById("invoiceDeliverySystem");
   const print = document.getElementById("invoiceDeliveryPrint");
   const dms = document.getElementById("invoiceDeliveryDms");
-  const dmsOptions = document.getElementById("invoiceDmsOptions");
-  const postal = document.getElementById("invoiceDmsPostal");
-  const portal = document.getElementById("invoiceDmsPortal");
-  const postalAllowed = Boolean(postal && !postal.disabled);
-  const portalAllowed = Boolean(portal && !portal.disabled);
+  const dmsSubmit = document.getElementById("invoiceDeliveryDmsSubmit");
   const recipient = document.getElementById("invoiceDeliveryEmail");
   const withoutAttachments = document.getElementById("invoiceWithoutAttachments");
   const preview = document.getElementById("invoiceDeliveryPreview");
@@ -138,7 +134,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
   function updateControls() {
     modes.disabled = busy || waiting;
-    if (dmsOptions) dmsOptions.disabled = busy || waiting;
+    if (dmsSubmit) dmsSubmit.disabled = busy || waiting || dms.disabled;
     recipient.disabled = busy || waiting || !system.checked;
     withoutAttachments.disabled = busy || waiting || withoutAttachments.dataset.persisted === "true";
     body.readOnly = busy || waiting;
@@ -182,20 +178,8 @@ document.addEventListener("DOMContentLoaded", () => {
     document.getElementById("invoiceDeliveryPrintPanel").hidden = !print.checked || waiting;
     const dmsPanel = document.getElementById("invoiceDeliveryDmsPanel");
     if (dmsPanel) dmsPanel.hidden = !dms.checked || waiting;
-    updateDmsSelection();
     updateControls();
     if (system.checked && !waiting && recipient.value && preview.hidden) await updatePreview();
-  }
-
-  function updateDmsSelection() {
-    if (!dmsOptions) return;
-    const postalSelected = postalAllowed && postal.checked && !print.checked;
-    document.getElementById("invoiceDmsPostalOption").hidden = print.checked;
-    postal.disabled = !postalAllowed || print.checked;
-    portal.disabled = !portalAllowed || postalSelected;
-    document.getElementById("invoiceDmsPortalViaPostal").hidden = !postalSelected;
-    const dmsSubmit = document.getElementById("invoiceDeliveryDmsSubmit");
-    if (dmsSubmit) dmsSubmit.disabled = busy || waiting;
   }
 
   async function updatePreview() {
@@ -241,8 +225,6 @@ document.addEventListener("DOMContentLoaded", () => {
         body: JSON.stringify({
           recipient: recipient.value, request_id: requestId, body: body.value, complete_invoice: true,
           without_attachments: withoutAttachments.checked,
-          postal: Boolean(postal?.checked && !postal.disabled),
-          portal: Boolean(portal?.checked && !portal.disabled),
         })
       }));
       showState(item);
@@ -257,12 +239,12 @@ document.addEventListener("DOMContentLoaded", () => {
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    if (busy || waiting || system.checked) return;
+    if (busy || waiting || system.checked || (dms?.checked && dms.disabled)) return;
     const data = new FormData(form);
     busy = true;
     updateControls();
     if (event.submitter) event.submitter.disabled = true;
-    feedback(dms?.checked ? "Rechnung wird zur DMS-Übergabe vorgemerkt …" : "Datei wird erstellt …");
+    feedback(dms?.checked ? "Rechnung wird an die Poststelle übergeben …" : "Datei wird erstellt …");
     try {
       const response = await fetch(form.action, {method: "POST", body: data});
       if (dms?.checked) {
@@ -299,7 +281,6 @@ document.addEventListener("DOMContentLoaded", () => {
   });
 
   [system, print, dms].forEach(mode => mode?.addEventListener("change", updateMode));
-  [postal, portal].forEach(option => option?.addEventListener("change", updateDmsSelection));
   updateMode();
   if (delivery.dataset.notificationId) loadStatus(delivery.dataset.notificationId).catch(error => feedback(error.message, true));
 });

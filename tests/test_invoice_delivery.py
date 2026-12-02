@@ -1,4 +1,5 @@
 import importlib
+from hashlib import sha256
 from io import BytesIO
 from html.parser import HTMLParser
 from pathlib import Path
@@ -94,11 +95,12 @@ class InvoiceDeliveryTests(unittest.TestCase):
         preview = self.client.post(f"/admin/invoices/{invoice.id}/preview", data=self.draft_form())
         self.assertEqual(preview.status_code, 200, preview.data[:500])
         pages = PdfReader(BytesIO(preview.data)).pages
-        self.assertEqual(len(pages), 4)
+        self.assertEqual(len(pages), 5)
         self.assertIn("Ungespeicherte Reparatur", pages[0].extract_text())
-        self.assertIn("ERSTE ANLAGE 1", pages[1].extract_text())
-        self.assertIn("ERSTE ANLAGE 2", pages[2].extract_text())
-        self.assertIn("ZWEITE ANLAGE 1", pages[3].extract_text())
+        self.assertEqual(pages[1].extract_text(), "")
+        self.assertIn("ERSTE ANLAGE 1", pages[2].extract_text())
+        self.assertIn("ERSTE ANLAGE 2", pages[3].extract_text())
+        self.assertIn("ZWEITE ANLAGE 1", pages[4].extract_text())
         self.db.session.expire_all()
         self.assertIsNone(invoice.invoice_number)
         self.assertEqual(invoice.recipient_name, "Gespeicherter Empfänger")
@@ -166,9 +168,10 @@ class InvoiceDeliveryTests(unittest.TestCase):
         invoice = self.rendered_invoice(with_attachments=True)
         data = self.delivery.final_invoice_pdf(invoice)
         reader = PdfReader(BytesIO(data))
-        self.assertEqual(len(reader.pages), 4)
-        self.assertIn("ANHANG A 1", reader.pages[1].extract_text())
-        self.assertIn("ANHANG B 1", reader.pages[3].extract_text())
+        self.assertEqual(len(reader.pages), 5)
+        self.assertEqual(reader.pages[1].extract_text(), "")
+        self.assertIn("ANHANG A 1", reader.pages[2].extract_text())
+        self.assertIn("ANHANG B 1", reader.pages[4].extract_text())
         xml = reader.attachments["factur-x.xml"][0]
         self.assertIn(invoice.invoice_number.encode(), xml)
         self.assertIn(b"TypeCode>58<", xml)
@@ -202,8 +205,9 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.db.session.expire_all()
         self.assertEqual(invoice.status, "finalized")
         reader = PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice)))
-        self.assertEqual(len(reader.pages), 2)
-        self.assertIn("ANLAGE", reader.pages[1].extract_text())
+        self.assertEqual(len(reader.pages), 3)
+        self.assertEqual(reader.pages[1].extract_text(), "")
+        self.assertIn("ANLAGE", reader.pages[2].extract_text())
         self.assertIn("factur-x.xml", reader.attachments)
         self.assertEqual(self.upload(invoice).status_code, 409)
 
@@ -375,14 +379,14 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.assertIsNone(invoice.completed_at)
         self.assertTrue(self.client.get(f"/admin/invoices/{invoice.id}/delivery/status?complete=1").json["item"]["test_delivery"])
 
-    def test_dms_only_dispatch_uses_the_actor_and_postal_takes_priority_over_portal(self):
+    def test_postal_option_uses_the_actor_and_sets_the_channel_without_a_separate_flag(self):
         invoice = self.rendered_invoice()
         invoice.responsible_user = self.reviewer
         self.db.session.commit()
         url = f"/admin/invoices/{invoice.id}/delivery/complete"
         authors = []
         with patch.object(self.dispatch, "queue_invoice_dispatch", side_effect=lambda item, content, mode, channel, actor: authors.append(actor.id)) as queue:
-            response = self.client.post(url, data={"mode": "dms", "postal": "on", "portal": "on"})
+            response = self.client.post(url, data={"mode": "dms"})
         self.assertEqual(response.status_code, 202, response.data)
         _, content, mode, channel, _ = queue.call_args.args
         self.assertEqual(content, self.delivery.final_invoice_pdf(invoice))
@@ -392,26 +396,29 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.assertEqual(self.models.WorkflowNotification.query.count(), 0)
         self.mail.assert_not_called()
 
-    def test_print_accepts_portal_and_rejects_postal_even_if_sent_by_the_client(self):
+    def test_removed_portal_and_combined_dispatch_actions_are_rejected(self):
         invoice = self.rendered_invoice()
         url = f"/admin/invoices/{invoice.id}/delivery/complete"
         with patch.object(self.dispatch, "queue_invoice_dispatch") as queue:
-            response = self.client.post(url, data={"mode": "print", "postal": "on", "portal": "on"})
-            self.assertEqual(response.status_code, 400)
-            queue.assert_not_called()
-            response = self.client.post(url, data={"mode": "print", "portal": "on"})
-        self.assertEqual(response.mimetype, "application/pdf")
-        self.assertEqual(queue.call_args.args[2:4], ("print", "portal"))
-        self.assertEqual(invoice.completion_mode, "print")
-
-    def test_wizard_archives_without_dispatch_flags_when_no_additional_action_is_selected(self):
-        invoice = self.rendered_invoice()
-        url = f"/admin/invoices/{invoice.id}/delivery/complete"
-        with patch.object(self.dispatch, "queue_invoice_dispatch") as queue:
-            response = self.client.post(url, data={"mode": "dms"})
-        self.assertEqual(response.status_code, 202, response.data)
-        self.assertEqual(queue.call_args.args[2:4], ("dms", "archive"))
+            for mode in ("print", "dms"):
+                response = self.client.post(url, data={"mode": mode, "portal": "on"})
+                self.assertEqual(response.status_code, 400, response.data)
+            self.assertEqual(self.client.post(url, data={"mode": "print", "postal": "on"}).status_code, 400)
+            for values in ({"portal": True}, {"postal": True}):
+                self.assertEqual(self.queue(invoice, complete_invoice=True, **values).status_code, 400)
+        queue.assert_not_called()
         self.assertIsNone(invoice.completed_at)
+        self.assertEqual(self.models.WorkflowNotification.query.count(), 0)
+
+    def test_no_dispatch_archives_without_postal_or_portal_flags(self):
+        invoice = self.rendered_invoice()
+        url = f"/admin/invoices/{invoice.id}/delivery/complete"
+        with patch.object(self.dispatch, "queue_invoice_dispatch") as queue:
+            response = self.client.post(url, data={"mode": "print"})
+        self.assertEqual(response.status_code, 200, response.data[:500])
+        queue.assert_not_called()
+        self.assertEqual(self.archive.call_args.args[4], response.data)
+        self.assertEqual(invoice.completion_mode, "print")
 
     def test_paperwork_import_uses_exact_entra_ids_and_rejects_ambiguous_or_disabled_accounts(self):
         self.creator.entra_oid = str(uuid4())
@@ -474,7 +481,7 @@ class InvoiceDeliveryTests(unittest.TestCase):
             patch.object(service, "profile_snapshot", return_value=profile, create=True),
         ):
             url = f"/admin/invoices/{invoice.id}/delivery/complete"
-            selection = {"mode": "dms", "postal": "on", "portal": "on"}
+            selection = {"mode": "dms"}
             response = self.client.post(url, data=selection)
             self.assertEqual(response.status_code, 400, response.data)
             self.assertIn("Signaturanker", response.json["message"])
@@ -499,8 +506,10 @@ class InvoiceDeliveryTests(unittest.TestCase):
         response = self.client.post(url, data={"mode": "print"})
         self.assertEqual(response.status_code, 200, response.data[:500])
         reader = PdfReader(BytesIO(response.data))
-        self.assertEqual(len(reader.pages), 5)
+        self.assertEqual(len(reader.pages), 7)
         self.assertIn("Ausfertigung zum Drucken", reader.pages[0].extract_text())
+        self.assertEqual(reader.pages[1].extract_text(), "")
+        self.assertEqual(reader.pages[3].extract_text(), "")
         self.assertIn("ANHANG B", reader.pages[-1].extract_text())
         self.assertIn("factur-x.xml", reader.attachments)
         self.db.session.refresh(invoice)
@@ -524,7 +533,7 @@ class InvoiceDeliveryTests(unittest.TestCase):
         text = self.pdf_text(response)
         reader = PdfReader(BytesIO(response.data))
         self.assertGreater(len(reader.pages), 1)
-        self.assertEqual(len(reader.pages), len(PdfReader(BytesIO(original)).pages) - 3)
+        self.assertEqual(len(reader.pages), sum(bool(page.extract_text().strip()) for page in PdfReader(BytesIO(original)).pages[:-3]))
         self.assertIn("Leistung Nummer 99", text)
         self.assertNotIn("Zusätzliches Anschreiben", text)
         self.assertNotIn("ANHANG", text)
@@ -545,25 +554,25 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.db.session.refresh(invoice)
         self.assertTrue(invoice.delivery_without_attachments)
         archived = PdfReader(BytesIO(self.archive.call_args.args[4]))
-        self.assertEqual(len(archived.pages), 2)
+        self.assertEqual(len(archived.pages), 3)
         self.assertIn("Begleitendes Anschreiben", archived.pages[0].extract_text())
         self.workflow.process_workflow_notification_batch()
         self.assertEqual(self.mail.call_count, 2)
         for call in self.mail.call_args_list:
             reader = PdfReader(BytesIO(next(call.args[0].iter_attachments()).get_payload(decode=True)))
-            self.assertEqual(len(reader.pages), 2)
+            self.assertEqual(len(reader.pages), 3)
             self.assertIn("Begleitendes Anschreiben", reader.pages[0].extract_text())
             self.assertNotIn("ANHANG", "\n".join(page.extract_text() for page in reader.pages))
             self.assertEqual(reader.attachments["factur-x.xml"], PdfReader(BytesIO(original)).attachments["factur-x.xml"])
         invoice.cover_letter_text = "Spätere Änderung des Anschreibens"
         self.db.session.commit()
         response = self.client.get(f"/admin/invoices/{invoice.id}/document")
-        self.assertEqual(len(PdfReader(BytesIO(response.data)).pages), 2)
+        self.assertEqual(len(PdfReader(BytesIO(response.data)).pages), 3)
         self.assertNotIn("ANHANG", self.pdf_text(response))
         self.assertEqual(self.delivery.final_invoice_pdf(invoice, include_attachments=True), original)
         regenerated = self.invoice_document.create_invoice_document(invoice)
-        self.assertEqual(len(PdfReader(BytesIO(self.archive.call_args.args[4])).pages), 2)
-        self.assertEqual(len(PdfReader(self.delivery.resolve_invoice_document_path(regenerated.pdf_storage_name)).pages), 4)
+        self.assertEqual(len(PdfReader(BytesIO(self.archive.call_args.args[4])).pages), 3)
+        self.assertEqual(len(PdfReader(self.delivery.resolve_invoice_document_path(regenerated.pdf_storage_name)).pages), 5)
 
     def test_print_queues_automatic_copies_once_even_when_the_download_is_retried(self):
         invoice = self.rendered_invoice(with_attachments=True)
@@ -579,6 +588,80 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.workflow.process_workflow_notification_batch()
         self.assertEqual(self.mail.call_count, 2)
         self.assertEqual(invoice.completion_mode, "print")
+
+    def test_duplex_sections_start_on_front_pages_for_odd_and_even_lengths(self):
+        plain = self.draft("invoice")
+        attached = self.draft("invoice")
+        self.assertEqual(self.upload(attached, [(self.pdf("ANHANG"), "anhang.pdf")]).status_code, 201)
+        correspondence = importlib.import_module(self.package_name + ".invoice_correspondence")
+        for letter_pages in (1, 2, 3):
+            for invoice_pages in (1, 2, 3):
+                for invoice in (plain, attached):
+                    with self.subTest(letter_pages=letter_pages, invoice_pages=invoice_pages, attachments=invoice is attached):
+                        content = self.invoice_attachments.append_invoice_attachments(invoice, self.pdf("RECHNUNG", invoice_pages))
+                        package = correspondence.prepend_letter_pdf(content, self.pdf("ANSCHREIBEN", letter_pages))
+                        pages = PdfReader(BytesIO(package)).pages
+                        invoice_start = letter_pages + letter_pages % 2
+                        self.assertIn("RECHNUNG 1", pages[invoice_start].extract_text())
+                        if letter_pages % 2:
+                            self.assertEqual(pages[letter_pages].extract_text(), "")
+                        if invoice is attached:
+                            attachment_start = invoice_start + invoice_pages + invoice_pages % 2
+                            self.assertIn("ANHANG 1", pages[attachment_start].extract_text())
+                            self.assertEqual(len(pages), attachment_start + 1)
+                            if invoice_pages % 2:
+                                self.assertEqual(pages[attachment_start - 1].extract_text(), "")
+                        else:
+                            self.assertEqual(len(pages), invoice_start + invoice_pages)
+
+    def test_legacy_invoice_gets_one_separator_without_changing_the_frozen_pdf_or_xml(self):
+        invoice = self.rendered_invoice(with_attachments=True)
+        writer = PdfWriter(clone_from=PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice))))
+        writer.remove_page(1, clean=True)
+        output = BytesIO()
+        writer.write(output)
+        legacy = output.getvalue()
+        path = self.delivery.resolve_invoice_document_path(invoice.document_filename)
+        path.write_bytes(legacy)
+        invoice.document_sha256 = sha256(legacy).hexdigest()
+        self.db.session.commit()
+        content = self.delivery.final_invoice_pdf(invoice)
+        reader = PdfReader(BytesIO(content))
+        self.assertEqual(len(reader.pages), 5)
+        self.assertEqual(reader.pages[1].extract_text(), "")
+        self.assertIn("ANHANG A 1", reader.pages[2].extract_text())
+        self.assertEqual(reader.attachments["factur-x.xml"], PdfReader(BytesIO(legacy)).attachments["factur-x.xml"])
+        self.assertEqual(self.invoice_attachments.invoice_pdf_with_duplex_separator(invoice, content), content)
+        stripped = PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice, include_attachments=False)))
+        self.assertEqual(len(stripped.pages), 1)
+        self.assertEqual(path.read_bytes(), legacy)
+        self.assertEqual(invoice.document_sha256, sha256(legacy).hexdigest())
+
+    def test_work_reports_pad_the_invoice_only_when_no_manual_attachment_already_separates_it(self):
+        plain = self.draft("invoice")
+        attached = self.draft("invoice")
+        self.assertEqual(self.upload(attached, [(self.pdf("ANHANG"), "anhang.pdf")]).status_code, 201)
+        sys.modules.pop(self.package_name + ".work_report_document", None)
+        with patch.object(sys.modules[self.package_name + ".performance_review_service"], "active_installed_material_movements", Mock(), create=True):
+            reports = importlib.import_module(self.package_name + ".work_report_document")
+        for invoice_pages in (1, 2):
+            for invoice in (plain, attached):
+                with self.subTest(invoice_pages=invoice_pages, attachments=invoice is attached):
+                    content = self.invoice_attachments.append_invoice_attachments(invoice, self.pdf("RECHNUNG", invoice_pages))
+                    writer = PdfWriter(clone_from=PdfReader(BytesIO(content)))
+                    writer.add_attachment("factur-x.xml", b"<test>Rechnung</test>")
+                    output = BytesIO()
+                    writer.write(output)
+                    with (
+                        patch.object(reports, "invoice_work_report_groups", return_value=[(Mock(), [])]),
+                        patch.object(reports, "create_work_report_pdf", return_value=BytesIO(self.pdf("ARBEITSNACHWEIS"))),
+                    ):
+                        package = reports.create_invoice_with_work_reports_pdf(invoice, "all", invoice_pdf=output.getvalue()).getvalue()
+                    reader = PdfReader(BytesIO(package))
+                    attachment_start = invoice_pages + invoice_pages % 2
+                    self.assertIn("ANHANG" if invoice is attached else "ARBEITSNACHWEIS", reader.pages[attachment_start].extract_text())
+                    self.assertEqual(len(reader.pages), attachment_start + (2 if invoice is attached else 1))
+                    self.assertEqual(reader.attachments["factur-x.xml"][0], b"<test>Rechnung</test>")
 
     def test_company_settings_validate_and_persist_automatic_recipients(self):
         form = {
@@ -597,14 +680,14 @@ class InvoiceDeliveryTests(unittest.TestCase):
             self.db.session.rollback()
         self.assertEqual(self.company.invoice_delivery_recipients, ["Office@example.invalid", "second@example.invalid"])
 
-    def test_archive_only_queues_automatic_copies_with_the_selected_pdf(self):
+    def test_postal_dispatch_queues_automatic_copies_with_the_selected_pdf(self):
         invoice = self.rendered_invoice(with_attachments=True)
         self.company.invoice_delivery_recipients = ["archive-copy@example.invalid"]
         self.db.session.commit()
         with patch.object(self.dispatch, "queue_invoice_dispatch") as queue:
             response = self.client.post(f"/admin/invoices/{invoice.id}/delivery/complete", data={"mode": "dms", "without_attachments": "on"})
         self.assertEqual(response.status_code, 202, response.data)
-        self.assertEqual(queue.call_args.args[2:4], ("dms", "archive"))
+        self.assertEqual(queue.call_args.args[2:4], ("dms", "postal"))
         self.assertEqual(len(PdfReader(BytesIO(queue.call_args.args[1])).pages), 1)
         self.workflow.process_workflow_notification_batch()
         self.assertEqual(self.mail.call_args.args[0]["To"], "archive-copy@example.invalid")
@@ -632,11 +715,17 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.assertNotIn("In d.velop archivieren", html)
         self.assertNotIn('id="invoiceAttachmentForm"', html)
         delivery = self.client.get(f"/admin/invoices/{invoice.id}/delivery/complete").get_data(as_text=True)
-        self.assertIn("Per E-Mail-Versenden", delivery)
+        self.assertIn("Versand per E-Mail", delivery)
+        self.assertIn("Versand per Poststelle", delivery)
+        self.assertIn("Die Rechnung wird bei jeder Auswahl archiviert.", delivery)
+        self.assertNotIn('name="postal"', delivery)
+        self.assertNotIn('name="portal"', delivery)
+        self.assertNotIn("Mieterportal", delivery)
+        self.assertNotIn("Mieter-App", delivery)
         self.assertNotIn("Outlook", delivery)
         self.assertIn('type="email"', delivery)
         self.assertIn("ohne Anhänge versenden/archivieren", delivery)
-        self.assertIn("Kein Versand (nur Druck)", delivery)
+        self.assertIn("Kein Versand</label>", delivery)
         self.assertIn('<textarea class="form-control mb-2" id="invoiceDeliveryBody"', delivery)
         self.assertIn("Die gespeicherte Vorlage bleibt unverändert.", delivery)
         invoice.status = "draft"
