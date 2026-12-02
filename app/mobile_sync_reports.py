@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from urllib.parse import urlsplit
 from uuid import UUID
 
 from sqlalchemy import select
@@ -11,6 +12,23 @@ def report_text(value, limit):
     if not isinstance(value, str):
         raise ValueError
     return "".join(character for character in value.partition("\n")[0].strip() if character.isprintable())[:limit]
+
+
+def report_request(value):
+    method = value.get("method") if isinstance(value, dict) else None
+    path = value.get("path") if isinstance(value, dict) else None
+    status = value.get("http_status") if isinstance(value, dict) else None
+    if (
+        method not in ("GET", "POST", "PATCH", "DELETE")
+        or not isinstance(path, str) or len(path) > 2048
+        or not path.startswith("/api/") or not all(character.isprintable() for character in path)
+        or (status is not None and (type(status) is not int or not 100 <= status <= 599))
+    ):
+        raise ValueError
+    path = urlsplit(path).path
+    if len(path) > 512 or "\\" in path:
+        raise ValueError
+    return {"method": method, "path": path, "http_status": status}
 
 
 def report_entry(entry):
@@ -33,7 +51,7 @@ def report_entry(entry):
         created_at = timestamp.astimezone(timezone.utc).isoformat()
 
     error = report_text(entry["error"], 500) if entry.get("error") is not None else ""
-    return {
+    result = {
         "module": entry["module"],
         "title": title,
         "entity_id": entity_id,
@@ -41,6 +59,18 @@ def report_entry(entry):
         "error": error,
         "error_code": report_text(entry["error_code"], 64) if error and entry.get("error_code") is not None else "",
     }
+    if "requests" in entry:
+        requests = entry["requests"]
+        total_requests = entry.get("total_requests", len(requests) if isinstance(requests, list) else 0)
+        if (
+            not isinstance(requests, list) or len(requests) > 20
+            or type(total_requests) is not int or not len(requests) <= total_requests < 2**31
+            or (not requests and total_requests)
+        ):
+            raise ValueError
+        result["requests"] = [report_request(value) for value in requests]
+        result["total_requests"] = total_requests
+    return result
 
 
 def store_mobile_sync_report(user_id, data):

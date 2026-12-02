@@ -133,18 +133,26 @@ def offline_data():
     from .api import current_api_user, viewable_commission
     user = current_api_user()
     data = request.get_json(silent=True) or {}
+    if not isinstance(data, dict):
+        return jsonify(message="Bitte gültige Datenbereiche angeben."), 400
     resources = data.get("resources")
     if not isinstance(resources, list) or not 1 <= len(resources) <= 30:
         return jsonify(message="Bitte 1 bis 30 Datenbereiche angeben."), 400
     items = []
     token = current_mobile_transaction.set({"read_only": True})
     try:
-        for resource in resources:
-            if not isinstance(resource, dict):
-                return jsonify(message="Ungültiger Datenbereich."), 400
-            path, query = resource.get("path", ""), resource.get("query", [])
+        for index, resource in enumerate(resources):
+            path = resource.get("path", "") if isinstance(resource, dict) else ""
+            query = resource.get("query", []) if isinstance(resource, dict) else []
             if not isinstance(path, str) or not read_pattern.fullmatch(path) or not valid_query(query):
-                return jsonify(message="Dieser Datenbereich ist nicht freigegeben."), 400
+                items.append({
+                    "index": index,
+                    "path": path if isinstance(path, str) and len(path) <= 512 else "",
+                    "query": query if valid_query(query) else [],
+                    "status": 400,
+                    "payload": {"code": "invalid_resource", "message": "Dieser Datenbereich ist nicht freigegeben."},
+                })
+                continue
             response = dispatch(path, query=query)
             payload = response.get_json(silent=True)
             if response.status_code in {403, 404, 410}:

@@ -116,6 +116,10 @@ on:
       - app/wowiport.py
       - app/models.py
       - app/mobile_sync.py
+      - app/mobile_sync_reports.py
+      - app/templates/admin/_mobile_sync_reports.html
+      - app/templates/admin/sync_health.html
+      - tests/test_mobile_sync.py
       - app/mobile_transaction.py
       - app/commission_priority.py
       - app/commission_service.py
@@ -247,6 +251,10 @@ on:
       - app/wowiport.py
       - app/models.py
       - app/mobile_sync.py
+      - app/mobile_sync_reports.py
+      - app/templates/admin/_mobile_sync_reports.html
+      - app/templates/admin/sync_health.html
+      - tests/test_mobile_sync.py
       - app/mobile_transaction.py
       - app/commission_priority.py
       - app/commission_service.py
