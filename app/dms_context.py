@@ -6,6 +6,7 @@ from zoneinfo import ZoneInfo
 
 DOCUMENT_TYPES = {
     "invoice": "Rechnung",
+    "external_charge": "Weiterbelastung",
     "cancellation_invoice": "Stornorechnung",
     "offer": "Angebot",
     "work_report": "Arbeitsnachweis",
@@ -90,7 +91,7 @@ OBJECT_IDNUM_FIELDS = {
 }
 
 INVOICE_DOCUMENT_TYPES = {
-    "invoice", "cancellation_invoice", "invoice_with_work_reports",
+    "invoice", "cancellation_invoice", "invoice_with_work_reports", "external_charge",
 }
 
 INVOICE_FIELDS = {

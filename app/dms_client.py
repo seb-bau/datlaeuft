@@ -336,6 +336,25 @@ class CloudDmsClient(DvelopDmsPy):
             raise DmsError("Das Rechnungsdokument wurde in d.velop nicht gefunden.")
         return details
 
+    def import_invoice_source(self, document_id):
+        from .invoice_attachments import MAX_INVOICE_ATTACHMENT_BYTES, validate_invoice_attachment
+
+        details = self._document_details(document_id)
+        transport = self._rest_adapter
+        link = details.get("_links", {}).get("mainblobcontent", {}).get("href")
+        if not link:
+            raise DmsError("Für das Dokument ist keine PDF verfügbar.")
+        url = urljoin(transport.root, link)
+        document_path = urlsplit(transport.url + f"o2/{quote(document_id, safe='')}/").path
+        if not urlsplit(url).path.startswith(document_path):
+            raise DmsError("d.velop hat einen ungültigen Dateiverweis geliefert.")
+        response = transport.request("GET", url)
+        content = response.content
+        if len(content) > MAX_INVOICE_ATTACHMENT_BYTES:
+            raise DmsError("Die PDF-Datei darf höchstens 25 MB groß sein.")
+        validate_invoice_attachment(content)
+        return content, self._dispatch_property_values(details)
+
     def document_sha256(self, document_id):
         transport = self._rest_adapter
         details = self._document_details(document_id)
@@ -452,8 +471,10 @@ class CloudDmsClient(DvelopDmsPy):
     @staticmethod
     def _dispatch_property_values(details):
         values = {}
-        for item in details.get("sourceProperties", []):
-            if item.get("key") and isinstance(item.get("value"), str):
+        for item in details.get("sourceProperties") or []:
+            if not isinstance(item, dict):
+                continue
+            if item.get("key") and isinstance(item.get("value"), (str, int, float)) and not isinstance(item.get("value"), bool):
                 values[item["key"]] = item["value"]
             elif item.get("key") and len(item.get("values") or []) == 1:
                 value = item["values"][0]

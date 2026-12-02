@@ -47,15 +47,15 @@ def assignment_is_current(item):
 def assignment_content(item):
     invoice = db.session.get(Invoice, item.payload["invoice_id"])
     user = db.session.get(User, item.payload["user_id"])
-    reference = invoice.invoice_number or f"Entwurf {invoice.id}"
+    reference = invoice.reference_number or f"Entwurf {invoice.id}"
     base = settings.get(SettingKeys.PUBLIC_BASE_URL).rstrip("/")
     return validate_debug_email_address(user.email), {
-        "subject": f"Rechnung {reference}: Sie sind zuständig",
+        "subject": f"{invoice.document_label} {reference}: Sie sind zuständig",
         "body": (
             f"Guten Tag {user.display_name},\n\n"
-            f"{item.payload['actor_name']} hat Ihnen die Zuständigkeit für die Rechnung {reference} übertragen.\n"
+            f"{item.payload['actor_name']} hat Ihnen die Zuständigkeit für den Vorgang {invoice.document_label} {reference} übertragen.\n"
             f"Empfänger: {invoice.recipient_name or 'Noch nicht angegeben'}\n"
             f"Buchwerk: {invoice.company_code_code}\n\n"
-            f"Rechnung öffnen: {base}/admin/invoices/{invoice.id}"
+            f"Vorgang öffnen: {base}/admin/invoices/{invoice.id}"
         ),
     }

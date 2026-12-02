@@ -638,6 +638,8 @@ def invoice_service_dates(
 def add_invoice_suggestions(
     invoice: Invoice,
 ) -> int:
+    if invoice.is_external_charge:
+        raise ValueError("Weiterbelastungen haben keine eigenen Rechnungspositionen.")
     if (
         invoice.status
         != InvoiceStatus.DRAFT.value
@@ -1856,6 +1858,8 @@ def finalize_invoice(
     invoice: Invoice,
     user: User,
 ) -> InvoiceDocumentResult:
+    if invoice.is_external_charge:
+        raise InvoiceFinalizationError("Weiterbelastungen werden ohne eigene Rechnung freigegeben.")
     _validate_invoice_for_finalization(
         invoice
     )
