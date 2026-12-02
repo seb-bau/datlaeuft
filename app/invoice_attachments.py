@@ -7,6 +7,7 @@ from flask import current_app
 from pypdf import PdfReader, PdfWriter
 
 from .models import InvoiceAttachment
+from .pdf_sections import DUPLEX_SEPARATOR, add_duplex_separator
 
 
 MAX_INVOICE_ATTACHMENT_BYTES = 25 * 1024 * 1024
@@ -82,6 +83,7 @@ def append_invoice_attachments(invoice, source, lock=False):
     try:
         writer = PdfWriter()
         writer.append(PdfReader(BytesIO(source)), import_outline=False)
+        add_duplex_separator(writer)
         for attachment in attachments:
             data = invoice_attachment_path(attachment).read_bytes()
             if sha256(data).hexdigest() != attachment.sha256:
@@ -106,14 +108,39 @@ def append_invoice_attachments(invoice, source, lock=False):
         raise ValueError("Die PDF-Anhänge konnten nicht vollständig an die Rechnung angefügt werden.") from exc
 
 
-def invoice_pdf_without_attachments(invoice, content):
+def invoice_attachment_boundary(invoice, reader):
     attachment_pages = sum(item.page_count for item in invoice.pdf_attachments)
     if not attachment_pages:
-        return content
-    reader = PdfReader(BytesIO(content))
+        return None
     invoice_pages = len(reader.pages) - attachment_pages
     if invoice_pages < 1:
         raise ValueError("Die Rechnungsseiten konnten nicht eindeutig von den Anhängen getrennt werden.")
+    return invoice_pages
+
+
+def invoice_pdf_with_duplex_separator(invoice, content):
+    if not invoice.pdf_attachments:
+        return content
+    reader = PdfReader(BytesIO(content))
+    boundary = invoice_attachment_boundary(invoice, reader)
+    if boundary is None or boundary % 2 == 0:
+        return content
+    writer = PdfWriter(clone_from=reader)
+    add_duplex_separator(writer, boundary)
+    output = BytesIO()
+    writer.write(output)
+    return output.getvalue()
+
+
+def invoice_pdf_without_attachments(invoice, content):
+    if not invoice.pdf_attachments:
+        return content
+    reader = PdfReader(BytesIO(content))
+    invoice_pages = invoice_attachment_boundary(invoice, reader)
+    if invoice_pages is None:
+        return content
+    if reader.pages[invoice_pages - 1].get(DUPLEX_SEPARATOR):
+        invoice_pages -= 1
     writer = PdfWriter(clone_from=reader)
     for index in range(len(reader.pages) - 1, invoice_pages - 1, -1):
         writer.remove_page(index, clean=True)

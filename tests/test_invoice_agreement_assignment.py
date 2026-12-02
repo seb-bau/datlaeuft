@@ -122,7 +122,8 @@ class InvoiceAgreementAssignmentTests(unittest.TestCase):
         pages = PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice))).pages
         self.assertIn("Testgenossenschaft eG", pages[0].extract_text())
         self.assertIn("MV-COMMON", pages[0].extract_text())
-        self.assertIn("BELEGANLAGE", pages[1].extract_text())
+        self.assertEqual(pages[1].extract_text(), "")
+        self.assertIn("BELEGANLAGE", pages[2].extract_text())
 
     def test_direct_billing_uses_the_contract_book_and_reloads_its_payment_options(self):
         self.company.tenant_billing_issuer = None

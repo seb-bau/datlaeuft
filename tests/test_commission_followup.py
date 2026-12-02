@@ -205,6 +205,45 @@ class CommissionFollowupTests(unittest.TestCase):
         self.assertEqual([item.id for item in context["items"]], [self.source.id])
         self.assertIn("Abgelehnt", response.get_data(as_text=True))
 
+    def test_foremen_see_every_creators_review_without_receiving_their_resolution_permissions(self):
+        self.login(self.reviewer)
+        response, context = self.view("/admin/commission-reviews")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual([item.id for item in context["items"]], [self.source.id])
+        self.assertFalse(self.followup.can_handle_commission_review(self.source, self.reviewer))
+        self.assertNotIn("Neu erteilen", response.get_data(as_text=True))
+        self.assertNotIn("Zur Kenntnis genommen", response.get_data(as_text=True))
+        self.login(self.craftsman)
+        self.assertEqual(self.client.get("/admin/commission-reviews").status_code, 403)
+
+    def test_review_filters_combine_multiple_creators_with_the_review_reason(self):
+        other = self.models.Commission(
+            title="Andere Sachbearbeitung", created_by=self.reviewer, local_official=self.creator,
+            local_status="completion_review", completion_successful=False,
+        )
+        imported = self.models.Commission(title="Importierter Prüfauftrag", local_status="completion_review")
+        deleted = self.models.Commission(created_by=self.creator, local_status="completion_review", deleted_at=self.models.utc_now())
+        resolved = self.models.Commission(created_by=self.creator, local_status="completion_review", review_resolved_at=self.models.utc_now())
+        self.db.session.add_all([other, imported, deleted, resolved])
+        self.db.session.commit()
+        self.login(self.reviewer)
+        first = f"user:{self.creator.id}"
+        second = f"user:{self.reviewer.id}"
+        response, context = self.view(f"/admin/commission-reviews?owner={first}&owner={second}")
+        self.assertEqual({item.id for item in context["items"]}, {self.source.id, other.id})
+        self.assertEqual(context["selected_creators"], [first, second])
+        self.assertEqual(context["selected_creator_label"], "2 ausgewählt")
+        self.assertIn(f'data-state-key="commission-review-filters-{self.reviewer.id}"', response.get_data(as_text=True))
+        self.assertIn('data-filter-names="owner,status"', response.get_data(as_text=True))
+        _, context = self.view(f"/admin/commission-reviews?owner={first}&owner={second}&status=rejected")
+        self.assertEqual([item.id for item in context["items"]], [self.source.id])
+        _, context = self.view(f"/admin/commission-reviews?owner={second}&status=completion_review")
+        self.assertEqual([item.id for item in context["items"]], [other.id])
+        _, context = self.view("/admin/commission-reviews?owner=unassigned")
+        self.assertEqual([item.id for item in context["items"]], [imported.id])
+        _, context = self.view(f"/admin/commission-reviews?owner=all&owner={first}")
+        self.assertEqual({item.id for item in context["items"]}, {self.source.id, other.id, imported.id})
+
     def test_office_can_cancel_an_order_from_details_and_it_leaves_the_review_list(self):
         commission = self.models.Commission(
             erp_id=9002, erp_idnum="A-9002", title="Abfluss prüfen", created_by=self.creator,

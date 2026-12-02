@@ -14,6 +14,7 @@ from weasyprint import HTML, default_url_fetcher
 from .document_previews import address_lines, invoice_preview_context, render_document_preview
 from .invoice_document import InvoiceDocumentError, _apply_stationery, _stationery_path, resolve_invoice_document_path
 from .models import utc_now
+from .pdf_sections import add_duplex_separator
 from .invoice_cover_letter_layout import render_cover_letter_html
 from .settings import SettingKeys, settings, validate_cover_letter_text
 from .stationery_layout import company_page_layout, page_stylesheets
@@ -124,8 +125,10 @@ def prepend_cover_letter(invoice, data, *, title=None, text=None, preview=None):
 
 def prepend_letter_pdf(data, letter):
     writer = PdfWriter(clone_from=PdfReader(BytesIO(data)))
-    for index, page in enumerate(PdfReader(BytesIO(letter)).pages):
+    letter_reader = PdfReader(BytesIO(letter))
+    for index, page in enumerate(letter_reader.pages):
         writer.insert_page(page, index)
+    add_duplex_separator(writer, len(letter_reader.pages))
     output = BytesIO()
     writer.write(output)
     return output.getvalue()

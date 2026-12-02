@@ -382,23 +382,7 @@ def commission_review_query():
 
     if not current_user.can_review_work:
         return query.filter(Commission.id.is_(None))
-    if current_user.is_admin:
-        return query
-
-    if current_user.is_foreman:
-        return query.filter(
-            or_(
-                Commission.created_by_user_id
-                == current_user.id,
-                Commission.created_by_user_id.is_(None),
-                Commission.local_official_user_id == current_user.id,
-                and_(Commission.approval_state == "pending", Commission.approval_approver_user_id == current_user.id),
-            )
-        )
-
-    return query.filter(
-        Commission.id.is_(None)
-    )
+    return query
 
 
 def safe_next_url(
@@ -9493,6 +9477,25 @@ def commission_reviews() -> Any:
     }
 
     query = commission_review_query()
+    creator_options = {"all": "Alle Ersteller", "unassigned": "Wowiport / ohne Ersteller"}
+    creator_options.update({
+        f"user:{user.id}": user.display_name
+        for user in User.query.filter(User.id.in_(
+            db.session.query(Commission.created_by_user_id)
+        )).order_by(User.display_name, User.id).all()
+    })
+    selected_creators = list(dict.fromkeys(
+        value.strip() for value in request.args.getlist("owner")
+        if value.strip() in creator_options
+    )) or ["all"]
+    if "all" in selected_creators:
+        selected_creators = ["all"]
+    else:
+        creator_ids = [int(value[5:]) for value in selected_creators if value.startswith("user:")]
+        conditions = [Commission.created_by_user_id.in_(creator_ids)]
+        if "unassigned" in selected_creators:
+            conditions.append(Commission.created_by_user_id.is_(None))
+        query = query.filter(or_(*conditions))
 
     if selected_status == "rejected":
         query = query.filter(Commission.rejected_at.is_not(None))
@@ -9520,6 +9523,12 @@ def commission_reviews() -> Any:
         items=items,
         selected_status=selected_status,
         status_labels=status_labels,
+        creator_options=creator_options,
+        selected_creators=selected_creators,
+        selected_creator_label=(creator_options[selected_creators[0]]
+                                if len(selected_creators) == 1 else f"{len(selected_creators)} ausgewählt"),
+        review_list_url=url_for("admin.commission_reviews", status=selected_status, owner=selected_creators),
+        can_handle_commission_review=can_handle_commission_review,
         tenant_charge_type_ids=Commission.tenant_charge_type_ids(),
     )
 

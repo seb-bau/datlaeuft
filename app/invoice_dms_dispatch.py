@@ -145,12 +145,14 @@ def dispatch_options(user):
     }
 
 
-def dispatch_channel(mode, postal, portal):
+def dispatch_channel(mode, postal=False, portal=False):
     if type(postal) is not bool or type(portal) is not bool:
-        raise ValueError("Die Auswahl für Poststelle und Mieter-App ist ungültig.")
-    if postal and mode == "print":
-        raise ValueError("Für „Kein Versand (nur Druck)“ ist nur die Mieter-App als Übertragung möglich.")
-    return "postal" if postal else "portal" if portal else None
+        raise ValueError("Die Versandauswahl ist ungültig.")
+    if portal:
+        raise ValueError("Der Versand ins Mieterportal wird nicht mehr unterstützt.")
+    if postal and mode != "dms":
+        raise ValueError("Bitte für den Versand per Poststelle die entsprechende Versandoption auswählen.")
+    return "postal" if mode == "dms" else None
 
 
 def existing_dispatch(invoice_id, *, lock=False):
@@ -186,7 +188,7 @@ def queue_invoice_dispatch(invoice, content, mode, channel, user):
         raise ValueError(str(exc)) from exc
     properties = {}
     identity = {}
-    if channel not in {"archive", "postal", "portal"}:
+    if channel not in {"archive", "postal"}:
         raise ValueError("Bitte eine gültige DMS-Aktion auswählen.")
     property_id = None
     if channel != "archive":

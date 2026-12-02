@@ -188,11 +188,15 @@ Die PDF-Vorschau prüft auch ungespeicherte Layoutänderungen, wahlweise mit Bei
 
 Die gemeinsame PDF stellt das Anschreiben vor die Rechnung und erhält die eingebettete ZUGFeRD-Datei. Die festgeschriebene Originalrechnung bleibt unverändert. Beim Vormerken zum E-Mail-Versand wird die gemeinsame PDF fest gespeichert, sodass spätere Änderungen am Anschreiben den vorbereiteten Versand nicht verändern.
 
-Der Versanddialog bietet „Nur in d.velop archivieren“, „Per E-Mail-Versenden“ mit frei eingebbarer E-Mail-Adresse und „Kein Versand (nur Druck)“. Poststelle und Mieter-App bleiben optionale Zusatzaktionen. Eine reine Archivierung wird nach der Bestätigung durch d.velop abgeschlossen.
+Für den Duplexdruck wird nach einem Anschreiben mit ungerader Seitenzahl eine Leerseite eingefügt. Eine Rechnung mit ungerader Seitenzahl erhält ebenfalls eine Leerseite, wenn manuelle Anhänge oder Arbeitsnachweise folgen. Ohne diese Anlagen endet die PDF direkt mit der Rechnung.
+
+Der Versanddialog bietet „Versand per Poststelle“, „Versand per E-Mail“ mit frei eingebbarer E-Mail-Adresse und „Kein Versand“. Die Archivierung erfolgt bei jeder Auswahl. Die Poststellenoption setzt automatisch die DMS-Versandmarkierung und verwendet die persönliche Paperwork-Zuordnung für Unterschrift und Freigabe. Die Rechnung wird nach der Bestätigung durch d.velop abgeschlossen. Der Versand ins Mieterportal wird nicht mehr angeboten.
 
 Unter Buchwerke → Rechnungs- und Angebotseinstellungen → Automatische Rechnungsempfänger können mehrere E-Mail-Adressen hinterlegt werden. Bei jedem Abschluss über den Versanddialog erhalten diese Ansprechpartner unabhängig vom Versandweg eine Rechnungskopie. Entscheidend ist das Buchwerk des belasteten Mieters: Stellt die GmbH einer eG eine Rechnung für deren Mieter aus, gelten die Empfänger der eG. Der Versanddialog zeigt diese Empfänger an. Die eigene E-Mail-Vorlage „Rechnung: Automatischer Versand an Buchwerk-Ansprechpartner“ enthält Mietername, Mietvertrag, Anschrift sowie Name, E-Mail und Telefon des versendenden Sachbearbeiters und ist wie die anderen E-Mail-Vorlagen anpassbar.
 
 „ohne Anhänge versenden/archivieren“ lässt Arbeitsnachweise und manuelle PDF-Anhänge bei allen Empfängern und im Archiv weg. Das Anschreiben und die eingebettete ZUGFeRD-Datei bleiben enthalten. Die Auswahl wird dauerhaft an der Rechnung gespeichert und gilt auch bei späteren Änderungen am Anschreiben oder erneuter PDF-Erzeugung. „Nur Rechnung als PDF anzeigen“ öffnet unabhängig davon eine Ansicht ohne Anschreiben und Anhänge.
+
+Die Auftragsprüfung zeigt Administratoren und Vorarbeitern mit Prüfberechtigung die offenen Prüfaufträge aller Ersteller. Prüfgrund und mehrere Sachbearbeiter lassen sich gemeinsam filtern; Sachbearbeiter bezeichnet hier den Ersteller des Auftrags. Die Auswahl wird wie in der Ticketansicht pro Benutzer und Browser-Tab gespeichert und beim erneuten Aufruf wiederhergestellt. Bearbeitungsaktionen werden nach den jeweiligen Einzelberechtigungen angeboten.
 
 # Vormieter bei der Rechnungserstellung
 

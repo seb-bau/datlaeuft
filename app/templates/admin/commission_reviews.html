@@ -1,5 +1,27 @@
 {% extends "base.html" %}
 {% block title %}Auftragsprüfung{% endblock %}
+{% block head %}
+<style>
+  .review-owner-filter { position: relative; }
+  .review-owner-filter summary {
+    list-style: none;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  .review-owner-filter summary::-webkit-details-marker { display: none; }
+  .review-owner-options {
+    position: absolute;
+    top: calc(100% + .25rem);
+    left: 0;
+    z-index: 20;
+    width: min(19rem, calc(100vw - 2rem));
+    max-height: 24rem;
+    overflow-y: auto;
+  }
+</style>
+{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between align-items-center mb-4">
   <div>
@@ -17,7 +39,9 @@
   </a>
 </div>
 
-<form method="get" class="card shadow-sm mb-3">
+<form id="commissionReviewFilters" method="get" action="{{ url_for('admin.commission_reviews') }}"
+      data-state-key="commission-review-filters-{{ current_user.id }}" data-current-url="{{ review_list_url }}"
+      data-filter-names="owner,status" data-owner-label="Aufträge nach Erstellern filtern" class="card shadow-sm mb-3">
   <div class="card-body">
     <div class="row g-3 align-items-end">
       <div class="col-md-4">
@@ -42,6 +66,24 @@
         </select>
       </div>
 
+      <div class="col-md-4">
+        <div class="form-label">Sachbearbeiter (Ersteller)</div>
+        <details id="ticketOwnerFilter" class="review-owner-filter">
+          <summary id="reviewCreatorSummary" class="form-select" aria-label="Aufträge nach Erstellern filtern">{{ selected_creator_label }}</summary>
+          <div class="review-owner-options card shadow-sm p-3">
+            <fieldset>
+              <legend class="h6">Ersteller auswählen</legend>
+              {% for value, label in creator_options.items() %}
+              <label class="form-check d-block mb-2">
+                <input class="form-check-input" type="checkbox" name="owner" value="{{ value }}" {% if value in selected_creators %}checked{% endif %}>
+                <span class="form-check-label">{{ label }}</span>
+              </label>
+              {% endfor %}
+            </fieldset>
+          </div>
+        </details>
+      </div>
+
       <div class="col-md-auto">
         <button class="btn btn-primary" type="submit">
           Filtern
@@ -51,7 +93,8 @@
       <div class="col-md-auto">
         <a
           class="btn btn-outline-secondary"
-          href="{{ url_for('admin.commission_reviews') }}"
+          id="ticketFilterReset"
+          href="{{ url_for('admin.commission_reviews', reset=1) }}"
         >
           Zurücksetzen
         </a>
@@ -126,7 +169,9 @@
               {% else %}
               <div>{{ item.tenant_name or 'Kein Mieter zugeordnet' }}</div>
               {% endif %}
+              {% if can_handle_commission_review(item, current_user) %}
               <a href="{{ url_for('admin.commission_tenant_charge', commission_id=item.id) }}">Belastungsempfänger bearbeiten</a>
+              {% endif %}
               {% endif %}
             </td>
 
@@ -189,7 +234,7 @@
             </td>
 
             <td>
-              {% if item.requires_office_review %}
+              {% if item.requires_office_review and can_handle_commission_review(item, current_user) %}
               <div class="d-flex flex-wrap gap-2 mb-2">
                 <a class="btn btn-sm btn-primary" href="{{ url_for('admin.commission_create', reissue_id=item.id) }}">Neu erteilen</a>
                 <form method="post" action="{{ url_for('admin.commission_acknowledge', commission_id=item.id) }}">
@@ -233,4 +278,5 @@
     </div>
   </div>
 </div>
+<script src="{{ url_for('static', filename='js/ticket_filters.js') }}" defer></script>
 {% endblock %}

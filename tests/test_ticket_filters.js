@@ -6,14 +6,14 @@ const vm = require("node:vm");
 
 const source = fs.readFileSync(path.join(__dirname, "../app/static/js/ticket_filters.js"), "utf8");
 
-function setup({withForm = true, withOwners = true, savedFocus = null, searchText = "", storageUnavailable = false,
+function setup({withForm = true, withOwners = true, review = false, savedFocus = null, searchText = "", storageUnavailable = false,
     persistence = false, storageEntries = [], stateKey = "ticket-filters-1", currentUrl = "https://example.invalid/admin/tickets",
     canonicalUrl = "/admin/tickets?page=1&owner=mine&state=open&priority=all&department=all&ai_state=all&q="} = {}) {
     const listeners = () => ({listeners: {}, addEventListener(name, callback) { this.listeners[name] = callback; }});
     const summary = {...listeners(), setAttribute(name, value) { this[name] = value; }, focus() { this.focused = true; }};
     const reset = listeners();
-    const owners = ["all", "mine", "erp:11", "erp:12"].map(value => ({
-        value, checked: value === "mine", name: "owner",
+    const owners = (review ? ["all", "user:11", "user:12", "unassigned"] : ["all", "mine", "erp:11", "erp:12"]).map(value => ({
+        value, checked: value === (review ? "all" : "mine"), name: "owner",
         matches() { return true; },
         closest() { return {querySelector: () => ({textContent: value === "all" ? "Alle Sachbearbeiter" : value})}; },
     }));
@@ -31,10 +31,11 @@ function setup({withForm = true, withOwners = true, savedFocus = null, searchTex
         this.listeners.submit?.();
         submissions.push({owners: owners.filter(owner => owner.checked).map(owner => owner.value), search: search.value});
     }};
+    if (review) Object.assign(form.dataset, {filterNames: "owner,status", ownerLabel: "Aufträge nach Erstellern filtern"});
     const timers = new Map();
     let nextTimer = 0;
     const document = {
-        ...listeners(), getElementById: id => ({ticketFilters: withForm ? form : null, ticketSearch: search, ticketOwnerFilter: withOwners ? filter : null, ticketFilterReset: reset}[id]),
+        ...listeners(), getElementById: id => ({ticketFilters: withForm && !review ? form : null, commissionReviewFilters: withForm && review ? form : null, ticketSearch: review ? null : search, ticketOwnerFilter: withOwners ? filter : null, ticketFilterReset: reset}[id]),
     };
     const storage = new Map(storageEntries);
     if (savedFocus) storage.set("ticketSearchFocus", JSON.stringify(savedFocus));
@@ -254,5 +255,36 @@ test("ticket actions cannot be interrupted by a pending automatic search", () =>
     state.document.listeners.submit({target: {method: "post"}});
     state.flush();
     assert.equal(state.submissions.length, 0);
+});
+
+test("review filters restore the reason and multiple creators independently of ticket filters", () => {
+    const first = setup({review: true, persistence: true, stateKey: "commission-review-filters-1",
+        currentUrl: "https://example.invalid/admin/commission-reviews?owner=user:11&owner=user:12&status=rejected",
+        canonicalUrl: "/admin/commission-reviews?owner=user:11&owner=user:12&status=rejected"});
+    const returned = setup({review: true, persistence: true, stateKey: "commission-review-filters-1",
+        currentUrl: "https://example.invalid/admin/commission-reviews",
+        canonicalUrl: "/admin/commission-reviews?owner=all&status=", storageEntries: first.storage});
+    assert.equal(returned.navigations.length, 1);
+    const restored = new URL(returned.navigations[0]);
+    assert.deepEqual(restored.searchParams.getAll("owner"), ["user:11", "user:12"]);
+    assert.equal(restored.searchParams.get("status"), "rejected");
+    assert.equal(setup({persistence: true, storageEntries: first.storage}).navigations.length, 0);
+});
+
+test("review creator choices submit normalized selections and reset clears their memory", () => {
+    const state = setup({review: true});
+    state.owners[1].checked = true;
+    state.change(state.owners[1]);
+    state.owners[2].checked = true;
+    state.change(state.owners[2]);
+    assert.deepEqual(state.submissions.at(-1).owners, ["user:11", "user:12"]);
+    assert.equal(state.summary["aria-label"], "Aufträge nach Erstellern filtern: 2 ausgewählt");
+    const reset = setup({review: true, persistence: true, stateKey: "commission-review-filters-1",
+        currentUrl: "https://example.invalid/admin/commission-reviews?reset=1",
+        canonicalUrl: "/admin/commission-reviews?owner=all&status=",
+        storageEntries: [["commission-review-filters-1:/admin/commission-reviews", JSON.stringify({query: "owner=user:11&status=rejected"})]]});
+    assert.equal(reset.navigations.length, 0);
+    assert.deepEqual(reset.history, ["/admin/commission-reviews"]);
+    assert.equal(new URLSearchParams(JSON.parse(reset.storage.get("commission-review-filters-1:/admin/commission-reviews")).query).get("owner"), "all");
 });
 
