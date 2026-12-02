@@ -1,11 +1,11 @@
 import importlib
 import io
 import json
+import os
 import sys
 import tempfile
 import types
 import unittest
-import os
 from concurrent.futures import ThreadPoolExecutor
 from datetime import timedelta
 from pathlib import Path
@@ -16,6 +16,7 @@ from uuid import uuid4
 from flask import Flask, abort, jsonify, request
 from flask_jwt_extended import JWTManager, create_access_token, get_jwt_identity
 from flask_sqlalchemy import SQLAlchemy
+from jinja2 import Environment, FileSystemLoader
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
@@ -236,6 +237,90 @@ class MobileSynchronizationTests(unittest.TestCase):
         self.assertEqual(model.query.count(), 2)
         self.assertIsNotNone(self.db.session.get(model, (2, device)))
         self.assertIsNotNone(self.db.session.get(model, (1, second_device)))
+
+    def test_report_request_details_keep_statuses_but_exclude_queries_and_other_payload(self):
+        device = str(uuid4())
+        url = "/api/mobile/synchronization-report"
+        entry = {
+            "module": "commissions", "title": "Daten konnten nicht aktualisiert werden", "error": "Bitte prüfen",
+            "requests": [
+                {"method": "GET", "path": "/api/time-tasks/search?query=private#fragment", "http_status": 404, "body": "private"},
+                {"method": "POST", "path": "/api/mobile/offline-data", "http_status": None},
+            ],
+            "total_requests": 25,
+        }
+        report = {"device_id": device, "app_version": "2.1.0", "app_build": "58", "total_entries": 1, "entries": [entry]}
+        self.assertEqual(self.client.put(url, headers=self.headers, json=report).status_code, 200)
+        stored = self.db.session.get(self.models.MobileSyncReport, (1, device))
+        expected = [
+            {"method": "GET", "path": "/api/time-tasks/search", "http_status": 404},
+            {"method": "POST", "path": "/api/mobile/offline-data", "http_status": None},
+        ]
+        self.assertEqual(stored.entries[0]["requests"], expected)
+        self.assertEqual(stored.entries[0]["total_requests"], 25)
+        invalid_requests = [
+            "invalid", {}, [None], expected * 11,
+            [{"method": "GET", "path": "https://example.invalid/api/commissions", "http_status": 404}],
+            [{"method": "TRACE", "path": "/api/commissions", "http_status": 404}],
+            [{"method": "GET", "path": "/api/commissions\n", "http_status": 404}],
+            *[[{"method": "GET", "path": "/api/commissions", "http_status": value}] for value in (True, 99, 600, "404", 404.5)],
+        ]
+        for requests in invalid_requests:
+            with self.subTest(requests=requests):
+                invalid = {**report, "entries": [{**entry, "requests": requests}]}
+                self.assertEqual(self.client.put(url, headers=self.headers, json=invalid).status_code, 400)
+        for count in (True, -1, 1, 2**31):
+            invalid = {**report, "entries": [{**entry, "total_requests": count}]}
+            self.assertEqual(self.client.put(url, headers=self.headers, json=invalid).status_code, 400)
+        self.db.session.expire_all()
+        self.assertEqual(self.db.session.get(self.models.MobileSyncReport, (1, device)).entries[0]["requests"], expected)
+        self.assertEqual(self.client.put(url, headers=self.headers, json={**report, "entries": [{**entry, "requests": [], "total_requests": 0}]}).status_code, 200)
+
+    def test_sync_report_fragment_supports_old_reports_and_escapes_request_paths(self):
+        directory = Path(__file__).resolve().parents[1] / "app" / "templates"
+        environment = Environment(loader=FileSystemLoader(directory), autoescape=True)
+        entry = {"module": "commissions", "title": "Lesebestätigung", "entity_id": 10,
+                 "time_label": "02.12.2026 10:00", "error": "Bitte prüfen", "error_code": "rejected"}
+        devices = [
+            {"id": "legacy", "app_version": "1.8.2", "app_build": "81", "reported_at": "02.12.2026", "total_entries": 1, "entries": [entry]},
+            {"id": "current", "app_version": "2.1.0", "app_build": "58", "reported_at": "02.12.2026", "total_entries": 1,
+             "entries": [{**entry, "requests": [{"method": "POST", "path": "/api/<script>alert(1)</script>", "http_status": 409},
+                                               {"method": "GET", "path": "/api/commissions", "http_status": None}], "total_requests": 22}]},
+        ]
+        page = environment.get_template("admin/_mobile_sync_reports.html").render(mobile_sync_users=[{"name": "Test", "devices": devices}])
+        self.assertIn("App-Version 1.8.2", page)
+        self.assertIn("Lesebestätigung", page)
+        self.assertIn("HTTP 409", page)
+        self.assertIn("HTTP-Status nicht erfasst", page)
+        self.assertIn("2 von 22 Anfragen", page)
+        self.assertNotIn("<script>", page)
+        self.assertIn("&lt;script&gt;", page)
+
+    def test_snapshot_invalid_resources_do_not_prevent_valid_reads_or_bypass_the_allowlist(self):
+        resources = [
+            {"path": "/api/commissions/10"}, {"path": "/admin/users"},
+            {"path": "/api/commissions/10", "query": [{"name": "q", "value": None}]},
+            "invalid", {"path": "/api/commissions/10/time"},
+        ]
+        with patch.object(self.sync, "dispatch", wraps=self.sync.dispatch) as dispatch:
+            response = self.client.post("/api/mobile/offline-data", json={"resources": resources}, headers=self.headers)
+        self.assertEqual(response.status_code, 200)
+        items = response.json["items"]
+        self.assertEqual([item["status"] for item in items], [200, 400, 400, 400, 200])
+        self.assertEqual(items[0]["payload"]["item"]["id"], 10)
+        self.assertEqual(items[-1]["payload"], {"items": []})
+        self.assertEqual([call.args[0] for call in dispatch.call_args_list], ["/api/commissions/10", "/api/commissions/10/time"])
+        for index in (1, 2, 3):
+            self.assertEqual((items[index]["index"], items[index]["payload"]["code"]), (index, "invalid_resource"))
+        self.assertEqual(self.models.TimeEntry.query.count(), 0)
+        self.assertEqual(self.db.session.get(self.models.Commission, 10).local_status, "waiting_for_acceptance")
+
+    def test_snapshot_invalid_envelopes_do_not_dispatch_any_resource(self):
+        for body in (["invalid"], {}, {"resources": []}, {"resources": [{"path": "/api/commissions/10"}] * 31}):
+            with self.subTest(body=body), patch.object(self.sync, "dispatch") as dispatch:
+                response = self.client.post("/api/mobile/offline-data", json=body, headers=self.headers)
+                self.assertEqual(response.status_code, 400)
+                dispatch.assert_not_called()
 
     def test_retry_returns_receipt_without_duplicate_booking(self):
         operation = self.operation()
