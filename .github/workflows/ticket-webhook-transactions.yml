@@ -60,6 +60,8 @@ on:
       - app/ticket_filters.py
       - app/admin.py
       - app/api.py
+      - app/templates/admin/free_time_entries.html
+      - tests/test_free_time*.py
       - app/object_directory.py
       - app/commission_object_history.py
       - app/ticket_attachments.py
@@ -187,6 +189,8 @@ on:
       - app/ticket_filters.py
       - app/admin.py
       - app/api.py
+      - app/templates/admin/free_time_entries.html
+      - tests/test_free_time*.py
       - app/object_directory.py
       - app/commission_object_history.py
       - app/ticket_attachments.py
@@ -331,6 +335,7 @@ jobs:
           python -m unittest discover -s tests -p test_completion_notifications.py -v
           python -m unittest discover -s tests -p test_mobile_appointment_features.py -v
           python -m unittest discover -s tests -p test_completed_commission_time.py -v
+          python -m unittest discover -s tests -p test_free_time_changes.py -v
           python -m unittest discover -s tests -p test_accounting_catalog.py -v
           python -m unittest discover -s tests -p test_invoice_payments.py -v
 

@@ -166,6 +166,8 @@ def mobile_config() -> Any:
         "time_components_enabled": settings.get(SettingKeys.MOBILE_TIME_COMPONENTS_ENABLED),
         "allow_time_on_completed_commissions": settings.get(SettingKeys.TIME_ALLOW_ON_COMPLETED_COMMISSIONS),
         "completed_commission_time_days": settings.get(SettingKeys.TIME_COMPLETED_COMMISSION_DAYS),
+        "allow_free_time_changes": settings.get(SettingKeys.TIME_ALLOW_FREE_ENTRY_CHANGES),
+        "free_time_change_days": settings.get(SettingKeys.TIME_FREE_ENTRY_CHANGE_DAYS),
     })
 
 
@@ -3326,6 +3328,50 @@ def add_free_time_entry() -> Any:
     }), 201
 
 
+def editable_free_time_entry(entry_id: int, user: User) -> TimeEntry:
+    entry = TimeEntry.query.filter_by(
+        id=entry_id, user_id=user.id, commission_id=None,
+        safety_inspection_job_id=None, safety_inspection_protocol_id=None,
+    ).populate_existing().with_for_update().first_or_404()
+    if not can_edit_time_entry(entry, user):
+        abort(403, description="Die Bearbeitung freier Zeiten ist deaktiviert oder die Änderungsfrist ist abgelaufen.")
+    return entry
+
+
+@api_bp.patch("/my-time/free/<int:entry_id>")
+@jwt_required()
+def update_free_time_entry(entry_id: int) -> Any:
+    user = current_api_user()
+    entry = editable_free_time_entry(entry_id, user)
+    values = free_time_values_from_payload(request.get_json(silent=True) or {}, existing_entry=entry)
+    before = entry.audit_snapshot()
+    entry.task_template = values["task"]
+    entry.service_date = values["service_date"]
+    if values["minutes"] != entry.minutes:
+        entry.work_minutes = values["minutes"]
+        entry.waiting_minutes = entry.material_minutes = entry.travel_minutes = 0
+        entry.documentation_minutes = entry.extra_minutes = 0
+    entry.minutes = values["minutes"]
+    entry.note = values["note"]
+    db.session.flush()
+    audit("time.free.update", "time_entry", entry.id, {
+        "source": "mobile", "before": before, "after": entry.audit_snapshot(),
+    })
+    commit_mobile_changes()
+    return jsonify({"item": serialize_time_entry(entry, viewer=user)})
+
+
+@api_bp.delete("/my-time/free/<int:entry_id>")
+@jwt_required()
+def delete_free_time_entry(entry_id: int) -> Any:
+    user = current_api_user()
+    entry = editable_free_time_entry(entry_id, user)
+    audit("time.free.delete", "time_entry", entry.id, {"source": "mobile", **entry.audit_snapshot()})
+    db.session.delete(entry)
+    commit_mobile_changes()
+    return jsonify({})
+
+
 @api_bp.get("/commissions/<int:commission_id>/time")
 @jwt_required()
 def commission_time_entries(commission_id: int) -> Any:
@@ -3724,6 +3770,11 @@ def can_edit_commission(commission: Commission, user: User) -> bool:
 
 
 def can_edit_time_entry(entry: TimeEntry, user: User) -> bool:
+    if entry.is_free_time:
+        return entry.user_id == user.id and entry.allows_free_time_changes(
+            enabled=settings.get(SettingKeys.TIME_ALLOW_FREE_ENTRY_CHANGES),
+            max_days=settings.get(SettingKeys.TIME_FREE_ENTRY_CHANGE_DAYS),
+        )
     return entry.safety_inspection_job_id is None and (
         user.is_admin or user.is_foreman or entry.user_id == user.id
     )
@@ -3921,7 +3972,12 @@ def api_date_value(
 
 def free_time_values_from_payload(
     data: dict[str, Any],
+    existing_entry: TimeEntry | None = None,
 ) -> dict[str, Any]:
+    if not isinstance(data, dict):
+        abort(400, description="Bitte gültige Buchungsdaten übermitteln.")
+    if any(isinstance(data.get(field), (bool, float)) for field in ("task_template_id", "minutes")):
+        abort(400, description="Leistungsposition und Minuten müssen ganze Zahlen sein.")
     try:
         task_template_id = int(
             data.get("task_template_id")
@@ -3948,6 +4004,9 @@ def free_time_values_from_payload(
         )
         .one_or_none()
     )
+
+    if task is None and existing_entry is not None and existing_entry.task_template_id == task_template_id:
+        task = existing_entry.task_template
 
     if task is None:
         abort(
@@ -4776,7 +4835,7 @@ def serialize_time_entry(
             if inspection is not None
             else None
         ),
-        "is_free_time": commission is None and inspection is None,
+        "is_free_time": item.is_free_time,
         "user": serialize_user(item.user),
         "task_template": (
             serialize_time_task(

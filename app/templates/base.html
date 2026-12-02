@@ -42,6 +42,7 @@
     or request.path.startswith('/admin/tickets')
     or request.path.startswith('/admin/performance-reviews')
     or request.path.startswith('/admin/work-time-reports')
+    or request.path.startswith('/admin/free-time-entries')
   ) %}
   {% set is_accounting_section = (
     request.path.startswith('/admin/offers')
@@ -212,6 +213,9 @@
                   request.path.startswith('/admin/commission-reviews')
                 ) }}
 
+              {% if current_user.is_admin %}
+                {{ sidebar_link('admin.free_time_entries', 'Freie Zeiten', 'clock', request.path.startswith('/admin/free-time-entries')) }}
+              {% endif %}
               {% endif %}
             </div>
           </div>

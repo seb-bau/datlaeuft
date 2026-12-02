@@ -674,6 +674,14 @@ class SettingKeys:
         "time.completed_commission_days", SettingValueType.INT, 0,
         "Nachträgliche Zeiterfassung: Tage nach Auftragsabschluss", "Zeiterfassung",
     )
+    TIME_ALLOW_FREE_ENTRY_CHANGES = SettingDefinition[bool](
+        "time.allow_free_entry_changes", SettingValueType.BOOL, False,
+        "Eigene freie Zeitbuchungen in der App bearbeiten und löschen erlauben", "Zeiterfassung",
+    )
+    TIME_FREE_ENTRY_CHANGE_DAYS = SettingDefinition[int](
+        "time.free_entry_change_days", SettingValueType.INT, 0,
+        "Freie Zeitbuchungen: Änderungsfrist in Tagen nach ursprünglicher Erfassung", "Zeiterfassung",
+    )
     MOBILE_SHOW_SERVICE_TARGET_TIMES = SettingDefinition[bool](
         "mobile.show_service_target_times",
         SettingValueType.BOOL,
@@ -1036,7 +1044,7 @@ class SettingsService:
         return cast(T, self._deserialize(row.value_text, definition.value_type))
 
     def set(self, definition: SettingDefinition[T], value: T) -> None:
-        if definition.key == SettingKeys.TIME_COMPLETED_COMMISSION_DAYS.key and (
+        if definition.key in {SettingKeys.TIME_COMPLETED_COMMISSION_DAYS.key, SettingKeys.TIME_FREE_ENTRY_CHANGE_DAYS.key} and (
             isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 36500
         ):
             raise ValueError("Die Nachtragsfrist muss eine ganze Zahl von 1 bis 36.500 Tagen sein. Leer oder 0 bedeutet unbegrenzt.")
@@ -1118,6 +1126,7 @@ class SettingsService:
             SettingKeys.INVOICE_TENANT_CHARGE_PURPOSE_TEMPLATE.key,
             SettingKeys.INVOICE_TENANT_CHARGE_CLOSING_TEMPLATE.key,
             SettingKeys.TIME_COMPLETED_COMMISSION_DAYS.key,
+            SettingKeys.TIME_FREE_ENTRY_CHANGE_DAYS.key,
         }:
             return
 

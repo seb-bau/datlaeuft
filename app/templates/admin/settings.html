@@ -63,6 +63,9 @@
           <input class="form-check-input" type="checkbox" name="{{ definition.key }}" value="true" {% if value %}checked{% endif %}>
           <label class="form-check-label">Aktiv</label>
         </div>
+        {% elif definition.key == "time.free_entry_change_days" %}
+        <input class="form-control" type="number" name="{{ definition.key }}" value="{{ value if value else '' }}" min="0" max="36500" step="1" placeholder="Unbegrenzt">
+        <div class="form-text">Gilt für das Bearbeiten und Löschen eigener freier Zeitbuchungen in der App, wenn dies erlaubt ist. Leer oder 0 bedeutet unbegrenzt. Bei X Tagen sind Änderungen bis einschließlich zum X. Kalendertag nach der ursprünglichen Erfassung möglich (deutsche Zeit). Bearbeitungen und Änderungen am Leistungsdatum verlängern die Frist nicht. Administratoren können im Backend unabhängig davon löschen.</div>
         {% elif definition.key == "time.completed_commission_days" %}
         <input class="form-control" type="number" name="{{ definition.key }}" value="{{ value if value else '' }}" min="0" max="36500" step="1" placeholder="Unbegrenzt">
         <div class="form-text">Gilt nur, wenn neue Zeiten auf abgeschlossenen Aufträgen erlaubt sind. Leer oder 0 bedeutet unbegrenzt. Bei einer Frist von X Tagen sind neue Einträge bis einschließlich zum X. Kalendertag nach Abschluss möglich (deutsche Zeit). Maßgeblich ist die Erfassung, nicht das Leistungsdatum.</div>
