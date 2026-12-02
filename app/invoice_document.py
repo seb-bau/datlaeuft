@@ -1284,6 +1284,8 @@ def render_invoice_content_pdf(context, *, layout=None, page_layout=None) -> byt
 def create_invoice_document(
     invoice: Invoice,
 ) -> InvoiceDocumentResult:
+    if invoice.is_external_charge:
+        raise InvoiceDocumentError("Für eine Weiterbelastung wird keine eigene Rechnung erzeugt.")
     positions = _prepare_positions(invoice)
     vat_rows = _prepare_vat_rows(
         positions
@@ -1474,7 +1476,7 @@ def register_invoice_archive_pdf(invoice, content, *, filename=None):
 
     try:
         return register_generated_pdf(
-            "cancellation_invoice" if invoice.invoice_kind == InvoiceKind.CANCELLATION.value else "invoice",
+            "external_charge" if invoice.is_external_charge else "cancellation_invoice" if invoice.invoice_kind == InvoiceKind.CANCELLATION.value else "invoice",
             "invoice",
             invoice.id,
             filename or Path(invoice.document_filename).name,

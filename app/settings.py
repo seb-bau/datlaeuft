@@ -220,6 +220,10 @@ class SettingKeys:
         "PDF-Übertragung pausieren",
         "d.velop",
     )
+    DMS_RECHARGE_IMPORT_FIELDS = SettingDefinition[dict](
+        "dms.recharge_import_fields", SettingValueType.JSON, {},
+        "Weiterbelastungen: DMS-Eigenschaftszuordnung für den Import", "d.velop",
+    )
     DMS_METADATA = SettingDefinition[dict](
         "dms.metadata",
         SettingValueType.JSON,
@@ -1044,6 +1048,12 @@ class SettingsService:
         return cast(T, self._deserialize(row.value_text, definition.value_type))
 
     def set(self, definition: SettingDefinition[T], value: T) -> None:
+        if definition.key == SettingKeys.DMS_RECHARGE_IMPORT_FIELDS.key and (
+            not isinstance(value, dict)
+            or set(value) - {"supplier_name", "invoice_number", "invoice_date", "gross_amount", "service_date"}
+            or any(not isinstance(item, str) or not item or len(item) > 255 for item in value.values())
+        ):
+            raise ValueError("Bitte gültige DMS-Eigenschafts-IDs für die Weiterbelastungsfelder zuordnen.")
         if definition.key in {SettingKeys.TIME_COMPLETED_COMMISSION_DAYS.key, SettingKeys.TIME_FREE_ENTRY_CHANGE_DAYS.key} and (
             isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 36500
         ):

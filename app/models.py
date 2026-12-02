@@ -279,6 +279,7 @@ class InvoicePositionSource(str, Enum):
 class InvoiceKind(str, Enum):
     INVOICE = "invoice"
     CANCELLATION = "cancellation"
+    EXTERNAL_CHARGE = "external_charge"
 
 
 class OfferStatus(str, Enum):
@@ -4476,6 +4477,22 @@ class Invoice(db.Model):
     )
 
 
+    external_charge: Mapped["ExternalCharge | None"] = relationship(
+        back_populates="invoice", cascade="all, delete-orphan", uselist=False, passive_deletes=True,
+    )
+
+    @property
+    def is_external_charge(self) -> bool:
+        return self.invoice_kind == InvoiceKind.EXTERNAL_CHARGE.value
+
+    @property
+    def reference_number(self) -> str | None:
+        return self.external_charge.invoice_number if self.is_external_charge and self.external_charge else self.invoice_number
+
+    @property
+    def document_label(self) -> str:
+        return "Weiterbelastung" if self.is_external_charge else "Stornorechnung" if self.invoice_kind == "cancellation" else "Rechnung"
+
     @property
     def tenant_billing_to_company(self) -> bool:
         return bool(self.tenant_billing_reference and not self.tenant_billing_reference.get("self_billing"))
@@ -4507,6 +4524,24 @@ class Invoice(db.Model):
             self.status == InvoiceStatus.DRAFT.value and self.invoice_kind == InvoiceKind.INVOICE.value
             and not self.has_commission_tenant_charge_target
         )
+
+
+class ExternalCharge(db.Model):
+    __tablename__ = "external_charge"
+
+    invoice_id: Mapped[int] = mapped_column(db.ForeignKey("invoice.id", ondelete="CASCADE"), primary_key=True)
+    supplier_name: Mapped[str | None] = mapped_column(db.String(255))
+    invoice_number: Mapped[str | None] = mapped_column(db.String(160), index=True)
+    gross_amount: Mapped[float | None] = mapped_column(db.Numeric(14, 2))
+    service_date: Mapped[date | None] = mapped_column(db.Date)
+    purpose: Mapped[str | None] = mapped_column(db.Text)
+    original_filename: Mapped[str | None] = mapped_column(db.String(255))
+    source_dms_id: Mapped[str | None] = mapped_column(db.String(255), index=True)
+    source_hostname: Mapped[str | None] = mapped_column(db.String(255))
+    source_repository: Mapped[str | None] = mapped_column(db.String(255))
+    source_properties: Mapped[dict[str, Any] | None] = mapped_column(db.JSON)
+    revision: Mapped[int] = mapped_column(default=0, server_default="0", nullable=False)
+    invoice: Mapped["Invoice"] = relationship(back_populates="external_charge")
 
 
 class InvoicePosition(db.Model):

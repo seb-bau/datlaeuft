@@ -1,0 +1,237 @@
+import importlib
+import sys
+import unittest
+from datetime import date
+from decimal import Decimal
+from hashlib import sha256
+from io import BytesIO
+from unittest.mock import patch
+
+import test_invoice_tenant_billing as fixtures
+from pypdf import PdfReader
+
+
+class ExternalChargeTests(unittest.TestCase):
+    login = fixtures.InvoiceTenantBillingTests.login
+    start_patch = fixtures.InvoiceTenantBillingTests.start_patch
+    image = fixtures.InvoiceTenantBillingTests.image
+    form = fixtures.InvoiceTenantBillingTests.form
+    post_order = fixtures.InvoiceTenantBillingTests.post_order
+    draft = fixtures.InvoiceTenantBillingTests.draft
+    draft_form = fixtures.InvoiceTenantBillingTests.draft_form
+    pdf = fixtures.InvoiceTenantBillingTests.pdf
+    upload = fixtures.InvoiceTenantBillingTests.upload
+    queue = fixtures.InvoiceTenantBillingTests.queue
+    prepare_stationery = fixtures.InvoiceTenantBillingTests.prepare_stationery
+
+    @classmethod
+    def setUpClass(cls):
+        fixtures.InvoiceTenantBillingTests.setUpClass.__func__(cls)
+        cls.tables.append(cls.models.ExternalCharge.__table__)
+        cls.charges = cls.external_charges
+        cls.letters = importlib.import_module(cls.package_name + ".tenant_charge_letter")
+        guard = sys.modules[cls.package_name + ".auth"].invoice_required
+        for endpoint in ("invoices", "invoice_responsibility", "invoice_delete", "invoice_finalize", "invoice_mark_sent"):
+            view = cls.app.view_functions["admin." + endpoint]
+            cls.app.view_functions["admin." + endpoint] = guard(view.__wrapped__)
+
+    def setUp(self):
+        fixtures.InvoiceTenantBillingTests.setUp(self)
+        self.start_patch(patch.object(self.charges, "WowiportService", return_value=self.remote))
+        dms = sys.modules[self.package_name + ".dms_service"]
+        self.start_patch(patch.object(dms, "invoice_archive_documents", side_effect=lambda identity: self.models.DmsDocument.query.filter_by(entity_type="invoice", entity_id=identity).filter(self.models.DmsDocument.invoice_version.is_not(None)), create=True))
+        self.reviewer.can_manage_invoices = True
+        self.db.session.commit()
+
+    def create_charge(self):
+        response = self.client.post("/admin/invoices/recharges/new", data={
+            "agreement_id": self.agreement.erp_id, "person_id": self.party["person_id"],
+        })
+        self.assertEqual(response.status_code, 302, response.data[:1000])
+        return self.models.Invoice.query.filter_by(invoice_kind="external_charge").order_by(self.models.Invoice.id.desc()).first()
+
+    def save_charge(self, invoice, **changes):
+        values = {"supplier_name": "Putzier", "invoice_number": "RE306039", "invoice_date": "2026-12-01",
+                  "gross_amount": "150,24", "charge_amount": "50,00", "purpose": "Nachbestellte Schlüssel",
+                  "revision": invoice.external_charge.revision, **changes}
+        return self.client.post(f"/admin/invoices/recharges/{invoice.id}", data=values)
+
+    def ready_charge(self):
+        item = self.create_charge()
+        self.save_charge(item, pdf=(BytesIO(self.pdf("FREMDRECHNUNG 150,24")), "putzier.pdf"), action="ready")
+        self.assertEqual(item.status, "finalized")
+        return item
+
+    def payment(self):
+        return {"method": "bank_transfer", "source": "wowiport", "iban": "DE89370400440532013000", "bic": ""}
+
+    def letter_form(self):
+        return {"person_id": self.party["person_id"], "purpose": "Nachbestellte Schlüssel", "due_date": "2099-01-01",
+                "caseworker_name": "Sachbearbeitung", "closing": "Mit freundlichen Grüßen\n{sig}",
+                "payment_method": "bank_transfer", "revision": 0}
+
+    def test_partial_charge_uses_tenant_company_without_allocating_or_creating_an_invoice(self):
+        before = self.company.invoice_counter
+        item = self.ready_charge()
+        self.assertEqual(item.company_code_id, self.company.id)
+        self.assertEqual(item.recipient_name, self.party["name"])
+        self.assertIsNone(item.invoice_number)
+        self.assertEqual(item.reference_number, "RE306039")
+        self.assertEqual(item.total_gross, Decimal("50.00"))
+        self.assertEqual(item.external_charge.gross_amount, Decimal("150.24"))
+        self.assertEqual(item.positions, [])
+        self.assertEqual(item.commission_links, [])
+        self.assertEqual(self.company.invoice_counter, before)
+        self.assertEqual(self.issuer.invoice_counter, 0)
+        self.assertIsNone(item.dms_document_id)
+        self.assertEqual(self.client.post(f"/admin/invoices/{item.id}/finalize").status_code, 409)
+        with self.assertRaises(self.invoice_service.InvoiceFinalizationError):
+            self.invoice_service.finalize_invoice(item, self.creator)
+        self.assertEqual(self.client.get(f"/admin/invoices/{item.id}").status_code, 302)
+        overview = self.client.get("/admin/invoices?responsible=all")
+        self.assertEqual(overview.status_code, 200)
+        self.assertIn(b"RE306039", overview.data)
+        self.assertIn(b"Weiterbelastung", overview.data)
+
+    def test_missing_fields_can_be_saved_but_not_released_and_pdf_is_required(self):
+        item = self.create_charge()
+        self.save_charge(item, supplier_name="", gross_amount="", charge_amount="")
+        self.assertEqual(item.status, "draft")
+        response = self.save_charge(item, action="ready")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(item.status, "draft")
+        self.assertIn("PDF", response.get_data(as_text=True))
+        self.save_charge(item, pdf=(BytesIO(self.pdf()), "source.pdf"), charge_amount="200", action="ready")
+        self.assertEqual(item.status, "draft")
+        self.assertIsNone(item.document_filename)
+
+    def test_dms_fields_are_optional_and_invalid_values_remain_empty(self):
+        mapping = {field: field for field in self.charges.IMPORT_FIELDS}
+        self.settings.settings.set(self.settings.SettingKeys.DMS_RECHARGE_IMPORT_FIELDS, mapping)
+        self.assertEqual(self.charges.imported_values({}), {})
+        self.assertEqual(self.charges.imported_values({"invoice_date": "31.02.2026", "gross_amount": "NaN", "supplier_name": ["a", "b"]}), {})
+        values = self.charges.imported_values({"invoice_date": "01.12.2026", "gross_amount": "1.150,24", "invoice_number": "RE306039"})
+        self.assertEqual(values["invoice_date"], date(2026, 12, 1))
+        self.assertEqual(values["gross_amount"], Decimal("1150.24"))
+        self.assertNotIn("supplier_name", values)
+
+    def test_dms_import_with_no_mapped_fields_keeps_pdf_and_manual_values(self):
+        item = self.create_charge()
+        self.save_charge(item, supplier_name="Manueller Rechnungssteller", invoice_number="", invoice_date="", gross_amount="", charge_amount="")
+        content = self.pdf("DMS ORIGINAL")
+        module = sys.modules[self.package_name + ".dms_service"]
+        with patch.object(module, "connection", return_value=("example.d-velop.cloud", "key", "repo"), create=True), patch.object(self.charges, "CloudDmsClient") as client:
+            client.return_value.import_invoice_source.return_value = (content, {})
+            response = self.client.post(f"/admin/invoices/recharges/{item.id}", data={"action": "import", "source_dms_id": "JI00566366", "revision": item.external_charge.revision})
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(item.external_charge.supplier_name, "Manueller Rechnungssteller")
+        self.assertIsNone(item.invoice_date)
+        self.assertIsNone(item.external_charge.invoice_number)
+        self.assertEqual(item.external_charge.source_dms_id, "JI00566366")
+        self.assertIsNone(item.dms_document_id)
+        response = self.client.get(f"/admin/invoices/recharges/{item.id}/source")
+        self.assertEqual(response.data, content)
+        response.close()
+        page = self.client.get(f"/admin/invoices/recharges/{item.id}")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b"Original im DMS", page.data)
+        self.assertEqual(sha256(content).hexdigest(), item.document_sha256)
+
+    def test_same_foreign_number_can_be_used_for_multiple_tenants_and_charge_records(self):
+        first = self.ready_charge()
+        second = self.ready_charge()
+        self.assertNotEqual(first.id, second.id)
+        self.assertEqual(first.reference_number, second.reference_number)
+        self.assertEqual(self.models.ExternalCharge.query.count(), 2)
+
+    def test_shared_letter_keeps_supplier_reference_partial_amount_and_original_pdf(self):
+        item = self.ready_charge()
+        original_hash = item.document_sha256
+        with patch.object(self.letters, "tenant_letter_payment", return_value=self.payment()):
+            response = self.client.post(f"/admin/invoices/{item.id}/tenant-charge", data=self.letter_form())
+            self.assertEqual(response.status_code, 302, response.data[:1000])
+            response = self.client.get(f"/admin/invoices/{item.id}/tenant-charge/document")
+        self.assertEqual(response.status_code, 200)
+        pages = PdfReader(BytesIO(response.data)).pages
+        text = pages[0].extract_text()
+        for value in ("Putzier", "RE306039", "01.12.2026", "Teilbetrag", "50,00 EUR", "Testgenossenschaft eG"):
+            self.assertIn(value, text)
+        self.assertIn("FREMDRECHNUNG", pages[-1].extract_text())
+        self.assertEqual(item.document_sha256, original_hash)
+        self.assertNotIn("factur-x.xml", PdfReader(BytesIO(response.data)).attachments)
+        self.assertEqual(self.client.post(f"/admin/invoices/{item.id}/abschluss").status_code, 302)
+        self.assertEqual(self.client.get(f"/admin/invoices/{item.id}/abschluss").location, f"/admin/invoices/{item.id}/tenant-charge?complete=1")
+
+    def test_gmbh_tenant_gets_gmbh_letter_and_always_retains_original_when_attachments_omitted(self):
+        self.company.tenant_billing_issuer = None
+        self.company.seller_name = "Testbetrieb GmbH"
+        self.company.tenant_charge_letter_enabled = True
+        self.db.session.commit()
+        item = self.ready_charge()
+        with patch.object(self.letters, "tenant_letter_payment", return_value=self.payment()):
+            self.client.post(f"/admin/invoices/{item.id}/tenant-charge", data=self.letter_form())
+            response = self.client.post(f"/admin/invoices/{item.id}/delivery/complete", data={"mode": "print", "without_attachments": "on"})
+        self.assertEqual(response.status_code, 200, response.data[:1000])
+        text = "\n".join(page.extract_text() for page in PdfReader(BytesIO(response.data)).pages)
+        self.assertIn("Testbetrieb GmbH", text)
+        self.assertIn("FREMDRECHNUNG", text)
+        self.assertIsNotNone(item.completed_at)
+
+    def test_frozen_charge_rejects_changes_and_stale_draft_does_not_overwrite(self):
+        item = self.create_charge()
+        self.save_charge(item)
+        self.assertEqual(self.save_charge(item, revision=0, supplier_name="Veraltet").status_code, 200)
+        self.assertEqual(item.external_charge.supplier_name, "Putzier")
+        self.save_charge(item, pdf=(BytesIO(self.pdf()), "source.pdf"), action="ready")
+        self.assertEqual(self.save_charge(item, supplier_name="Geändert").status_code, 200)
+        self.assertEqual(item.external_charge.supplier_name, "Putzier")
+
+    def test_recharge_permissions_and_withdrawal_do_not_create_cancellation_invoice(self):
+        item = self.ready_charge()
+        self.creator.can_manage_invoices = False
+        self.db.session.commit()
+        self.assertEqual(self.client.get(f"/admin/invoices/recharges/{item.id}").status_code, 403)
+        self.creator.can_manage_invoices = True
+        self.db.session.commit()
+        self.assertEqual(self.client.post(f"/admin/invoices/recharges/{item.id}/withdraw", data={"reason": "Doppelte Erfassung"}).status_code, 302)
+        self.assertEqual(item.status, "canceled")
+        self.assertEqual(self.models.Invoice.query.count(), 1)
+        self.assertIsNone(item.cancellation_invoice)
+
+    def test_email_preview_names_supplier_and_partial_charge_and_send_requires_letter(self):
+        item = self.ready_charge()
+        preview = self.client.get(f"/admin/invoices/{item.id}/delivery/preview?recipient=tenant@example.invalid")
+        self.assertEqual(preview.status_code, 200, preview.data)
+        self.assertIn("Putzier", preview.json["subject"])
+        self.assertIn("RE306039", preview.json["body"])
+        self.assertIn("50,00 EUR", preview.json["body"])
+        response = self.queue(item)
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(self.models.WorkflowNotification.query.count(), 0)
+
+    def test_email_worker_sends_frozen_letter_and_source_pdf_before_completing_charge(self):
+        item = self.ready_charge()
+        with patch.object(self.letters, "tenant_letter_payment", return_value=self.payment()):
+            self.client.post(f"/admin/invoices/{item.id}/tenant-charge", data=self.letter_form())
+            response = self.queue(item, complete_invoice=True)
+        self.assertEqual(response.status_code, 202, response.data)
+        self.assertIsNone(item.completed_at)
+        self.assertEqual(self.workflow.process_workflow_notification_batch(limit=1), 1)
+        message = self.mail.call_args.args[0]
+        content = next(message.iter_attachments()).get_payload(decode=True)
+        pages = PdfReader(BytesIO(content)).pages
+        self.assertIn("Putzier", pages[0].extract_text())
+        self.assertIn("50,00 EUR", pages[0].extract_text())
+        self.assertIn("FREMDRECHNUNG", pages[-1].extract_text())
+        self.db.session.refresh(item)
+        self.assertIsNotNone(item.completed_at)
+        self.assertIsNone(item.invoice_number)
+
+    def test_source_pdf_is_checked_and_deleted_with_the_draft(self):
+        item = self.create_charge()
+        self.save_charge(item, pdf=(BytesIO(self.pdf()), "source.pdf"))
+        path = self.invoice_document.resolve_invoice_document_path(item.document_filename)
+        self.assertTrue(path.is_file())
+        self.client.post(f"/admin/invoices/{item.id}/delete")
+        self.assertFalse(path.exists())
+        self.assertEqual(self.models.ExternalCharge.query.count(), 0)

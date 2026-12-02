@@ -33,14 +33,14 @@ def invoice_response(data, status=200):
 
 def locked_draft(invoice_id):
     invoice = Invoice.query.filter_by(id=invoice_id).populate_existing().with_for_update().first_or_404()
-    if invoice.status != "draft":
+    if invoice.is_external_charge or invoice.status != "draft":
         abort(invoice_response({"message": "PDF-Anhänge können nur im Entwurf geändert werden."}, 409))
     return invoice
 
 
 def final_invoice(invoice_id, *, lock=False):
     invoice = db.get_or_404(Invoice, invoice_id, with_for_update=lock, populate_existing=lock)
-    if invoice.status != "finalized" or not invoice.invoice_number or not invoice.document_filename or not invoice.document_sha256:
+    if invoice.status != "finalized" or not invoice.reference_number or not invoice.document_filename or not invoice.document_sha256:
         abort(invoice_response({"message": "Bitte zuerst die Rechnung erstellen."}, 409))
     return invoice
 
@@ -63,7 +63,7 @@ def final_invoice_pdf(invoice, *, include_attachments=None):
 
 
 def invoice_pdf_filename(invoice):
-    return secure_filename(f"Rechnung-{invoice.invoice_number}.pdf")
+    return secure_filename(f"{invoice.document_label}-{invoice.reference_number}.pdf")
 
 
 def attachment_data(attachment):
@@ -186,7 +186,7 @@ def invoice_mail_context(invoice, recipient_name=""):
     }
     tenant_company = invoice_tenant_company(invoice)
     return {
-        "invoice_number": invoice.invoice_number, "invoice_recipient_name": invoice.recipient_name or "",
+        "invoice_number": invoice.reference_number, "invoice_recipient_name": invoice.recipient_name or "",
         "contract_number": invoice.billing_contract_number or "", "recipient_name": recipient_name,
         "tenant_name": reference.get("tenant_name") or invoice.recipient_name or "",
         "tenant_address": ", ".join(str(address.get(field)) for field in ("street", "postal_code", "town") if address.get(field)),
@@ -198,10 +198,13 @@ def invoice_mail_context(invoice, recipient_name=""):
         "company_name": invoice.company_code.name or invoice.company_code_code,
         "sender_name": current_user.display_name, "sender_email": current_user.email or "",
         "sender_phone": current_user.phone or "",
+        **({"supplier_name": invoice.external_charge.supplier_name or ""} if invoice.is_external_charge else {}),
     }
 
 
 def invoice_mail_content(invoice, recipient_name="", *, template_key="invoice_tenant_charge"):
+    if invoice.is_external_charge:
+        template_key = "external_charge_automatic_copy" if template_key == "invoice_automatic_copy" else "external_charge"
     return render_email_template(template_key, invoice_mail_context(invoice, recipient_name))
 
 
@@ -217,7 +220,7 @@ def queue_automatic_invoice_copies(invoice, correspondence):
             continue
         content = invoice_mail_content(invoice, template_key="invoice_automatic_copy")
         item = enqueue_notification(key, "invoice_delivery", payload={
-            "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+            "invoice_id": invoice.id, "invoice_number": invoice.reference_number,
             "document_filename": invoice.document_filename, "document_sha256": invoice.document_sha256,
             "recipient": recipient, "requested_by_user_id": current_user.id,
             "automatic_copy": True, "without_attachments": invoice.delivery_without_attachments,
@@ -266,6 +269,8 @@ def delivery_send(invoice_id):
     if not isinstance(data, dict):
         return invoice_response({"message": "Bitte gültige Versandangaben übermitteln."}, 400)
     completing = data.get("complete_invoice") is True
+    if invoice.is_external_charge and not completing:
+        return invoice_response({"message": "Bitte die Weiterbelastung mit dem Mieteranschreiben abschließen und versenden."}, 409)
     correspondence = {}
     try:
         validate_invoice_payment_policy(invoice)
@@ -328,7 +333,7 @@ def delivery_send(invoice_id):
                 correspondence = store_delivery_correspondence(invoice, content=package)
             queue_automatic_invoice_copies(invoice, correspondence)
         item = enqueue_notification(key, "invoice_delivery", payload={
-            "invoice_id": invoice.id, "invoice_number": invoice.invoice_number,
+            "invoice_id": invoice.id, "invoice_number": invoice.reference_number,
             "document_filename": invoice.document_filename, "document_sha256": invoice.document_sha256,
             "recipient": recipient, "requested_by_user_id": current_user.id,
             "without_attachments": invoice.delivery_without_attachments,
@@ -463,7 +468,7 @@ def delivery_complete(invoice_id):
     downloading = request.method == "POST"
     invoice = final_invoice(invoice_id, lock=downloading)
     invoice_url = url_for("admin.invoice_edit", invoice_id=invoice.id)
-    completing_tenant_charge = invoice.tenant_billing_reference and invoice.invoice_kind == InvoiceKind.INVOICE.value
+    completing_tenant_charge = invoice.tenant_billing_reference and invoice.invoice_kind in {InvoiceKind.INVOICE.value, InvoiceKind.EXTERNAL_CHARGE.value}
     letter_url = (
         url_for("admin.invoice_tenant_charge", invoice_id=invoice.id, complete=1)
         if completing_tenant_charge else url_for("admin.invoice_complete", invoice_id=invoice.id)

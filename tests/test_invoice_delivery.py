@@ -36,6 +36,10 @@ class InvoiceDeliveryTests(unittest.TestCase):
         cls.templates = importlib.import_module(cls.package_name + ".email_templates")
         cls.tables.append(cls.models.DmsDocument.__table__)
         cls.app.register_blueprint(cls.delivery.invoice_delivery_bp)
+        sys.modules.pop(cls.package_name + ".dms_client", None)
+        sys.modules.pop(cls.package_name + ".external_charges", None)
+        cls.external_charges = importlib.import_module(cls.package_name + ".external_charges")
+        cls.app.register_blueprint(cls.external_charges.external_charges_bp)
         cls.app.register_blueprint(cls.document_articles.document_articles_bp)
         guard = sys.modules[cls.package_name + ".auth"].invoice_required
         view = cls.app.view_functions["admin.invoice_document"]

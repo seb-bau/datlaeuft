@@ -21,6 +21,10 @@ on:
       - app/invoice_payments.py
       - app/invoice_attachments.py
       - app/invoice_delivery.py
+      - app/external_charges.py
+      - app/templates/admin/external_charge*.html
+      - migrations/versions/*external_charges.py
+      - tests/test_external_charge*.py
       - app/static/js/invoice_delivery.js
       - app/templates/admin/_invoice_attachments.html
       - app/templates/admin/_invoice_delivery.html
@@ -150,6 +154,10 @@ on:
       - app/invoice_payments.py
       - app/invoice_attachments.py
       - app/invoice_delivery.py
+      - app/external_charges.py
+      - app/templates/admin/external_charge*.html
+      - migrations/versions/*external_charges.py
+      - tests/test_external_charge*.py
       - app/static/js/invoice_delivery.js
       - app/templates/admin/_invoice_attachments.html
       - app/templates/admin/_invoice_delivery.html
@@ -317,6 +325,7 @@ jobs:
         env:
           DATLAEUFT_TEST_DATABASE_URL: mysql+pymysql://root:test-root-password@127.0.0.1:${{ job.services.mariadb.ports[3306] }}/datlaeuft_test_webhooks
         run: |
+          python -m unittest discover -s tests -p test_external_charge_migration.py -v
           python -m unittest discover -s tests -p test_external_portal_light_migration.py -v
           python -m unittest discover -s tests -p test_external_portal_light.py -v
           python -m unittest discover -s tests -p test_invoice_delivery_migration.py -v
@@ -338,6 +347,7 @@ jobs:
           python -m unittest discover -s tests -p test_free_time_changes.py -v
           python -m unittest discover -s tests -p test_accounting_catalog.py -v
           python -m unittest discover -s tests -p test_invoice_payments.py -v
+          python -m unittest discover -s tests -p test_external_charges.py -v
 
 
 
