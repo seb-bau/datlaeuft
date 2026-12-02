@@ -3,10 +3,10 @@
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
   <div>
-    <h1 class="h3 mb-1">{{ 'Rechnung abschließen und versenden' if completing else 'Mieterbelastung' }}</h1>
-    <div class="text-muted">Rechnung {{ item.invoice_number }}{% if completing %} · Schritt 1 von 2 · Mieteranschreiben{% else %} · Mietvertrag {{ item.tenant_billing_reference.agreement_number }}{% endif %}</div>
+    <h1 class="h3 mb-1">{{ 'Vorgang abschließen und versenden' if completing else 'Mieterbelastung' }}</h1>
+    <div class="text-muted">{{ item.document_label }} {{ item.reference_number }}{% if completing %} · Schritt 1 von 2 · Mieteranschreiben{% else %} · Mietvertrag {{ item.tenant_billing_reference.agreement_number }}{% endif %}</div>
   </div>
-  <a class="btn btn-outline-secondary" href="{{ url_for('admin.invoice_edit', invoice_id=item.id) }}">Zur Rechnung</a>
+  <a class="btn btn-outline-secondary" href="{{ url_for('admin.invoice_edit', invoice_id=item.id) }}">Zum Vorgang</a>
 </div>
 
 <div class="card shadow-sm">

@@ -72,6 +72,8 @@ def tenant_letter_payment(invoice, company, service) -> dict:
 
 
 def tenant_letter_purpose(invoice) -> str:
+    if invoice.is_external_charge:
+        return invoice.external_charge.purpose or ""
     descriptions = list(dict.fromkeys(
         link.commission.display_title for link in invoice.commission_links if link.commission.display_title
     ))
@@ -140,8 +142,16 @@ def tenant_letter_context(invoice, company, letter) -> dict:
             terms += f" Die BIC lautet {payment['bic']}."
         terms += f" Bitte geben Sie den Mietvertrag {agreement} als Verwendungszweck an."
 
+    purpose = letter["purpose"]
+    if invoice.is_external_charge:
+        source = invoice.external_charge
+        portion = "einem Teilbetrag von" if invoice.total_gross < source.gross_amount else "einem Betrag von"
+        purpose += (
+            f"\nDie Kosten gemäß Rechnung der Firma {source.supplier_name}, Rechnungsnummer {source.invoice_number} "
+            f"vom {invoice.invoice_date.strftime('%d.%m.%Y')}, belasten wir Ihnen mit {portion} {amount} {currency} weiter."
+        )
     text = escape(
-        f"Guten Tag {recipient['name']},\n\n{letter['purpose']}\n\n{terms}\n\n"
+        f"Guten Tag {recipient['name']},\n\n{purpose}\n\n{terms}\n\n"
         "Eine Kopie der Rechnung ist beigefügt."
     )
     closing = tenant_letter_closing(company, letter)
@@ -153,7 +163,7 @@ def tenant_letter_context(invoice, company, letter) -> dict:
         "recipient_address": "\n".join(address_lines(address)),
         "sender_line": " · ".join(sender_address),
         "seller_name": name,
-        "invoice_number": invoice.invoice_number,
+        "invoice_number": invoice.reference_number,
         "invoice_date": invoice.invoice_date.strftime("%d.%m.%Y"),
         "contract_number": agreement,
         "letter_date": date.fromisoformat(letter["letter_date"]).strftime("%d.%m.%Y"),

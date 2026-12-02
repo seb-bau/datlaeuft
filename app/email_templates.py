@@ -48,6 +48,18 @@ EMAIL_TEMPLATES = {
         "subject": "Mieterbelastung {{ tenant_name }} – Rechnung {{ invoice_number }}",
         "body": "Guten Tag,\n\nanbei erhalten Sie die Rechnung {{ invoice_number }} zur weiteren Bearbeitung.\n\nZu belastender Mieter: {{ tenant_name }}\nMietvertrag: {{ contract_number }}\nAnschrift des Mieters: {{ tenant_address }}{% if property_address %}\nObjektanschrift: {{ property_address }}{% endif %}\nBuchwerk des Mieters: {{ tenant_company_name }}\nRechnungsaussteller: {{ company_name }}\nRechnungsempfänger: {{ invoice_recipient_name }}\nRechnungsbetrag: {{ total_gross }} {{ currency }}\n\nVersendet von: {{ sender_name }}\nE-Mail: {{ sender_email }}{% if sender_phone %}\nTelefon: {{ sender_phone }}{% endif %}\n\nFreundliche Grüße\n{{ sender_name }}",
     },
+    "external_charge": {
+        "label": "Weiterbelastung: Versand per E-Mail",
+        "fields": INVOICE_FIELDS + " supplier_name",
+        "subject": "Weiterbelastung – {{ supplier_name }}, Rechnung {{ invoice_number }}",
+        "body": GREETING + "anbei erhalten Sie das Anschreiben zur Weiterbelastung mit einer Kopie der Rechnung der Firma {{ supplier_name }}, Rechnungsnummer {{ invoice_number }}.\n\nMietvertrag: {{ contract_number }}\nBelastungsbetrag: {{ total_gross }} {{ currency }}\n\nDie Zahlungsinformationen finden Sie im beigefügten Anschreiben.\n\nFreundliche Grüße\n{{ sender_name }}",
+    },
+    "external_charge_automatic_copy": {
+        "label": "Weiterbelastung: Automatischer Versand an Buchwerk-Ansprechpartner",
+        "fields": INVOICE_FIELDS + " supplier_name",
+        "subject": "Weiterbelastung {{ tenant_name }} – {{ supplier_name }}, Rechnung {{ invoice_number }}",
+        "body": "Guten Tag,\n\nanbei erhalten Sie das Mieteranschreiben mit der Fremdrechnung zur weiteren Bearbeitung.\n\nMieter: {{ tenant_name }}\nMietvertrag: {{ contract_number }}\nBuchwerk: {{ tenant_company_name }}\nRechnungssteller: {{ supplier_name }}\nFremdrechnungsnummer: {{ invoice_number }}\nBelastungsbetrag: {{ total_gross }} {{ currency }}\n\nFreundliche Grüße\n{{ sender_name }}",
+    },
     "approval_request": {
         "label": "Sachbearbeitung: Auftragsfreigabe erforderlich",
         "fields": ORDER_FIELDS,
@@ -186,6 +198,7 @@ EMAIL_TEMPLATES = {
 }
 
 FIELD_LABELS = {
+    "supplier_name": "Rechnungssteller der Fremdrechnung",
     "reminder_number": "Nummer der Erinnerung",
     "days": "Frist in Tagen",
     "invoice_number": "Rechnungsnummer",
@@ -241,6 +254,7 @@ FIELD_LABELS = {
 }
 
 EXAMPLE_CONTEXT = {
+    "supplier_name": "Beispiel Schlüsseldienst",
     "reminder_number": "1", "days": "7",
     "invoice_number": "RE-2026-0042", "invoice_recipient_name": "Max Mustermann", "contract_number": "NV-12345",
     "total_gross": "119,00", "currency": "EUR", "invoice_date": "17.11.2026", "due_date": "01.12.2026",

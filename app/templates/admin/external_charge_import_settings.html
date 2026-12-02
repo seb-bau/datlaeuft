@@ -1,0 +1,12 @@
+{% extends 'base.html' %}
+{% block title %}DMS-Import für Weiterbelastungen{% endblock %}
+{% block content %}
+<h1 class="h3">DMS-Import für Weiterbelastungen</h1>
+<p>Ordnen Sie die DMS-Eigenschaften einmalig zu. Jede Zuordnung ist optional. Dokumente aller Kategorien können importiert werden; fehlende oder unlesbare Werte bleiben leer.</p>
+<form method="post" class="card"><div class="card-body">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  {% for field, label in fields.items() %}<div class="mb-3"><label class="form-label" for="{{ field }}">{{ label }}</label><select class="form-select" id="{{ field }}" name="{{ field }}"><option value="">Nicht übernehmen</option>{% if mapping.get(field) and mapping[field] not in choices %}<option value="{{ mapping[field] }}" selected>Nicht mehr verfügbar: {{ mapping[field] }}</option>{% endif %}{% for identity, name in choices.items() %}<option value="{{ identity }}" {% if mapping.get(field) == identity %}selected{% endif %}>{{ name }} · {{ identity }}</option>{% endfor %}</select></div>{% endfor %}
+  <button class="btn btn-primary">Zuordnung speichern</button>
+  <a class="btn btn-outline-secondary" href="{{ url_for('dms_admin.profiles') }}">Zurück</a>
+</div></form>
+{% endblock %}

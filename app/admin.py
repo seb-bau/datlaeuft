@@ -2898,6 +2898,8 @@ def invoice_finalize(
 ) -> Any:
     invoice = Invoice.query.filter_by(id=invoice_id).populate_existing().with_for_update().first_or_404()
     document_result = None
+    if invoice.is_external_charge:
+        abort(409)
 
     try:
         if request.form.get("pending_agreement_erp_id") or request.form.get("remove_agreement") == "1":
@@ -3011,18 +3013,9 @@ def invoice_document(
     if not document_path.is_file():
         abort(404)
 
-    document_label = (
-        "Stornorechnung"
-        if (
-            invoice.invoice_kind
-            == InvoiceKind.CANCELLATION.value
-        )
-        else "Rechnung"
-    )
-
-    filename = f"{document_label}-{invoice.invoice_number}.pdf"
+    filename = secure_filename(f"{invoice.document_label}-{invoice.reference_number}.pdf")
     includes_tenant_letter = (
-        invoice.tenant_billing_reference and invoice.invoice_kind == InvoiceKind.INVOICE.value
+        invoice.tenant_billing_reference and invoice.invoice_kind in {InvoiceKind.INVOICE.value, InvoiceKind.EXTERNAL_CHARGE.value}
         and (invoice.status == InvoiceStatus.FINALIZED.value or invoice.tenant_charge_letter)
     )
     try:
@@ -3267,6 +3260,8 @@ def invoice_document_regenerate(
 
     if invoice is None:
         abort(404)
+    if invoice.is_external_charge:
+        abort(409)
 
     redirect_url = url_for(
         "admin.invoice_edit",
@@ -7430,7 +7425,7 @@ def invoice_complete(invoice_id: int):
     delivery_url = url_for("invoice_delivery.delivery_complete", invoice_id=item.id)
     if pending_invoice_completion(item) or existing_dispatch(item.id, lock=saving):
         return redirect(delivery_url)
-    if item.tenant_billing_reference and item.invoice_kind == InvoiceKind.INVOICE.value:
+    if item.tenant_billing_reference and item.invoice_kind in {InvoiceKind.INVOICE.value, InvoiceKind.EXTERNAL_CHARGE.value}:
         return redirect(url_for("admin.invoice_tenant_charge", invoice_id=item.id, complete=1))
 
     values = cover_letter_values(item)
@@ -7519,7 +7514,7 @@ def tenant_charge_invoice(invoice_id: int, *, lock: bool = False) -> Invoice:
     if lock:
         query = query.populate_existing().with_for_update()
     invoice = query.first_or_404()
-    if not invoice.tenant_billing_reference or invoice.invoice_kind != InvoiceKind.INVOICE.value:
+    if not invoice.tenant_billing_reference or invoice.invoice_kind not in {InvoiceKind.INVOICE.value, InvoiceKind.EXTERNAL_CHARGE.value}:
         abort(404)
     if invoice.status != InvoiceStatus.FINALIZED.value:
         abort(409, description="Erstellen Sie zuerst die Rechnung für die Mieterbelastung.")
@@ -7672,7 +7667,7 @@ def invoice_tenant_charge_document(invoice_id: int):
         flash("Die Mieterunterlagen konnten nicht als PDF erstellt werden.", "danger")
         return redirect(url_for("admin.invoice_tenant_charge", invoice_id=invoice_id))
 
-    return document_preview_response(content, secure_filename(f"Mieterbelastung-{item.invoice_number}.pdf"))
+    return document_preview_response(content, secure_filename(f"Mieterbelastung-{item.reference_number}.pdf"))
 
 
 @admin_bp.route(
@@ -7873,6 +7868,8 @@ def invoice_edit(
 ) -> Any:
     saving = request.method == "POST"
     item = db.get_or_404(Invoice, invoice_id, populate_existing=saving, with_for_update=saving)
+    if item.is_external_charge:
+        return redirect(url_for("external_charges.edit", invoice_id=item.id))
     editable = (
         item.status
         == InvoiceStatus.DRAFT.value
@@ -7982,6 +7979,8 @@ def draft_pdf_preview(kind: str, document_id: int):
 @admin_bp.post("/admin/invoices/<int:invoice_id>/preview")
 @invoice_required
 def invoice_preview(invoice_id: int):
+    if db.get_or_404(Invoice, invoice_id).is_external_charge:
+        abort(409)
     return draft_pdf_preview("invoice", invoice_id)
 
 
@@ -8287,6 +8286,9 @@ def invoice_delete(
     )
     from .invoice_attachments import invoice_attachment_path, remove_invoice_attachment_files
     attachment_paths = [invoice_attachment_path(attachment) for attachment in item.pdf_attachments]
+    if item.is_external_charge and item.external_charge:
+        if item.document_filename:
+            attachment_paths.append(resolve_invoice_document_path(item.document_filename))
     db.session.delete(item)
     db.session.commit()
     remove_invoice_attachment_files(attachment_paths)

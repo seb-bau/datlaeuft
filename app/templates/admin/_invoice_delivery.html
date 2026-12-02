@@ -16,7 +16,7 @@
     <form method="post" id="invoiceDeliveryForm" action="{{ url_for('invoice_delivery.delivery_complete', invoice_id=item.id) }}">
       <input type="hidden" name="csrf_token" id="invoiceDeliveryCsrf" value="{{ csrf_token() }}">
       <fieldset class="mb-3" id="invoiceDeliveryModes" {% if locked_dispatch %}disabled{% endif %}>
-        <legend class="fs-6">Wie möchten Sie die Rechnung abschließen?</legend>
+        <legend class="fs-6">Wie möchten Sie den Vorgang abschließen?</legend>
         <div class="form-check mb-2">
           <input class="form-check-input" type="radio" name="mode" id="invoiceDeliveryDms" value="dms" {% if default_dms or queued_dms %}checked{% endif %} {% if not postal_available %}disabled{% endif %} aria-describedby="invoicePostalHelp">
           <label class="form-check-label" for="invoiceDeliveryDms">Versand per Poststelle</label>
@@ -40,7 +40,7 @@
         </div>
       </fieldset>
       <p class="text-muted small">Die Rechnung wird bei jeder Auswahl archiviert.</p>
-      <div class="form-check mb-3">
+      <div class="form-check mb-3" {% if item.is_external_charge %}hidden{% endif %}>
         <input class="form-check-input" type="checkbox" id="invoiceWithoutAttachments" name="without_attachments"
                {% if item.delivery_without_attachments %}checked data-persisted="true"{% endif %}
                {% if locked_dispatch or item.delivery_without_attachments %}disabled{% endif %}>

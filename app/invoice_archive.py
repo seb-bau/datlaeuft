@@ -74,7 +74,7 @@ def _archive_values(
     return {
         "archive_key": archive_key,
         "invoice_number": str(
-            invoice.invoice_number or ""
+            invoice.reference_number or ""
         ),
         "invoice_date": (
             invoice.invoice_date.isoformat()
@@ -113,7 +113,7 @@ def _archive_values(
         ),
         "original_invoice_number": str(
             (
-                invoice.original_invoice.invoice_number
+                invoice.original_invoice.reference_number
                 if invoice.original_invoice
                 else ""
             )
@@ -457,7 +457,7 @@ def archive_invoice(
         invoice.id,
         {
             "invoice_number": (
-                invoice.invoice_number
+                invoice.reference_number
             ),
             "dms_document_id": document_id,
             "archive_key": archive_key,

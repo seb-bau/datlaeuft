@@ -36,7 +36,7 @@ STATUS_LABELS = {
     "cancelled": "Aus Warteschlange entfernt",
 }
 
-INVOICE_DOCUMENT_TYPES = {"invoice", "cancellation_invoice"}
+INVOICE_DOCUMENT_TYPES = {"invoice", "cancellation_invoice", "external_charge"}
 COMPLETED_INVOICE_JOBS = ("archived", "cancelled", "disabled")
 
 
