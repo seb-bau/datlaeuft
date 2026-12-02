@@ -116,6 +116,7 @@ class FreeTimeChangesTests(unittest.TestCase):
                 with patch.object(self.models, "utc_now", return_value=last):
                     response = self.update_entry(entry, service_date="2099-01-01")
                     self.assertEqual(response.status_code, 200, response.data)
+                    self.assertEqual(datetime.fromisoformat(response.json["item"]["created_at"]), created)
                 with patch.object(self.models, "utc_now", return_value=next_day):
                     self.assertEqual(self.update_entry(entry, service_date="2099-01-02").status_code, 403)
                     self.assertEqual(self.client.delete(f"/api/my-time/free/{entry.id}", headers=self.headers()).status_code, 403)

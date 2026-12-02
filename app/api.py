@@ -81,7 +81,7 @@ from .inventory_service import (
     prepare_inventory_movement,
 )
 from .settings import SettingKeys, settings
-from .utils import iso_datetime
+from .utils import ensure_utc, iso_datetime
 from .wowiport import (
     WowiportService,
 )
@@ -4860,7 +4860,7 @@ def serialize_time_entry(
         "review_status": item.review_status,
         "review_level": item.review_level,
         "service_date": item.service_date.isoformat(),
-        "created_at": iso_datetime(item.created_at),
+        "created_at": iso_datetime(ensure_utc(item.created_at)) if item.created_at else None,
         "can_edit": can_edit,
     }
 
