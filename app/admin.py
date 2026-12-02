@@ -11505,6 +11505,57 @@ def performance_review_decision(
     )
 
 
+@admin_bp.get("/admin/free-time-entries")
+@admin_required
+def free_time_entries() -> Any:
+    query = TimeEntry.query.filter_by(commission_id=None, safety_inspection_job_id=None, safety_inspection_protocol_id=None)
+    user_id = request.args.get("user_id", type=int)
+    if user_id:
+        query = query.filter(TimeEntry.user_id == user_id)
+    search_text = request.args.get("q", "").strip()[:160]
+    if search_text:
+        term = f"%{search_text}%"
+        query = query.join(TimeEntry.user).outerjoin(TimeEntry.task_template).filter(db.or_(
+            User.display_name.ilike(term), TimeTaskTemplate.title.ilike(term), TimeEntry.note.ilike(term),
+        ))
+    start = end = None
+    try:
+        start = date.fromisoformat(request.args["start"]) if request.args.get("start") else None
+        end = date.fromisoformat(request.args["end"]) if request.args.get("end") else None
+    except ValueError:
+        flash("Bitte gültige Datumsangaben verwenden.", "danger")
+    if start:
+        query = query.filter(TimeEntry.service_date >= start)
+    if end:
+        query = query.filter(TimeEntry.service_date <= end)
+    items = query.options(selectinload(TimeEntry.user), selectinload(TimeEntry.task_template)).order_by(
+        TimeEntry.service_date.desc(), TimeEntry.created_at.desc(), TimeEntry.id.desc(),
+    ).limit(500).all()
+    users = User.query.join(TimeEntry, TimeEntry.user_id == User.id).filter(
+        TimeEntry.commission_id.is_(None), TimeEntry.safety_inspection_job_id.is_(None),
+        TimeEntry.safety_inspection_protocol_id.is_(None),
+    ).distinct().order_by(User.display_name).all()
+    response = current_app.make_response(render_template(
+        "admin/free_time_entries.html", items=items, users=users, selected_user_id=user_id,
+        search_text=search_text, start=start, end=end, format_local_datetime=format_local_datetime,
+    ))
+    response.headers["Cache-Control"] = "private, no-store, max-age=0"
+    return response
+
+
+@admin_bp.post("/admin/free-time-entries/<int:entry_id>/delete")
+@admin_required
+def free_time_entry_delete(entry_id: int) -> Any:
+    entry = TimeEntry.query.filter_by(
+        id=entry_id, commission_id=None, safety_inspection_job_id=None, safety_inspection_protocol_id=None,
+    ).populate_existing().with_for_update().first_or_404()
+    audit("time.free.delete", "time_entry", entry.id, {"source": "backend", **entry.audit_snapshot()})
+    db.session.delete(entry)
+    db.session.commit()
+    flash("Freie Zeitbuchung gelöscht. Die Löschung wurde im Protokoll dokumentiert.", "success")
+    return redirect(url_for("admin.free_time_entries"))
+
+
 @admin_bp.get("/admin/time-entries")
 @office_review_required
 def time_entries() -> Any:

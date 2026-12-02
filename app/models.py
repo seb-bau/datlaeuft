@@ -3977,6 +3977,42 @@ class TimeEntry(db.Model):
     reviewed_by: Mapped[User | None] = relationship(foreign_keys=[reviewed_by_user_id])
 
 
+    @property
+    def is_free_time(self) -> bool:
+        return (self.commission_id is None and self.safety_inspection_job_id is None
+                and self.safety_inspection_protocol_id is None and self.commission is None
+                and self.safety_inspection_job is None and self.safety_inspection_protocol is None)
+
+    def allows_free_time_changes(self, *, enabled: bool, max_days: int = 0, on_date: date | None = None) -> bool:
+        if not self.is_free_time or not enabled:
+            return False
+        if max_days <= 0:
+            return True
+        if self.created_at is None:
+            return False
+        zone = ZoneInfo("Europe/Berlin")
+        created = self.created_at
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
+        today = on_date or utc_now().astimezone(zone).date()
+        return (today - created.astimezone(zone).date()).days <= max_days
+
+    def audit_snapshot(self) -> dict[str, Any]:
+        return {
+            "user_id": self.user_id,
+            "user_name": self.user.display_name if self.user else None,
+            "task_template_id": self.task_template_id,
+            "task_title": self.task_template.title if self.task_template else None,
+            "service_date": self.service_date.isoformat(),
+            "created_at": self.created_at.isoformat() if self.created_at else None,
+            "note": self.note,
+            **{field: getattr(self, field) for field in (
+                "minutes", "work_minutes", "waiting_minutes", "material_minutes", "travel_minutes",
+                "documentation_minutes", "extra_minutes", "review_status", "review_level",
+            )},
+        }
+
+
 class CommissionPerformanceReview(db.Model):
     __tablename__ = "commission_performance_review"
     __table_args__ = (

@@ -1,0 +1,23 @@
+{% extends 'base.html' %}
+{% block title %}Freie Zeiten{% endblock %}
+{% block content %}
+<h1 class="h3 mb-3">Freie Zeiten</h1>
+<p class="text-muted">Freie Zeitbuchungen ohne Auftrag oder Prüfauftrag. Es werden höchstens 500 Einträge angezeigt. Löschungen werden mit den ursprünglichen Buchungsdaten protokolliert.</p>
+<form method="get" class="row g-3 align-items-end mb-4">
+  <div class="col-md-3"><label class="form-label" for="freeTimeUser">Benutzer</label><select class="form-select" id="freeTimeUser" name="user_id"><option value="">Alle Benutzer</option>{% for user in users %}<option value="{{ user.id }}" {% if selected_user_id == user.id %}selected{% endif %}>{{ user.display_name }}</option>{% endfor %}</select></div>
+  <div class="col-md-3"><label class="form-label" for="freeTimeSearch">Suche</label><input class="form-control" id="freeTimeSearch" name="q" value="{{ search_text }}" maxlength="160" placeholder="Benutzer, Leistungsposition oder Notiz"></div>
+  <div class="col-md-2"><label class="form-label" for="freeTimeStart">Leistungsdatum von</label><input class="form-control" id="freeTimeStart" name="start" type="date" value="{{ start.isoformat() if start else '' }}"></div>
+  <div class="col-md-2"><label class="form-label" for="freeTimeEnd">Bis</label><input class="form-control" id="freeTimeEnd" name="end" type="date" value="{{ end.isoformat() if end else '' }}"></div>
+  <div class="col-md-2"><button class="btn btn-primary">Filtern</button><a class="btn btn-outline-secondary" href="{{ url_for('admin.free_time_entries') }}">Zurücksetzen</a></div>
+</form>
+<div class="card shadow-sm"><div class="card-body table-responsive">
+<table class="table table-striped datatable align-middle"><thead><tr><th>Leistungsdatum</th><th>Erfasst am</th><th>Benutzer</th><th>Leistungsposition</th><th>Dauer</th><th>Notiz</th><th></th></tr></thead><tbody>
+{% for item in items %}<tr>
+  <td data-order="{{ item.service_date.isoformat() }}">{{ item.service_date.strftime('%d.%m.%Y') }}</td>
+  <td data-order="{{ item.created_at.isoformat() }}">{{ format_local_datetime(item.created_at) }}</td>
+  <td>{{ item.user.display_name }}</td><td>{{ item.task_template.title if item.task_template else 'Keine Leistungsposition' }}</td><td>{{ item.minutes }} Min.</td><td class="text-break">{{ item.note or '' }}</td>
+  <td><form method="post" action="{{ url_for('admin.free_time_entry_delete', entry_id=item.id) }}" onsubmit="return confirm('Diese freie Zeitbuchung endgültig löschen? Die Löschung wird protokolliert.')"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button class="btn btn-sm btn-outline-danger">Löschen</button></form></td>
+</tr>{% endfor %}</tbody></table>
+{% if not items %}<p class="text-muted">Keine freien Zeitbuchungen für diese Auswahl vorhanden.</p>{% endif %}
+</div></div>
+{% endblock %}
