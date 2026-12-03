@@ -3291,6 +3291,7 @@ class WowiCompanyCode(db.Model):
     )
     tenant_billing_recipient_email: Mapped[str | None] = mapped_column(db.String(255))
     invoice_delivery_recipients: Mapped[list[str] | None] = mapped_column(db.JSON)
+    external_charge_delivery_recipients: Mapped[list[str] | None] = mapped_column(db.JSON)
     tenant_charge_letter_enabled: Mapped[bool] = mapped_column(
         default=False, server_default=db.false(), nullable=False,
     )

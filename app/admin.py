@@ -12870,10 +12870,11 @@ def save_company_code_invoice_form(
         except ValueError as exc:
             raise ValueError("Bitte eine gültige E-Mail-Adresse für den Rechnungseingang eingeben.") from exc
 
-    if "invoice_delivery_recipients" in request.form:
-        from .invoice_delivery import normalize_invoice_delivery_recipients
+    for field in ("invoice_delivery_recipients", "external_charge_delivery_recipients"):
+        if field in request.form:
+            from .invoice_delivery import normalize_invoice_delivery_recipients
 
-        item.invoice_delivery_recipients = normalize_invoice_delivery_recipients(request.form["invoice_delivery_recipients"])
+            setattr(item, field, normalize_invoice_delivery_recipients(request.form[field]))
 
     item.document_creation_disabled = "document_creation_disabled" in request.form
     item.invoice_number_mask = (

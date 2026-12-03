@@ -49,10 +49,10 @@
       </div>
       <div class="alert alert-info">
         {% if automatic_recipients %}
-        <p class="mb-1">Die Rechnung wird unabhängig vom ausgewählten Versandweg automatisch an folgende Personen geschickt:</p>
+        <p class="mb-1">{{ 'Die Weiterbelastung' if item.is_external_charge else 'Die Rechnung' }} wird unabhängig vom ausgewählten Versandweg automatisch an folgende Personen geschickt:</p>
         <ul class="mb-0">{% for recipient in automatic_recipients %}<li>{{ recipient }}</li>{% endfor %}</ul>
         {% else %}
-        <p class="mb-0">Für das Buchwerk des belasteten Mieters sind keine automatischen Rechnungsempfänger hinterlegt.</p>
+        <p class="mb-0">Für das Buchwerk des belasteten Mieters sind keine automatischen {{ 'Empfänger für Weiterbelastungen' if item.is_external_charge else 'Rechnungsempfänger' }} hinterlegt.</p>
         {% endif %}
       </div>
       <div id="invoiceDeliveryDmsPanel" {% if not default_dms %}hidden{% endif %}>
