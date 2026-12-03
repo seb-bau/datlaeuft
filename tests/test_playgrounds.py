@@ -1,0 +1,447 @@
+from copy import deepcopy
+from datetime import date, timedelta
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from flask import Flask, g
+from flask_jwt_extended import create_access_token
+
+from app import create_app
+from app.extensions import db
+from app.models import (
+    Playground,
+    PlaygroundEquipment,
+    PlaygroundEquipmentProfile,
+    PlaygroundEquipmentType,
+    SafetyInspectionGroup,
+    SafetyInspectionJob,
+    SafetyInspectionResult,
+    SafetyInspectionSchedule,
+    SafetyInspectionTemplateItem,
+    User,
+    WowiEconomicUnit,
+)
+from app.playground_service import (
+    generate_playground_inspections,
+    record_playground_change,
+)
+from app.safety_inspection_service import create_safety_inspection_template
+
+
+class PlaygroundTests(unittest.TestCase):
+    def setUp(self):
+        directory = TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        application = Flask(
+            "app", instance_path=directory.name, instance_relative_config=True
+        )
+        with (
+            patch("app.Flask", return_value=application),
+            patch("app.configure_logging"),
+        ):
+            self.app = create_app()
+        self.app.config.update(
+            TESTING=True,
+            WTF_CSRF_ENABLED=False,
+            JWT_SECRET_KEY="playground-tests-at-least-thirty-two-bytes",
+        )
+        self.context = self.app.app_context()
+        self.context.push()
+        self.addCleanup(self.context.pop)
+        self.addCleanup(db.session.remove)
+        db.create_all()
+        self.today = date.today()
+        self.manager = User(
+            email="manager@example.invalid",
+            display_name="Verwaltung",
+            is_admin=True,
+            craftsman_erp_id=17,
+        )
+        self.reader = User(
+            email="reader@example.invalid",
+            display_name="Leser",
+            can_review_safety_inspections=True,
+        )
+        self.unit = WowiEconomicUnit(
+            erp_id=7001, id_num="WE-Test", name="Testanlage", active=True
+        )
+        db.session.add_all([self.manager, self.reader, self.unit])
+        db.session.flush()
+        self.playground = Playground(
+            name="Testspielplatz",
+            economic_unit_erp_id=self.unit.erp_id,
+            created_by_user_id=self.manager.id,
+        )
+        self.equipment_type = PlaygroundEquipmentType(name="Testgerät")
+        self.base = self.component("Flächenkontrolle", "Umfeld prüfen")
+        self.device = self.component("Gerätekontrolle", "Verbindungen prüfen")
+        db.session.add_all([self.playground, self.equipment_type])
+        db.session.flush()
+        db.session.add(
+            PlaygroundEquipmentProfile(
+                equipment_type=self.equipment_type,
+                inspection_kind="visual",
+                template=self.device,
+            )
+        )
+        self.group = SafetyInspectionGroup(
+            name="Test-Sichtkontrolle",
+            playground=self.playground,
+            inspection_kind="visual",
+            object_level="playground",
+            template=self.base,
+            fallback_user=self.manager,
+            created_by=self.manager,
+            first_period_start=self.today,
+            schedule=SafetyInspectionSchedule(
+                name="Test-Wochenplan",
+                frequency="weekly",
+                interval_value=1,
+                generation_mode="lead_days",
+                generation_lead_days=0,
+                created_by=self.manager,
+            ),
+        )
+        db.session.add(self.group)
+        db.session.commit()
+        self.client = self.app.test_client()
+
+    def component(self, name, title):
+        template, version = create_safety_inspection_template(
+            name, None, None, self.manager
+        )
+        template.usage = "component"
+        version.status = "published"
+        version.items.append(
+            SafetyInspectionTemplateItem(title=title, position_index=0)
+        )
+        db.session.flush()
+        return template
+
+    def equipment(self, identifier, **fields):
+        item = PlaygroundEquipment(
+            playground=self.playground,
+            equipment_type=self.equipment_type,
+            identifier=identifier,
+            name="Gerät " + identifier,
+            status="active",
+            installed_on=self.today,
+            active_from=self.today,
+            commissioning_reference="Dokumentierte Testabnahme",
+            **fields,
+        )
+        db.session.add(item)
+        db.session.flush()
+        return item
+
+    def generate(self):
+        result = generate_playground_inspections(self.today)
+        self.assertEqual(result["errors"], 0, self.group.last_generation_error)
+        db.session.flush()
+        return SafetyInspectionJob.query.filter_by(
+            group_id=self.group.id, scope_key="regular"
+        ).one()
+
+    def auth(self, user=None):
+        return {
+            "Authorization": "Bearer "
+            + create_access_token(identity=str((user or self.manager).id)),
+            "X-WattNu-Playgrounds": "1",
+        }
+
+    def web(self, user=None):
+        g.pop("_login_user", None)
+        client = self.app.test_client()
+        with client.session_transaction() as session:
+            session["_user_id"] = str((user or self.manager).id)
+            session["_fresh"] = True
+        return client
+
+    def test_multiple_identical_devices_keep_separate_results_and_generation_is_idempotent(
+        self,
+    ):
+        first, second = self.equipment("A"), self.equipment("B")
+        job = self.generate()
+        self.assertEqual(len(job.results), 3)
+        self.assertEqual(
+            {value.equipment_id for value in job.results}, {None, first.id, second.id}
+        )
+        self.assertEqual(len({value.item_key for value in job.results}), 3)
+        self.generate()
+        self.assertEqual(SafetyInspectionJob.query.count(), 1)
+        self.assertEqual(SafetyInspectionResult.query.count(), 3)
+        self.assertIsNone(job.object_erp_id)
+
+    def test_empty_playground_still_has_general_checks(self):
+        self.assertEqual(len(self.generate().results), 1)
+
+    def test_untouched_job_grows_without_replacing_existing_results(self):
+        self.equipment("A")
+        job = self.generate()
+        original = [value.id for value in job.results]
+        second = self.equipment("B")
+        record_playground_change(
+            self.playground, self.manager, "Neues Testgerät", second
+        )
+        self.assertEqual([value.id for value in job.results[:2]], original)
+        self.assertEqual(len(job.results), 3)
+        self.assertEqual(job.scope_version, 2)
+        self.assertEqual(len(job.supplements), 0)
+
+    def test_offline_preparation_freezes_scope_and_new_device_creates_one_supplement(
+        self,
+    ):
+        self.equipment("A")
+        job = self.generate()
+        db.session.commit()
+        original = deepcopy(job.scope_data)
+        response = self.client.post(
+            "/api/safety-inspections/offline-details",
+            json={"ids": [job.id]},
+            headers=self.auth(),
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["items"][0]["playground"]["scope_version"], 1)
+        self.assertIsNotNone(job.scope_locked_at)
+        second = self.equipment("B")
+        record_playground_change(self.playground, self.manager, "Neue Schaukel", second)
+        db.session.flush()
+        self.assertEqual(job.scope_data, original)
+        self.assertEqual(len(job.supplements), 1)
+        supplement = job.supplements[0]
+        self.assertEqual(
+            {value.equipment_id for value in supplement.results}, {None, second.id}
+        )
+        self.generate()
+        self.assertEqual(len(job.supplements), 1)
+        payload = self.client.get(
+            f"/api/safety-inspections/{job.id}", headers=self.auth()
+        ).json["item"]
+        self.assertTrue(payload["playground"]["has_pending_supplements"])
+
+    def test_closed_job_and_protocol_survive_inventory_change(self):
+        self.equipment("A")
+        job = self.generate()
+        for result in job.results:
+            result.state = "no_defect"
+        db.session.commit()
+        response = self.client.post(
+            f"/api/safety-inspections/{job.id}/complete",
+            json={"scope_version": 1},
+            headers=self.auth(),
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        original = deepcopy(job.scope_data)
+        protocol = job.protocols[0]
+        digest = protocol.document_sha256
+        second = self.equipment("B")
+        record_playground_change(
+            self.playground, self.manager, "Neues Testgerät", second
+        )
+        self.assertEqual(job.status, "completed")
+        self.assertEqual(job.scope_data, original)
+        self.assertEqual(job.protocols[0].document_sha256, digest)
+        self.assertEqual(len(job.supplements), 1)
+
+    def test_future_release_is_included_only_when_effective(self):
+        equipment = self.equipment("A")
+        equipment.active_from = self.today + timedelta(days=2)
+        job = self.generate()
+        self.assertEqual(len(job.results), 1)
+        generate_playground_inspections(self.today + timedelta(days=2))
+        self.assertEqual(len(job.results), 2)
+
+    def test_removal_keeps_previous_results_as_excluded_evidence(self):
+        equipment = self.equipment("A")
+        job = self.generate()
+        equipment.status = "removed"
+        equipment.removed_on = self.today
+        record_playground_change(self.playground, self.manager, "Abbau", equipment)
+        result = next(
+            value for value in job.results if value.equipment_id == equipment.id
+        )
+        self.assertIsNotNone(result.excluded_reason)
+        self.assertEqual(result.state, "not_present")
+
+    def test_missing_component_fails_visibly_instead_of_skipping_a_device(self):
+        self.equipment("A")
+        PlaygroundEquipmentProfile.query.delete()
+        db.session.flush()
+        result = generate_playground_inspections(self.today)
+        self.assertEqual(result["errors"], 1)
+        self.assertIn("fehlt ein Prüfbaustein", self.group.last_generation_error)
+        self.assertEqual(SafetyInspectionJob.query.count(), 0)
+
+    def test_stale_offline_completion_preserves_saved_results(self):
+        job = self.generate()
+        job.results[0].state = "no_defect"
+        db.session.commit()
+        response = self.client.post(
+            f"/api/safety-inspections/{job.id}/offline-operations",
+            headers=self.auth(),
+            json={
+                "operation_id": str(uuid4()),
+                "job_id": job.id,
+                "kind": "complete",
+                "scope_version": 999,
+            },
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(db.session.get(SafetyInspectionJob, job.id).status, "planned")
+        self.assertEqual(job.results[0].state, "no_defect")
+
+    def test_local_administration_pages_and_permissions(self):
+        manager = self.web()
+        for path in [
+            "",
+            "/new",
+            f"/{self.playground.id}",
+            f"/{self.playground.id}/edit",
+            "/types",
+            f"/{self.playground.id}/equipment/new",
+            f"/{self.playground.id}/plans/new",
+        ]:
+            response = manager.get("/admin/safety-inspections/playgrounds" + path)
+            self.assertEqual(response.status_code, 200, response.data[:200])
+        self.assertEqual(
+            self.web(self.reader)
+            .get("/admin/safety-inspections/playgrounds/types")
+            .status_code,
+            403,
+        )
+        self.assertEqual(
+            self.web(self.reader)
+            .get("/admin/safety-inspections/playgrounds")
+            .status_code,
+            200,
+        )
+        g.pop("_login_user", None)
+        self.assertEqual(
+            self.client.get("/admin/safety-inspections/playgrounds").status_code, 302
+        )
+
+    def test_template_component_is_protected_when_assigned_to_device_type(self):
+        response = self.web().post(
+            f"/admin/safety-inspections/templates/{self.device.id}/delete",
+            follow_redirects=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIsNotNone(db.session.get(type(self.device), self.device.id))
+
+    def test_old_mobile_clients_keep_their_existing_list_compatible(self):
+        self.generate()
+        db.session.commit()
+        headers = self.auth()
+        headers.pop("X-WattNu-Playgrounds")
+        legacy = self.client.get("/api/safety-inspections", headers=headers)
+        self.assertEqual(legacy.status_code, 200)
+        self.assertEqual(legacy.json["items"], [])
+        current = self.client.get("/api/safety-inspections", headers=self.auth())
+        self.assertEqual(current.status_code, 200, current.json)
+        self.assertEqual(len(current.json["items"]), 1)
+
+    def test_device_added_to_prepared_scope_can_be_checked_offline_without_claiming_supplement(
+        self,
+    ):
+        job = self.generate()
+        db.session.commit()
+        self.client.post(
+            "/api/safety-inspections/offline-details",
+            json={"ids": [job.id]},
+            headers=self.auth(),
+        )
+        item = self.equipment("A")
+        record_playground_change(self.playground, self.manager, "Neues Gerät", item)
+        db.session.commit()
+        for result in job.results:
+            response = self.client.post(
+                f"/api/safety-inspections/{job.id}/offline-operations",
+                headers=self.auth(),
+                json={
+                    "operation_id": str(uuid4()),
+                    "job_id": job.id,
+                    "kind": "result",
+                    "result_id": result.id,
+                    "state": "no_defect",
+                    "version": result.version,
+                },
+            )
+            self.assertEqual(response.status_code, 200, response.json)
+        response = self.client.post(
+            f"/api/safety-inspections/{job.id}/offline-operations",
+            headers=self.auth(),
+            json={
+                "operation_id": str(uuid4()),
+                "job_id": job.id,
+                "kind": "complete",
+                "scope_version": 1,
+            },
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["item"]["status"], "completed")
+        self.assertTrue(response.json["item"]["playground"]["has_pending_supplements"])
+        self.assertEqual(job.supplements[0].status, "planned")
+
+    def test_admin_can_create_playground_plan_and_real_device_without_import(self):
+        manager = self.web()
+        response = manager.post(
+            "/admin/safety-inspections/playgrounds/new",
+            data={
+                "name": "Weitere Testfläche",
+                "economic_unit_erp_id": str(self.unit.erp_id),
+                "active": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+        playground = Playground.query.filter_by(name="Weitere Testfläche").one()
+        response = manager.post(
+            f"/admin/safety-inspections/playgrounds/{playground.id}/plans/new",
+            data={
+                "name": "Weiterer Prüfplan",
+                "inspection_kind": "visual",
+                "template_id": str(self.base.id),
+                "schedule_id": str(self.group.schedule_id),
+                "fallback_user_id": str(self.manager.id),
+                "first_period_start": self.today.isoformat(),
+                "active": "on",
+            },
+        )
+        self.assertEqual(response.status_code, 302, response.data)
+        response = manager.post(
+            f"/admin/safety-inspections/playgrounds/{playground.id}/equipment/new",
+            data={
+                "identifier": "TEST-1",
+                "name": "Weiteres Testgerät",
+                "equipment_type_id": str(self.equipment_type.id),
+                "status": "active",
+                "installed_on": self.today.isoformat(),
+                "active_from": self.today.isoformat(),
+                "commissioning_reference": "Testabnahme",
+                "change_reason": "Testeinbau",
+            },
+        )
+        self.assertEqual(response.status_code, 302, response.data)
+        job = SafetyInspectionJob.query.filter_by(playground_id=playground.id).one()
+        self.assertEqual(len(job.results), 2)
+        self.assertEqual(job.results[1].equipment.identifier, "TEST-1")
+
+    def test_stale_equipment_editor_cannot_overwrite_a_newer_revision(self):
+        equipment = self.equipment("A")
+        equipment.revision = 3
+        db.session.commit()
+        response = self.web().post(
+            f"/admin/safety-inspections/playgrounds/{self.playground.id}/equipment/{equipment.id}",
+            data={
+                "revision": "2",
+                "identifier": "A",
+                "name": "Überschrieben",
+                "change_reason": "Veraltete Bearbeitung",
+            },
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("zwischenzeitlich geändert".encode(), response.data)
+        self.assertNotEqual(
+            db.session.get(PlaygroundEquipment, equipment.id).name, "Überschrieben"
+        )

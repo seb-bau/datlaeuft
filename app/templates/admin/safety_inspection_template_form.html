@@ -175,7 +175,7 @@
   >
 
   <div class="card-header d-flex justify-content-between align-items-center">
-    <span>Plan und Prüfpunkte</span>
+    <span>{{ "Prüfbaustein" if item.usage == "component" else "Detailplan" }} und Prüfpunkte</span>
 
     {% if version.status == draft_status %}
     <div class="d-flex flex-wrap gap-2">
@@ -186,6 +186,7 @@
   </div>
 
   <div class="card-body">
+    <label class="form-label" for="templateUsage">Verwendung</label><select class="form-select mb-3" name="usage" id="templateUsage" {% if version.status != draft_status %}disabled{% endif %}><option value="plan">Vollständiger Detailplan</option><option value="component" {% if item.usage == 'component' %}selected{% endif %}>Wiederverwendbarer Prüfbaustein</option></select>
     <div class="row g-3 mb-4">
       <div class="col-md-6">
         <label class="form-label">
@@ -374,3 +375,4 @@
 </script>
 <script src="{{ url_for('static', filename='js/safety-inspection-template.js') }}"></script>
 {% endblock %}
+

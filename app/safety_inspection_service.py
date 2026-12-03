@@ -361,6 +361,12 @@ def validate_safety_inspection_schedule(
 def validate_safety_inspection_group(
         group: SafetyInspectionGroup,
 ) -> None:
+    if group.playground_id is not None:
+        from .playground_service import validate_playground_plan
+        validate_playground_plan(group)
+        return
+    if group.template.usage != "plan":
+        raise ValueError("Für normale Prüfgruppen ist ein vollständiger Detailplan erforderlich.")
     validate_safety_inspection_schedule(
         group.schedule
     )
@@ -574,7 +580,8 @@ def generate_safety_inspection_jobs(
     query = SafetyInspectionGroup.query.filter(
         SafetyInspectionGroup.active.is_(
             True
-        )
+        ),
+        SafetyInspectionGroup.playground_id.is_(None),
     )
 
     if group_id is not None:
@@ -759,6 +766,9 @@ def generate_safety_inspection_jobs(
                 group_result["unassigned"]
             )
 
+    from .playground_service import generate_playground_inspections
+    for key, value in generate_playground_inspections(current_date, group_id).items():
+        result[key] += value
     return result
 
 
@@ -1103,6 +1113,10 @@ def update_safety_inspection_result(
             "zwischenzeitlich geändert."
         )
 
+    if result.excluded_reason:
+        raise ValueError("Dieser Prüfpunkt wurde wegen einer Bestandsänderung ausgenommen.")
+    if state == "not_present" and not result.allow_not_present:
+        raise ValueError("Für diesen Prüfpunkt ist ‚Nicht vorhanden‘ nicht zulässig.")
     result.state = state
     result.note = clean_text(note)
     result.immediate_action = clean_text(
@@ -1203,7 +1217,7 @@ def complete_safety_inspection_job(
     )
 
     minutes = job.template_version.template.time_allowance_minutes
-    if minutes is not None:
+    if minutes is not None and job.parent_job_id is None:
         service_date = min(occurred_at or now, now).astimezone(ZoneInfo("Europe/Berlin")).date()
         db.session.add(TimeEntry(
             user=user,
@@ -1278,6 +1292,10 @@ def validate_safety_inspection_results(
         ],
 ) -> None:
     for result in results:
+        if result.excluded_reason:
+            continue
+        if result.state == "not_present" and not result.allow_not_present:
+            raise ValueError(f"Für „{result.display_title}“ ist ‚Nicht vorhanden‘ nicht zulässig.")
         if (
                 result.required
                 and result.state
@@ -1420,6 +1438,11 @@ def create_commission_from_safety_defect(
         object_type = "building"
         object_id = building.id
 
+    if object_type is None and job.playground_id is not None:
+        economic_unit = WowiEconomicUnit.query.filter_by(erp_id=job.economic_unit_erp_id, active=True).one_or_none()
+        if economic_unit is not None:
+            object_type, object_id = "economic_unit", economic_unit.id
+
     if object_type is None or object_id is None:
         raise ValueError(
             "Bitte für den Mangel ein Gebäude "
@@ -1458,6 +1481,12 @@ def create_commission_from_safety_defect(
     commission_text = "\n".join(
         description_parts
     )
+    if job.playground_id is not None:
+        description_parts.extend([
+            f"Spielplatz: {(job.scope_data or {}).get('playground_name', job.object_location)}",
+            f"Gerät: {result.equipment_label or 'Allgemeinbereich'}",
+        ])
+        commission_text = "\n".join(description_parts)
     commission = create_pending_commission(
         {
             "commission_type_id": (
@@ -1493,6 +1522,8 @@ def create_commission_from_safety_defect(
         created_by_user=user,
         source=CommissionSource.WEB,
     )
+    commission.playground_id = job.playground_id
+    commission.playground_equipment_id = result.equipment_id
     link = (
         SafetyInspectionDefectCommission(
             defect=defect,
@@ -2467,3 +2498,4 @@ def clean_text(
 
     normalized = str(value).strip()
     return normalized or None
+

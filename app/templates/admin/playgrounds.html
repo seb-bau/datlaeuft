@@ -1,0 +1,6 @@
+{% extends "base.html" %}
+{% block title %}Spielplätze{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between mb-3"><h1 class="h3">Spielplätze</h1>{% if current_user.is_admin or current_user.can_manage_safety_inspections %}<div><a class="btn btn-outline-primary" href="{{ url_for('playgrounds.types') }}">Gerätetypen und Prüfbausteine</a> <a class="btn btn-primary" href="{{ url_for('playgrounds.edit') }}">Spielplatz anlegen</a></div>{% endif %}</div>
+<div class="card"><div class="card-body"><table class="table datatable"><thead><tr><th>Spielplatz</th><th>Lage</th><th>Geräte</th><th>Status</th></tr></thead><tbody>{% for item in items %}<tr><td><a href="{{ url_for('playgrounds.detail', playground_id=item.id) }}">{{ item.name }}</a></td><td>{{ item.address or '–' }}</td><td>{{ item.equipment|length }}</td><td>{{ 'Aktiv' if item.active else 'Deaktiviert' }}</td></tr>{% endfor %}</tbody></table>{% if not items %}<p>Noch keine Spielplätze erfasst.</p>{% endif %}</div></div>
+{% endblock %}

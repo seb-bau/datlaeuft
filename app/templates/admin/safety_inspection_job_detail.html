@@ -21,6 +21,7 @@
   </span>
 </div>
 
+{% if item.playground_id %}<div class="alert alert-info"><a href="{{ url_for('playgrounds.detail',playground_id=item.playground_id) }}">Spielplatz anzeigen</a>{% if item.parent_job_id %} · Ergänzungsprüfung zu <a href="{{ url_for('safety_inspection_jobs_admin.job_detail',job_id=item.parent_job_id) }}">Prüfung {{ item.parent_job_id }}</a>{% endif %}{% for supplement in item.supplements %}<div>Ergänzung: <a href="{{ url_for('safety_inspection_jobs_admin.job_detail',job_id=supplement.id) }}">Prüfung {{ supplement.id }}</a> · {{ status_labels.get(supplement.status,supplement.status) }}</div>{% endfor %}</div>{% endif %}
 <div class="row g-3 mb-4">
   <div class="col-lg-8">
     <div class="card shadow-sm h-100">
@@ -864,3 +865,4 @@
     </div>
 </div>
 {% endblock %}
+

@@ -33,6 +33,8 @@ def _locked_rows(model, *conditions):
 
 
 def _job_is_unprocessed(job, results, photographed_result_ids) -> bool:
+    if job.playground_id is not None:
+        return False
     if job.status != SafetyInspectionJobStatus.PLANNED.value:
         return False
 
