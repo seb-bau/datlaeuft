@@ -227,6 +227,69 @@ class ExternalChargeTests(unittest.TestCase):
         self.assertIsNotNone(item.completed_at)
         self.assertIsNone(item.invoice_number)
 
+    def test_automatic_copies_use_only_recharge_recipients_for_every_delivery_mode(self):
+        self.company.invoice_delivery_recipients = ["invoice-only@example.invalid"]
+        self.company.external_charge_delivery_recipients = ["charges@example.invalid", "second@example.invalid"]
+        self.issuer.external_charge_delivery_recipients = ["other-company@example.invalid"]
+        self.db.session.commit()
+        for mode in ("direct", "print", "dms"):
+            with self.subTest(mode=mode):
+                item = self.ready_charge()
+                with patch.object(self.letters, "tenant_letter_payment", return_value=self.payment()):
+                    self.client.post(f"/admin/invoices/{item.id}/tenant-charge", data=self.letter_form())
+                    page = self.client.get(f"/admin/invoices/{item.id}/delivery/complete")
+                    self.assertEqual(page.status_code, 200)
+                    self.assertIn(b"Die Weiterbelastung wird", page.data)
+                    for recipient in self.company.external_charge_delivery_recipients:
+                        self.assertIn(recipient.encode(), page.data)
+                    self.assertNotIn(b"invoice-only@example.invalid", page.data)
+                    self.assertNotIn(b"other-company@example.invalid", page.data)
+                    if mode == "direct":
+                        response = self.queue(item, recipient="tenant@example.invalid", complete_invoice=True)
+                    else:
+                        with patch.object(self.dispatch, "queue_invoice_dispatch") as dispatch:
+                            response = self.client.post(f"/admin/invoices/{item.id}/delivery/complete", data={"mode": mode})
+                        if mode == "dms":
+                            self.assertEqual(dispatch.call_args.args[2:4], ("dms", "postal"))
+                    self.assertEqual(response.status_code, 200 if mode == "print" else 202, response.data[:1000])
+                    if mode == "print":
+                        self.assertEqual(self.client.post(f"/admin/invoices/{item.id}/delivery/complete", data={"mode": mode}).status_code, 200)
+                copies = [notification for notification in self.models.WorkflowNotification.query.all()
+                          if notification.payload.get("invoice_id") == item.id and notification.payload.get("automatic_copy")]
+                self.assertEqual({notification.payload["recipient"] for notification in copies}, {"charges@example.invalid", "second@example.invalid"})
+                self.assertEqual(len(copies), 2)
+                self.assertTrue(all("Weiterbelastung" in notification.payload["subject"] for notification in copies))
+                self.mail.reset_mock()
+                self.workflow.process_workflow_notification_batch()
+                expected = {"charges@example.invalid", "second@example.invalid"}
+                if mode == "direct":
+                    expected.add("tenant@example.invalid")
+                self.assertEqual({str(call.args[0]["To"]) for call in self.mail.call_args_list}, expected)
+                for call in self.mail.call_args_list:
+                    content = next(call.args[0].iter_attachments()).get_payload(decode=True)
+                    pages = PdfReader(BytesIO(content)).pages
+                    self.assertIn("Putzier", pages[0].extract_text())
+                    self.assertIn("FREMDRECHNUNG", pages[-1].extract_text())
+
+    def test_empty_recharge_recipients_do_not_fall_back_to_invoice_or_other_company_recipients(self):
+        self.company.invoice_delivery_recipients = ["invoice-only@example.invalid"]
+        self.issuer.external_charge_delivery_recipients = ["other-company@example.invalid"]
+        for recipients in (None, []):
+            with self.subTest(recipients=recipients):
+                self.company.external_charge_delivery_recipients = recipients
+                self.db.session.commit()
+                item = self.ready_charge()
+                with patch.object(self.letters, "tenant_letter_payment", return_value=self.payment()):
+                    self.client.post(f"/admin/invoices/{item.id}/tenant-charge", data=self.letter_form())
+                    page = self.client.get(f"/admin/invoices/{item.id}/delivery/complete")
+                    self.assertEqual(page.status_code, 200)
+                    self.assertIn(b"keine automatischen Empf", page.data)
+                    self.assertNotIn(b"invoice-only@example.invalid", page.data)
+                    response = self.client.post(f"/admin/invoices/{item.id}/delivery/complete", data={"mode": "print"})
+                self.assertEqual(response.status_code, 200, response.data[:1000])
+                self.assertEqual(self.models.WorkflowNotification.query.count(), 0)
+                self.assertIsNotNone(item.completed_at)
+
     def test_source_pdf_is_checked_and_deleted_with_the_draft(self):
         item = self.create_charge()
         self.save_charge(item, pdf=(BytesIO(self.pdf()), "source.pdf"))

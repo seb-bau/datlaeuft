@@ -151,14 +151,14 @@ def invoice_recipient_email(value):
 
 def normalize_invoice_delivery_recipients(value):
     if not isinstance(value, str) or len(value) > 25000:
-        raise ValueError("Bitte gültige E-Mail-Adressen für den automatischen Rechnungsversand eingeben.")
+        raise ValueError("Bitte gültige E-Mail-Adressen für den automatischen Versand eingeben.")
     recipients = {}
     for entry in re.split(r"[;,\r\n]+", value):
         if entry.strip():
             recipient = invoice_recipient_email(entry.strip())
             recipients.setdefault(recipient.casefold(), recipient)
     if len(recipients) > 100:
-        raise ValueError("Bitte höchstens 100 automatische Rechnungsempfänger hinterlegen.")
+        raise ValueError("Bitte höchstens 100 automatische Empfänger hinterlegen.")
     return list(recipients.values())
 
 
@@ -176,7 +176,10 @@ def invoice_tenant_company(invoice):
 
 
 def automatic_invoice_recipients(invoice):
-    return invoice_tenant_company(invoice).invoice_delivery_recipients or []
+    company = invoice_tenant_company(invoice)
+    if invoice.is_external_charge:
+        return company.external_charge_delivery_recipients or []
+    return company.invoice_delivery_recipients or []
 
 
 def invoice_mail_context(invoice, recipient_name=""):

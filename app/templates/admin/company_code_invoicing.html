@@ -75,7 +75,13 @@
           <label class="form-label" for="invoiceDeliveryRecipients">Automatische Rechnungsempfänger</label>
           <textarea class="form-control" id="invoiceDeliveryRecipients" name="invoice_delivery_recipients"
                     rows="3" maxlength="25000">{{ (item.invoice_delivery_recipients or [])|join('\n') }}</textarea>
-          <div class="form-text">Eine E-Mail-Adresse je Zeile. Diese Ansprechpartner erhalten bei jedem Rechnungsversand automatisch eine Kopie, unabhängig vom Versandweg. Maßgeblich ist das Buchwerk des belasteten Mieters. Die Vorlage „Rechnung: Automatischer Versand an Buchwerk-Ansprechpartner“ lässt sich unter E-Mail-Vorlagen anpassen.</div>
+          <div class="form-text">Eine E-Mail-Adresse je Zeile. Diese Ansprechpartner erhalten beim Abschluss eigener Rechnungen automatisch eine Kopie, unabhängig vom Versandweg. Maßgeblich ist das Buchwerk des belasteten Mieters. Die Vorlage „Rechnung: Automatischer Versand an Buchwerk-Ansprechpartner“ lässt sich unter E-Mail-Vorlagen anpassen.</div>
+        </div>
+        <div class="col-12">
+          <label class="form-label" for="externalChargeDeliveryRecipients">Automatische Empfänger für Weiterbelastungen</label>
+          <textarea class="form-control" id="externalChargeDeliveryRecipients" name="external_charge_delivery_recipients"
+                    rows="3" maxlength="25000">{{ (item.external_charge_delivery_recipients or [])|join('\n') }}</textarea>
+          <div class="form-text">Eine E-Mail-Adresse je Zeile. Diese Ansprechpartner erhalten beim Abschluss von Weiterbelastungen das Mieteranschreiben mit der Fremdrechnung, unabhängig vom Versandweg. Maßgeblich ist das Buchwerk des belasteten Mieters. Bleibt die Liste leer, werden keine automatischen Kopien für Weiterbelastungen versendet. Die Vorlage „Weiterbelastung: Automatischer Versand an Buchwerk-Ansprechpartner“ lässt sich unter E-Mail-Vorlagen anpassen.</div>
         </div>
       </div>
     </div>

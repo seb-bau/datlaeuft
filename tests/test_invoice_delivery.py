@@ -583,6 +583,7 @@ class InvoiceDeliveryTests(unittest.TestCase):
         invoice.cover_letter_title = "Anschreiben"
         invoice.cover_letter_text = "Bitte beachten."
         self.company.invoice_delivery_recipients = ["first@example.invalid", "second@example.invalid"]
+        self.company.external_charge_delivery_recipients = ["recharge-only@example.invalid"]
         self.db.session.commit()
         url = f"/admin/invoices/{invoice.id}/delivery/complete"
         for attempt in range(2):
@@ -591,6 +592,7 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.assertEqual(self.models.WorkflowNotification.query.count(), 2)
         self.workflow.process_workflow_notification_batch()
         self.assertEqual(self.mail.call_count, 2)
+        self.assertEqual({str(call.args[0]["To"]) for call in self.mail.call_args_list}, {"first@example.invalid", "second@example.invalid"})
         self.assertEqual(invoice.completion_mode, "print")
 
     def test_duplex_sections_start_on_front_pages_for_odd_and_even_lengths(self):
@@ -672,17 +674,30 @@ class InvoiceDeliveryTests(unittest.TestCase):
             "invoice_number_mask": "RE-<year>-<counter>", "invoice_counter_digits": "4",
             "offer_number_mask": "AN-<year>-<counter>", "offer_counter_digits": "4",
             "invoice_delivery_recipients": "Office@example.invalid\nsecond@example.invalid;office@example.invalid",
+            "external_charge_delivery_recipients": "Charges@example.invalid;other@example.invalid,charges@example.invalid",
         }
         with self.app.test_request_context(method="POST", data=form):
             self.admin.save_company_code_invoice_form(self.company)
             self.db.session.commit()
         self.db.session.refresh(self.company)
         self.assertEqual(self.company.invoice_delivery_recipients, ["Office@example.invalid", "second@example.invalid"])
-        with self.app.test_request_context(method="POST", data={**form, "invoice_delivery_recipients": "invalid"}):
-            with self.assertRaisesRegex(ValueError, "E-Mail-Adresse"):
-                self.admin.save_company_code_invoice_form(self.company)
-            self.db.session.rollback()
+        self.assertEqual(self.company.external_charge_delivery_recipients, ["Charges@example.invalid", "other@example.invalid"])
+        page = self.client.get(f"/admin/company-codes/{self.company.id}/invoicing")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn(b'name="external_charge_delivery_recipients"', page.data)
+        self.assertIn(b"Charges@example.invalid\nother@example.invalid", page.data)
+        for field in ("invoice_delivery_recipients", "external_charge_delivery_recipients"):
+            with self.subTest(field=field), self.app.test_request_context(method="POST", data={**form, field: "invalid"}):
+                with self.assertRaisesRegex(ValueError, "E-Mail-Adresse"):
+                    self.admin.save_company_code_invoice_form(self.company)
+                self.db.session.rollback()
         self.assertEqual(self.company.invoice_delivery_recipients, ["Office@example.invalid", "second@example.invalid"])
+        self.assertEqual(self.company.external_charge_delivery_recipients, ["Charges@example.invalid", "other@example.invalid"])
+        with self.app.test_request_context(method="POST", data={**form, "external_charge_delivery_recipients": ""}):
+            self.admin.save_company_code_invoice_form(self.company)
+            self.db.session.commit()
+        self.assertEqual(self.company.invoice_delivery_recipients, ["Office@example.invalid", "second@example.invalid"])
+        self.assertEqual(self.company.external_charge_delivery_recipients, [])
 
     def test_postal_dispatch_queues_automatic_copies_with_the_selected_pdf(self):
         invoice = self.rendered_invoice(with_attachments=True)
