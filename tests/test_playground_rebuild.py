@@ -4,6 +4,7 @@ from copy import deepcopy
 from unittest.mock import patch
 
 import test_playgrounds as fixtures
+from sqlalchemy.exc import OperationalError
 
 from app.extensions import db
 from app.models import (
@@ -247,6 +248,30 @@ class PlaygroundRebuildTests(unittest.TestCase):
         self.assertEqual(second.replacement_job.status, "planned")
         for current in (first.replacement_job.replacement_job, second.replacement_job):
             self.assertIn("Zentral ergänzter Prüfpunkt", [result.item_title for result in current.results])
+
+    def test_temporary_database_conflict_retries_after_rolling_back_the_attempt(self):
+        old = self.generate()
+        db.session.commit()
+        client, path, token, _ = self.preview()
+        from app.playground_rebuild import create_playground_job
+        calls = 0
+
+        def conflict_after_creation(*args, **kwargs):
+            nonlocal calls
+            calls += 1
+            result = create_playground_job(*args, **kwargs)
+            if calls == 1:
+                raise OperationalError("rebuild", {}, Exception(1020, "Testkonflikt"))
+            return result
+
+        with patch("app.playground_rebuild.create_playground_job", side_effect=conflict_after_creation):
+            response = self.confirm(client, path, token)
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(calls, 2)
+        self.assertEqual(SafetyInspectionJob.query.count(), 2)
+        self.assertEqual(old.status, "canceled")
+        self.assertEqual(old.replacement_job.status, "planned")
+        self.assertEqual(AuditLog.query.filter_by(entity_type="playground_rebuild").count(), 1)
 
     def test_inactive_plan_is_canceled_without_creating_a_new_job(self):
         old = self.generate()

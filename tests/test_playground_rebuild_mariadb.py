@@ -5,6 +5,7 @@ from threading import Barrier
 from uuid import uuid4
 
 import test_playground_rebuild as fixtures
+from sqlalchemy import text
 
 from app.extensions import db
 from app.models import SafetyInspectionJob, User
@@ -29,9 +30,20 @@ class PlaygroundRebuildMariaDBTests(unittest.TestCase):
     def setUp(self):
         self.database_url = os.environ["DATLAEUFT_TEST_DATABASE_URL"]
         fixtures.PlaygroundRebuildTests.setUp(self)
+        self.addCleanup(self.clear_database)
+
+    def clear_database(self):
+        db.session.remove()
+        with db.engine.begin() as connection:
+            connection.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+            try:
+                db.metadata.drop_all(connection)
+            finally:
+                connection.execute(text("SET FOREIGN_KEY_CHECKS=1"))
 
     def concurrent_rebuilds(self, same_operation):
         old = self.generate()
+        db.session.commit()
         fingerprint = rebuild_preview()["fingerprint"]
         actor_id, old_id = self.manager.id, old.id
         db.session.rollback()
@@ -46,8 +58,10 @@ class PlaygroundRebuildMariaDBTests(unittest.TestCase):
                     result = rebuild_open_playground_jobs(user, "Paralleltest", fingerprint, operation_id)
                     db.session.commit()
                     return result
-                except ValueError:
+                except ValueError as exc:
                     db.session.rollback()
+                    if "zwischenzeitlich" not in str(exc):
+                        raise
                     return {"stale": True}
                 finally:
                     db.session.remove()

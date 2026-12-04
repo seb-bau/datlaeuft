@@ -3,6 +3,8 @@ from collections import defaultdict
 from datetime import UTC, date, datetime
 from hashlib import sha256
 
+from sqlalchemy.exc import OperationalError
+
 from .audit import audit
 from .extensions import db
 from .models import AuditLog, Playground, SafetyInspectionJob, utc_now
@@ -105,6 +107,17 @@ def rebuild_preview(playground_id=None, on=None, locking=False):
 
 
 def rebuild_open_playground_jobs(user, reason, expected_fingerprint, operation_id, playground_id=None, on=None):
+    for attempt in range(3):
+        try:
+            return perform_rebuild(user, reason, expected_fingerprint, operation_id, playground_id, on)
+        except OperationalError as exc:
+            db.session.rollback()
+            error_code = exc.orig.args[0] if exc.orig.args else None
+            if error_code not in {1020, 1205, 1213} or attempt == 2:
+                raise
+
+
+def perform_rebuild(user, reason, expected_fingerprint, operation_id, playground_id=None, on=None):
     on = on or date.today()
     if not reason or not reason.strip():
         raise ValueError("Bitte einen Grund für die Neuerstellung angeben.")

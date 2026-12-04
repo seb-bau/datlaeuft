@@ -145,7 +145,7 @@ def rebuild(playground_id=None):
             error, status = "Die Vorschau ist ungültig oder abgelaufen. Bitte erneut prüfen und bestätigen.", 409
         except OperationalError as exc:
             db.session.rollback()
-            if not exc.orig.args or exc.orig.args[0] not in {1205, 1213}:
+            if not exc.orig.args or exc.orig.args[0] not in {1020, 1205, 1213}:
                 raise
             error, status = "Ein anderer Vorgang hat die Prüfungen gleichzeitig bearbeitet. Bitte die Vorschau erneut prüfen und bestätigen.", 409
         except (ValueError, IntegrityError) as exc:
