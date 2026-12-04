@@ -8,13 +8,15 @@ Die Verwaltung befindet sich unter Verkehrssicherung → Spielplätze. Sie verwe
 2. Gerätetypen erhalten je Prüfart einen oder mehrere veröffentlichte Bausteine. Mehrere Bausteine ermöglichen beispielsweise die Zusammensetzung eines Kombigeräts.
 3. Ein Spielplatz wird einer aktiven Wirtschaftseinheit und optional einem zugehörigen Gebäude zugeordnet. Mehrere Spielplätze am selben Gebäude sind möglich.
 4. Jedes reale Gerät erhält eine eigene Kennung. Gleiche Gerätetypen können beliebig oft vorkommen. Herstellerunterlagen und Standortfotos können über Dokumentverweise zugeordnet werden.
-5. Für Sichtkontrolle, operative Inspektion und Hauptinspektion werden eigene Prüfpläne mit Platzbaustein, Zeitplan und Zuständigkeit eingerichtet. Die Software liefert keine fachlichen Prüfvorgaben oder pauschalen Intervalle mit.
+5. Für Sichtkontrolle, operative Inspektion und Hauptinspektion werden eigene Prüfpläne mit Platzbaustein, Zeitplan und Zuständigkeit eingerichtet. Prüfbausteine, Gerätetypen und Zeitpläne werden vollständig in der Verwaltung gepflegt. Es werden keine unternehmensbezogenen Bestände, Prüfkataloge oder Standardintervalle mitgeliefert.
 
 Ein Platz ohne Geräte erhält weiterhin die allgemeinen Prüfpunkte. Fehlt für ein vorhandenes Gerät ein veröffentlichter Baustein der benötigten Prüfart, wird ein Erzeugungsfehler angezeigt. Das Gerät wird nicht stillschweigend ausgelassen.
 
 ## Gerätebestand und Freigabe
 
 Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
+
+Bereits vorhandene Geräte ohne übernommene Abnahmeunterlagen können ausdrücklich als „Bestandsgerät – Abnahmenachweis offen“ erfasst werden. Sie gehören ab dem Datum der Bestandserfassung zum Prüfumfang. Die Bestandserfassung bestätigt weder einen früheren Einbau noch eine Abnahme oder Freigabe. Der Wechsel zu „In Betrieb“ erfordert weiterhin die tatsächlichen Freigabeangaben. Auch ein gesperrtes oder inzwischen abgebautes Bestandsgerät bleibt zeitlich nachvollziehbar.
 
 ## Bestehende Prüfaufträge
 
@@ -34,4 +36,4 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 
 ## Einführung
 
-Vor dem Backend-Start wird die Alembic-Migration ab26c4d8e0f1 eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Ein späterer Bestandsimport ist ein eigenständiger Schritt.
+Vor dem Backend-Start werden die Alembic-Migrationen bis bd37e5f9a102 eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.

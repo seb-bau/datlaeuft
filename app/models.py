@@ -5465,6 +5465,7 @@ class PlaygroundEquipment(db.Model):
     status: Mapped[str] = mapped_column(db.String(30), default="planned", server_default="planned", nullable=False)
     installed_on: Mapped[date | None] = mapped_column(db.Date)
     active_from: Mapped[date | None] = mapped_column(db.Date)
+    inventory_recorded_on: Mapped[date | None] = mapped_column(db.Date)
     removed_on: Mapped[date | None] = mapped_column(db.Date)
     revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
     created_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False)
@@ -5906,6 +5907,7 @@ class SafetyInspectionGroup(db.Model):
 
     playground_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground.id"), index=True)
     inspection_kind: Mapped[str | None] = mapped_column(db.String(30))
+    due_at_period_start: Mapped[bool] = mapped_column(default=False, server_default=false(), nullable=False)
     playground: Mapped["Playground | None"] = relationship(back_populates="plans")
 
     id: Mapped[int] = mapped_column(

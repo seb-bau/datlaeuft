@@ -76,6 +76,22 @@ class PlaygroundMigrationTests(unittest.TestCase):
                     if value["name"] == "uq_safety_inspection_result_item"
                 )
                 self.assertEqual(constraint["column_names"], ["job_id", "item_key"])
+                inventory_path = path.with_name("bd37e5f9a102_playground_existing_inventory.py")
+                inventory_spec = spec_from_file_location("playground_inventory_migration", inventory_path)
+                inventory_migration = module_from_spec(inventory_spec)
+                inventory_spec.loader.exec_module(inventory_migration)
+                connection.execute(sa.text("INSERT INTO safety_inspection_group (id) VALUES (1)"))
+                inventory_migration.upgrade()
+                self.assertIn("inventory_recorded_on", {
+                    value["name"] for value in sa.inspect(connection).get_columns("playground_equipment")
+                })
+                self.assertEqual(connection.execute(sa.text(
+                    "SELECT due_at_period_start FROM safety_inspection_group WHERE id=1"
+                )).scalar(), 0)
+                inventory_migration.downgrade()
+                self.assertNotIn("inventory_recorded_on", {
+                    value["name"] for value in sa.inspect(connection).get_columns("playground_equipment")
+                })
                 migration.downgrade()
                 inspector = sa.inspect(connection)
                 self.assertNotIn("playground", inspector.get_table_names())

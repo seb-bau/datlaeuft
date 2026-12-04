@@ -253,6 +253,33 @@ class PlaygroundTests(unittest.TestCase):
         generate_playground_inspections(self.today + timedelta(days=2))
         self.assertEqual(len(job.results), 2)
 
+    def test_existing_inventory_is_inspected_without_inventing_a_commissioning_date(self):
+        equipment = self.equipment("Bestand")
+        equipment.status = "existing"
+        equipment.installed_on = None
+        equipment.active_from = None
+        equipment.commissioning_reference = None
+        equipment.inventory_recorded_on = self.today
+        job = self.generate()
+        self.assertEqual(len(job.results), 2)
+        self.assertEqual(job.results[1].equipment_id, equipment.id)
+        self.assertIsNone(equipment.commissioning_reference)
+
+    def test_period_start_deadline_is_not_shifted_to_the_end_of_the_year(self):
+        self.group.due_at_period_start = True
+        self.group.schedule.frequency = "yearly"
+        job = self.generate()
+        self.assertEqual(job.due_to, self.today)
+        self.assertGreater(job.period_end, self.today)
+
+    def test_delayed_generation_keeps_the_first_deadline(self):
+        self.group.due_at_period_start = True
+        self.group.schedule.frequency = "yearly"
+        stats = generate_playground_inspections(self.today + timedelta(days=10))
+        self.assertEqual(stats["errors"], 0)
+        self.assertEqual(stats["created"], 1)
+        self.assertEqual(SafetyInspectionJob.query.one().due_to, self.today)
+
     def test_removal_keeps_previous_results_as_excluded_evidence(self):
         equipment = self.equipment("A")
         job = self.generate()

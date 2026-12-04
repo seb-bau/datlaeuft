@@ -35,6 +35,7 @@ INSPECTION_KINDS = {
 EQUIPMENT_STATES = {
     "planned": "Geplant",
     "installed": "Eingebaut, noch nicht freigegeben",
+    "existing": "Bestandsgerät – Abnahmenachweis offen",
     "active": "In Betrieb",
     "blocked": "Gesperrt",
     "removed": "Abgebaut",
@@ -75,7 +76,11 @@ def validate_equipment(equipment):
         raise ValueError("Der Gerätestatus ist ungültig.")
     if equipment.equipment_type is None or not equipment.equipment_type.active:
         raise ValueError("Bitte einen aktiven Gerätetyp auswählen.")
-    if equipment.status in {"active", "blocked"}:
+    if equipment.status == "existing" and equipment.inventory_recorded_on is None:
+        raise ValueError("Bitte das Datum der Bestandserfassung angeben.")
+    if equipment.status == "active" or (
+        equipment.status == "blocked" and equipment.inventory_recorded_on is None
+    ):
         if equipment.active_from is None or not equipment.commissioning_reference:
             raise ValueError(
                 "Für die Inbetriebnahme sind Freigabedatum und Abnahmenachweis erforderlich."
@@ -93,6 +98,12 @@ def validate_equipment(equipment):
         and equipment.removed_on < equipment.active_from
     ):
         raise ValueError("Das Abbaudatum darf nicht vor der Freigabe liegen.")
+    if (
+        equipment.removed_on
+        and equipment.inventory_recorded_on
+        and equipment.removed_on < equipment.inventory_recorded_on
+    ):
+        raise ValueError("Das Abbaudatum darf nicht vor der Bestandserfassung liegen.")
 
 
 def validate_playground_plan(group):
@@ -105,6 +116,10 @@ def validate_playground_plan(group):
     validate_safety_inspection_schedule(group.schedule)
     if not group.schedule.active:
         raise ValueError("Der Zeitplan ist deaktiviert.")
+    if group.due_at_period_start and (
+        group.schedule.due_end_offset_days < group.schedule.due_start_offset_days
+    ):
+        raise ValueError("Das Ende der Prüffrist darf nicht vor ihrem Beginn liegen.")
     if group.ends_on and group.ends_on < group.first_period_start:
         raise ValueError("Das Ende darf nicht vor dem Beginn liegen.")
     if group.department is not None and not group.department.active:
@@ -148,10 +163,17 @@ def scope_equipment(playground, on):
         (
             equipment
             for equipment in playground.equipment
-            if equipment.active_from is not None
-            and equipment.active_from <= on
+            if (
+                equipment.active_from
+                or (
+                    equipment.inventory_recorded_on
+                    if equipment.status in {"existing", "blocked", "removed"}
+                    else None
+                )
+                or date.max
+            ) <= on
             and (equipment.removed_on is None or equipment.removed_on > on)
-            and equipment.status in {"active", "blocked", "removed"}
+            and equipment.status in {"existing", "active", "blocked", "removed"}
         ),
         key=lambda value: value.identifier,
     )
@@ -191,6 +213,9 @@ def compose_scope(group, on, base_version=None, equipment_ids=None):
                 "model": equipment.model,
                 "serial_number": equipment.serial_number,
                 "documentation_reference": equipment.documentation_reference,
+                "inventory_recorded_on": equipment.inventory_recorded_on.isoformat()
+                if equipment.inventory_recorded_on else None,
+                "commissioning_reference": equipment.commissioning_reference,
                 "template_versions": [version.id for version in versions],
             }
         )
@@ -263,6 +288,11 @@ def create_playground_job(
     assigned, jurisdiction, official, source = _resolve_safety_inspection_assignment(
         unit, group.department, group.fallback_user
     )
+    due_to = (start if group.due_at_period_start else end) + timedelta(
+        days=group.schedule.due_end_offset_days
+    )
+    if parent:
+        due_to = max(due_to, on)
     job = SafetyInspectionJob(
         public_id=str(uuid4()),
         group=group,
@@ -278,12 +308,9 @@ def create_playground_job(
         due_from=max(start + timedelta(days=group.schedule.due_start_offset_days), on)
         if parent
         else start + timedelta(days=group.schedule.due_start_offset_days),
-        due_to=end + timedelta(days=group.schedule.due_end_offset_days),
-        warning_on=end - timedelta(days=group.schedule.warning_days),
-        missed_on=end
-        + timedelta(
-            days=group.schedule.due_end_offset_days + group.schedule.grace_days + 1
-        ),
+        due_to=due_to,
+        warning_on=due_to - timedelta(days=group.schedule.warning_days),
+        missed_on=due_to + timedelta(days=group.schedule.grace_days + 1),
         object_level="playground",
         object_erp_id=None,
         economic_unit_erp_id=unit.erp_id,
@@ -464,28 +491,27 @@ def generate_playground_inspections(on=None, group_id=None):
                     if inspection_generation_date(start, group.schedule) > on:
                         break
                     end = next_period_start(start, group.schedule) - timedelta(days=1)
-                    if end + timedelta(days=group.schedule.due_end_offset_days) >= on:
-                        job = (
-                            SafetyInspectionJob.query.filter_by(
-                                group_id=group.id,
-                                playground_id=group.playground_id,
-                                period_start=start,
-                                scope_key="regular",
-                            )
-                            .with_for_update()
-                            .one_or_none()
+                    job = (
+                        SafetyInspectionJob.query.filter_by(
+                            group_id=group.id,
+                            playground_id=group.playground_id,
+                            period_start=start,
+                            scope_key="regular",
                         )
-                        if job is None:
-                            create_playground_job(
-                                group, start, end, min(max(start, on), end)
+                        .with_for_update()
+                        .one_or_none()
+                    )
+                    if job is None:
+                        create_playground_job(
+                            group, start, end, min(max(start, on), end)
+                        )
+                        stats["created"] += 1
+                    else:
+                        stats["existing"] += 1
+                        if end >= on and job.status not in {"missed", "canceled"}:
+                            stats["created"] += reconcile_playground_job(
+                                job, min(max(start, on), end)
                             )
-                            stats["created"] += 1
-                        else:
-                            stats["existing"] += 1
-                            if job.status not in {"missed", "canceled"}:
-                                stats["created"] += reconcile_playground_job(
-                                    job, min(max(start, on), end)
-                                )
                     start = end + timedelta(days=1)
                 else:
                     raise ValueError("Der Prüfplan erzeugt zu viele Prüfperioden.")

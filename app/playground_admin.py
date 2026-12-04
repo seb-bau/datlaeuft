@@ -252,6 +252,7 @@ def equipment_edit(playground_id, equipment_id=None):
                 item.equipment_type_id,
                 item.status,
                 item.active_from,
+                item.inventory_recorded_on,
                 item.removed_on,
                 item.location,
                 item.model,
@@ -270,7 +271,7 @@ def equipment_edit(playground_id, equipment_id=None):
             ):
                 setattr(item, name, text_field(name, 10000))
             item.status = request.form.get("status", "planned")
-            for name in ("installed_on", "active_from", "removed_on"):
+            for name in ("installed_on", "active_from", "inventory_recorded_on", "removed_on"):
                 setattr(item, name, date_field(name))
             validate_equipment(item)
             reason = text_field("change_reason", 2000, True)
@@ -280,6 +281,7 @@ def equipment_edit(playground_id, equipment_id=None):
                 item.equipment_type_id,
                 item.status,
                 item.active_from,
+                item.inventory_recorded_on,
                 item.removed_on,
                 item.location,
                 item.model,
@@ -402,6 +404,7 @@ def plan_edit(playground_id, plan_id=None):
                 item.playground = playground
                 item.inspection_kind = request.form.get("inspection_kind")
                 item.name = text_field("name", required=True)
+                item.description = text_field("description", 10000)
                 item.object_level = "playground"
                 item.template = db.session.get(
                     SafetyInspectionTemplate, integer_field("template_id", True)
@@ -422,6 +425,7 @@ def plan_edit(playground_id, plan_id=None):
                 item.first_period_start = date_field("first_period_start", True)
                 item.ends_on = date_field("ends_on")
                 item.active = "active" in request.form
+                item.due_at_period_start = "due_at_period_start" in request.form
                 item.automatic_archive = "automatic_archive" in request.form
                 for name in (
                     "corrective_commission_type_erp_id",
