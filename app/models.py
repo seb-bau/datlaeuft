@@ -1217,6 +1217,8 @@ class UserJurisdictionPersonMapping(db.Model):
 
 
 class Commission(db.Model):
+    playground_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground.id"), index=True)
+    playground_equipment_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground_equipment.id"), index=True)
     __tablename__ = "commission"
 
     approval_state: Mapped[str] = mapped_column(db.String(20), default="not_required", server_default="not_required", nullable=False, index=True)
@@ -5400,6 +5402,78 @@ class TicketCraftFallback(db.Model):
     )
 
 
+class Playground(db.Model):
+    __tablename__ = "playground"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(db.String(36), default=lambda: str(uuid4()), unique=True, nullable=False)
+    name: Mapped[str] = mapped_column(db.String(255), nullable=False)
+    economic_unit_erp_id: Mapped[int] = mapped_column(db.Integer, nullable=False, index=True)
+    building_erp_id: Mapped[int | None] = mapped_column(db.Integer, index=True)
+    address: Mapped[str | None] = mapped_column(db.String(500))
+    location: Mapped[str | None] = mapped_column(db.Text)
+    latitude: Mapped[float | None] = mapped_column(db.Float)
+    longitude: Mapped[float | None] = mapped_column(db.Float)
+    active: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
+    site_revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
+    created_by_user_id: Mapped[int] = mapped_column(db.ForeignKey("user_account.id"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+    equipment: Mapped[list["PlaygroundEquipment"]] = relationship(back_populates="playground")
+    plans: Mapped[list["SafetyInspectionGroup"]] = relationship(back_populates="playground")
+
+
+class PlaygroundEquipmentType(db.Model):
+    __tablename__ = "playground_equipment_type"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(db.String(255), unique=True, nullable=False)
+    description: Mapped[str | None] = mapped_column(db.Text)
+    active: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    profiles: Mapped[list["PlaygroundEquipmentProfile"]] = relationship(back_populates="equipment_type")
+
+
+class PlaygroundEquipmentProfile(db.Model):
+    __tablename__ = "playground_equipment_profile"
+    __table_args__ = (UniqueConstraint("equipment_type_id", "inspection_kind", "template_id", name="uq_playground_equipment_profile"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    equipment_type_id: Mapped[int] = mapped_column(db.ForeignKey("playground_equipment_type.id"), nullable=False)
+    inspection_kind: Mapped[str] = mapped_column(db.String(30), nullable=False)
+    template_id: Mapped[int] = mapped_column(db.ForeignKey("safety_inspection_template.id"), nullable=False)
+    equipment_type: Mapped["PlaygroundEquipmentType"] = relationship(back_populates="profiles")
+    template: Mapped["SafetyInspectionTemplate"] = relationship()
+
+
+class PlaygroundEquipment(db.Model):
+    __tablename__ = "playground_equipment"
+    __table_args__ = (UniqueConstraint("playground_id", "identifier", name="uq_playground_equipment_identifier"),)
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    public_id: Mapped[str] = mapped_column(db.String(36), default=lambda: str(uuid4()), unique=True, nullable=False)
+    playground_id: Mapped[int] = mapped_column(db.ForeignKey("playground.id"), nullable=False, index=True)
+    equipment_type_id: Mapped[int] = mapped_column(db.ForeignKey("playground_equipment_type.id"), nullable=False)
+    identifier: Mapped[str] = mapped_column(db.String(100), nullable=False)
+    name: Mapped[str] = mapped_column(db.String(255), nullable=False)
+    manufacturer: Mapped[str | None] = mapped_column(db.String(255))
+    model: Mapped[str | None] = mapped_column(db.String(255))
+    serial_number: Mapped[str | None] = mapped_column(db.String(255))
+    location: Mapped[str | None] = mapped_column(db.Text)
+    documentation_reference: Mapped[str | None] = mapped_column(db.Text)
+    commissioning_reference: Mapped[str | None] = mapped_column(db.Text)
+    status: Mapped[str] = mapped_column(db.String(30), default="planned", server_default="planned", nullable=False)
+    installed_on: Mapped[date | None] = mapped_column(db.Date)
+    active_from: Mapped[date | None] = mapped_column(db.Date)
+    inventory_recorded_on: Mapped[date | None] = mapped_column(db.Date)
+    removed_on: Mapped[date | None] = mapped_column(db.Date)
+    revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
+    playground: Mapped["Playground"] = relationship(back_populates="equipment")
+    equipment_type: Mapped["PlaygroundEquipmentType"] = relationship()
+
+
 class SafetyInspectionTemplate(db.Model):
     __tablename__ = "safety_inspection_template"
     __table_args__ = (
@@ -5420,6 +5494,7 @@ class SafetyInspectionTemplate(db.Model):
     legal_reference: Mapped[str | None] = (
         mapped_column(db.Text)
     )
+    usage: Mapped[str] = mapped_column(db.String(20), default="plan", server_default="plan", nullable=False)
     time_allowance_minutes: Mapped[int | None] = mapped_column(db.Integer)
     used_for_jobs: Mapped[bool] = mapped_column(
         db.Boolean,
@@ -5828,6 +5903,12 @@ class SafetyInspectionSchedule(db.Model):
 
 class SafetyInspectionGroup(db.Model):
     __tablename__ = "safety_inspection_group"
+    __table_args__ = (UniqueConstraint("playground_id", "inspection_kind", name="uq_playground_inspection_plan"),)
+
+    playground_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground.id"), index=True)
+    inspection_kind: Mapped[str | None] = mapped_column(db.String(30))
+    due_at_period_start: Mapped[bool] = mapped_column(default=False, server_default=false(), nullable=False)
+    playground: Mapped["Playground | None"] = relationship(back_populates="plans")
 
     id: Mapped[int] = mapped_column(
         primary_key=True
@@ -6084,6 +6165,7 @@ class SafetyInspectionGroupTarget(db.Model):
 class SafetyInspectionJob(db.Model):
     __tablename__ = "safety_inspection_job"
     __table_args__ = (
+        UniqueConstraint("group_id", "playground_id", "period_start", "scope_key", name="uq_playground_job_scope"),
         UniqueConstraint(
             "group_id",
             "object_level",
@@ -6094,6 +6176,19 @@ class SafetyInspectionJob(db.Model):
             ),
         ),
     )
+
+    playground_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground.id"), index=True)
+    parent_job_id: Mapped[int | None] = mapped_column(db.ForeignKey("safety_inspection_job.id"), index=True)
+    replacement_job_id: Mapped[int | None] = mapped_column(db.ForeignKey("safety_inspection_job.id"), index=True)
+    scope_key: Mapped[str] = mapped_column(db.String(80), default="regular", server_default="regular", nullable=False)
+    scope_version: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
+    scope_locked_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
+    scope_data: Mapped[dict | None] = mapped_column(db.JSON)
+    playground: Mapped["Playground | None"] = relationship()
+    parent_job: Mapped["SafetyInspectionJob | None"] = relationship(remote_side="SafetyInspectionJob.id", foreign_keys=[parent_job_id], back_populates="supplements")
+    supplements: Mapped[list["SafetyInspectionJob"]] = relationship(foreign_keys=[parent_job_id], back_populates="parent_job")
+    replacement_job: Mapped["SafetyInspectionJob | None"] = relationship(remote_side="SafetyInspectionJob.id", foreign_keys=[replacement_job_id], back_populates="replaced_jobs")
+    replaced_jobs: Mapped[list["SafetyInspectionJob"]] = relationship(foreign_keys=[replacement_job_id], back_populates="replacement_job")
 
     id: Mapped[int] = mapped_column(
         primary_key=True
@@ -6186,10 +6281,10 @@ class SafetyInspectionJob(db.Model):
             index=True,
         )
     )
-    object_erp_id: Mapped[int] = (
+    object_erp_id: Mapped[int | None] = (
         mapped_column(
             db.Integer,
-            nullable=False,
+            nullable=True,
             index=True,
         )
     )
@@ -6453,7 +6548,7 @@ class SafetyInspectionResult(db.Model):
     __table_args__ = (
         UniqueConstraint(
             "job_id",
-            "template_item_id",
+            "item_key",
             name=(
                 "uq_safety_inspection_result_item"
             ),
@@ -6466,6 +6561,11 @@ class SafetyInspectionResult(db.Model):
             ),
         ),
     )
+
+    equipment_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground_equipment.id"), index=True)
+    equipment_label: Mapped[str | None] = mapped_column(db.String(255))
+    excluded_reason: Mapped[str | None] = mapped_column(db.Text)
+    equipment: Mapped["PlaygroundEquipment | None"] = relationship()
 
     id: Mapped[int] = mapped_column(
         primary_key=True
@@ -7844,5 +7944,6 @@ class TicketAiJob(db.Model):
     attempt_count: Mapped[int] = mapped_column(default=0, nullable=False)
     locked_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
     lock_token: Mapped[str | None] = mapped_column(db.String(32))
+
 
 

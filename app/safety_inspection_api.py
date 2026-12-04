@@ -64,6 +64,7 @@ from werkzeug.exceptions import HTTPException
 
 from .models import SafetyInspectionMobileOperation
 from .wowiport import WowiportService
+from .playground_service import lock_playground_scope, verify_playground_scope
 
 
 safety_inspection_api_bp = Blueprint(
@@ -89,6 +90,8 @@ def safety_inspections() -> Any:
 
     allowed_user_ids = viewable_safety_inspection_user_ids(user)
     query = SafetyInspectionJob.query
+    if request.headers.get("X-WattNu-Playgrounds") != "1":
+        query = query.filter(SafetyInspectionJob.playground_id.is_(None))
 
     if scope == "mine":
         query = query.filter(
@@ -163,6 +166,7 @@ def safety_inspections() -> Any:
         selectinload(SafetyInspectionJob.department),
         selectinload(SafetyInspectionJob.assigned_user),
         selectinload(SafetyInspectionJob.completed_by),
+        selectinload(SafetyInspectionJob.replaced_jobs).load_only(SafetyInspectionJob.id),
         raiseload("*"),
     ).order_by(
         SafetyInspectionJob.due_to.asc(),
@@ -396,6 +400,7 @@ def complete_safety_inspection(
         ), 400
 
     try:
+        verify_playground_scope(job, data.get("scope_version"))
         defects = complete_safety_inspection_job(
             job=job,
             user=user,
@@ -878,6 +883,8 @@ def viewable_safety_inspection_job(
     if job is None:
         abort(404)
 
+    if job.playground_id is not None and request.headers.get("X-WattNu-Playgrounds") != "1":
+        abort(409, description="Für diese Spielplatzprüfung ist eine aktuelle WattNu-Version erforderlich.")
     if write_request:
         if not can_edit_safety_inspection_job(job, user):
             abort(403)
@@ -1088,6 +1095,7 @@ def serialize_safety_inspection_job(
         "object": {
             "level": job.object_level,
             "erp_id": job.object_erp_id,
+            "local_id": job.playground_id,
             "address": job.object_address,
             "location": job.object_location,
             "company_code_erp_id": (
@@ -1150,6 +1158,21 @@ def serialize_safety_inspection_job(
             for result in job.results
         ]
 
+    if job.playground_id is not None:
+        supplements = SafetyInspectionJob.query.filter_by(parent_job_id=job.id).all()
+        item["playground"] = {
+            "id": job.playground_id,
+            "name": (job.scope_data or {}).get("playground_name", job.object_location),
+            "scope_version": job.scope_version,
+            "parent_job_id": job.parent_job_id,
+            "replacement_job_id": job.replacement_job_id,
+            "replaces_job_ids": [previous.id for previous in job.replaced_jobs],
+            "inspection_kind": (job.scope_data or {}).get("inspection_kind"),
+            "equipment": (job.scope_data or {}).get("equipment", []),
+            "supplements": [{"id": child.id, "status": child.status, "due_to": child.due_to.isoformat()} for child in supplements],
+            "has_pending_supplements": any(child.status not in {"completed", "completed_with_defects", "canceled"} for child in supplements),
+        }
+        item["template"]["name"] = job.group.name + (" · Ergänzungsprüfung" if job.parent_job_id else "")
     return item
 
 
@@ -1179,7 +1202,10 @@ def serialize_safety_inspection_result(
         "description": result.item_description,
         "help_text": result.item_help_text,
         "required": result.required,
-        "allow_not_present": True,
+        "allow_not_present": result.allow_not_present,
+        "equipment_id": result.equipment_id,
+        "equipment_label": result.equipment_label,
+        "excluded_reason": result.excluded_reason,
         "photo_requirements": {
             "no_defect": (
                 result.photo_required_no_defect
@@ -1367,12 +1393,14 @@ def safety_inspection_offline_details() -> Any:
 
     ids = list(dict.fromkeys(ids))
     query = SafetyInspectionJob.query.filter(SafetyInspectionJob.id.in_(ids))
+    if request.headers.get("X-WattNu-Playgrounds") != "1":
+        query = query.filter(SafetyInspectionJob.playground_id.is_(None))
     allowed_ids = viewable_safety_inspection_user_ids(user)
 
     if allowed_ids is not None:
         query = query.filter(SafetyInspectionJob.assigned_user_id.in_(allowed_ids))
 
-    items = query.options(
+    items = query.with_for_update().options(
         selectinload(SafetyInspectionJob.group),
         selectinload(SafetyInspectionJob.template_version).selectinload(
             SafetyInspectionTemplateVersion.template
@@ -1380,6 +1408,7 @@ def safety_inspection_offline_details() -> Any:
         selectinload(SafetyInspectionJob.department),
         selectinload(SafetyInspectionJob.assigned_user),
         selectinload(SafetyInspectionJob.completed_by),
+        selectinload(SafetyInspectionJob.replaced_jobs).load_only(SafetyInspectionJob.id),
         selectinload(SafetyInspectionJob.defects),
         selectinload(SafetyInspectionJob.results).selectinload(
             SafetyInspectionResult.checked_by
@@ -1392,6 +1421,10 @@ def safety_inspection_offline_details() -> Any:
         ).selectinload(SafetyInspectionDefect.commission_links),
     ).all()
 
+    for item in items:
+        if can_edit_safety_inspection_job(item, user):
+            lock_playground_scope(item)
+    db.session.commit()
     by_id = {item.id: item for item in items}
     return jsonify({
         "items": [
@@ -1576,6 +1609,7 @@ def safety_inspection_offline_operation(job_id: int) -> Any:
             return existing
         if kind != "visit":
             ensure_job_editable(job, user)
+            lock_playground_scope(job)
 
         result = None
         photo_id = None
@@ -1676,6 +1710,7 @@ def safety_inspection_offline_operation(job_id: int) -> Any:
                 occurred_at,     
             )
         else:
+            verify_playground_scope(job, data.get("scope_version"))
             complete_safety_inspection_job(
                 job,
                 user,
@@ -1799,3 +1834,4 @@ def record_safety_inspection_mobile_issue(
             job_id,
             data.get("operation_id"),
         )
+

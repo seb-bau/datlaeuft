@@ -36,6 +36,7 @@ from .blacklist_admin import blacklist_bp
 from .document_articles import document_articles_bp
 from .invoice_delivery import invoice_delivery_bp
 from .external_charges import external_charges_bp
+from .playground_admin import playgrounds_bp
 
 # Worker starten: flask datlaeuft-worker --poll-seconds 10
 # fällige Aufgaben: flask datlaeuft-process-erp-work
@@ -79,6 +80,7 @@ def create_app() -> Flask:
     app.register_blueprint(document_articles_bp)
     app.register_blueprint(invoice_delivery_bp)
     app.register_blueprint(external_charges_bp)
+    app.register_blueprint(playgrounds_bp)
     app.register_blueprint(dms_admin_bp)
     app.register_blueprint(
         safety_inspection_admin_bp
@@ -129,3 +131,4 @@ def cors_origins() -> list[str] | str:
     if raw.strip() == "*":
         return "*"
     return [item.strip() for item in raw.split(",") if item.strip()]
+

@@ -59,6 +59,7 @@ STATE_CLASSES = {
 
 
 OBJECT_LEVEL_LABELS = {
+    "playground": "Spielplatz",
     "economic_unit": "Wirtschaftseinheit",
     "building": "Gebäude",
     "use_unit": "Wohnung/Nutzungseinheit",
@@ -245,6 +246,8 @@ def document_context(
             template.legal_reference or ""
         ),
         "group_name": job.group.name,
+        "playground_scope": job.scope_data if job.playground_id else None,
+        "parent_job_id": job.parent_job_id,
         "object_level_label": (
             OBJECT_LEVEL_LABELS.get(
                 job.object_level,

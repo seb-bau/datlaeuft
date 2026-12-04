@@ -359,6 +359,7 @@
         </p>
     {% endif %}
 
+    {% if playground_scope %}<div class="correction"><strong>Spielplatz: {{ playground_scope.playground_name }}</strong>{% if parent_job_id %}<p>Ergänzungsprüfung zu Prüfauftrag {{ parent_job_id }}.</p>{% endif %}<p>Dieses Protokoll dokumentiert den hier aufgeführten Prüfumfang.</p>{% for equipment in playground_scope.equipment %}<div>{{ equipment.identifier }} · {{ equipment.name }} · {{ equipment.manufacturer or '' }} {{ equipment.model or '' }}{% if equipment.status == 'blocked' %} · Gesperrt{% endif %}</div>{% endfor %}</div>{% endif %}
     {% if correction_reason %}
         <div class="correction">
             <strong>Korrekturgrund:</strong>

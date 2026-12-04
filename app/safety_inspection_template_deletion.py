@@ -5,6 +5,7 @@ from sqlalchemy.orm.attributes import set_committed_value
 from .audit import audit
 from .extensions import db
 from .models import (
+    PlaygroundEquipmentProfile,
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionTemplate,
@@ -53,6 +54,7 @@ def get_safety_inspection_template_delete_reasons(templates):
         )
         used_template_ids.update(row.template_id for row in used_rows)
         assigned_template_ids.update(row.template_id for row in assigned_rows)
+        assigned_template_ids.update(row.template_id for row in PlaygroundEquipmentProfile.query.with_entities(PlaygroundEquipmentProfile.template_id).filter(PlaygroundEquipmentProfile.template_id.in_(selected_ids)).all())
 
     return {
         template.id: (
@@ -109,6 +111,8 @@ def delete_safety_inspection_template(template_id, user):
         .with_for_update()
         .first()
     )
+    if PlaygroundEquipmentProfile.query.filter_by(template_id=template.id).first() is not None:
+        raise ValueError(GROUP_DELETE_REASON)
     if existing_group is not None:
         raise ValueError(GROUP_DELETE_REASON)
 

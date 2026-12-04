@@ -727,6 +727,7 @@ def _defect_status_labels() -> dict[str, str]:
 
 def _object_level_labels() -> dict[str, str]:
     return {
+        "playground": "Spielplatz",
         SafetyInspectionObjectLevel
         .ECONOMIC_UNIT.value: "Wirtschaftseinheit",
         SafetyInspectionObjectLevel.BUILDING.value: (
@@ -772,3 +773,4 @@ def _commission_status_labels() -> dict[str, str]:
         CommissionLocalStatus.DONE.value: "Erledigt",
         CommissionLocalStatus.DELETED.value: "Gelöscht",
     }
+

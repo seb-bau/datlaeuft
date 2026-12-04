@@ -12,6 +12,7 @@ DOCUMENT_TYPES = {
     "work_report": "Arbeitsnachweis",
     "invoice_with_work_reports": "Rechnung mit Arbeitsnachweisen",
     "safety_protocol_economic_unit": "Prüfprotokoll – Wirtschaftseinheit",
+    "safety_protocol_playground": "Prüfprotokoll – Spielplatz",
     "safety_protocol_building": "Prüfprotokoll – Gebäude",
     "safety_protocol_use_unit": "Prüfprotokoll – Nutzungseinheit",
 }
@@ -53,6 +54,8 @@ FIELD_LABELS = {
     "total_minutes": "Arbeitszeit in Minuten",
     "craftsmen": "Ausführende Personen",
     "scope": "Umfang der Zeitnachweise",
+    "playground_id": "Spielplatz-ID",
+    "playground_name": "Spielplatz",
     "protocol_id": "Protokoll-ID",
     "protocol_version": "Protokollversion",
     "job_id": "Prüfauftrag-ID",
@@ -272,3 +275,4 @@ def work_report_context(commission, entries, scope):
         }),
         "scope": scope,
     }
+

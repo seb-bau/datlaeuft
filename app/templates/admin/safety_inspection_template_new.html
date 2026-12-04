@@ -15,7 +15,7 @@
   >
 
   <div class="card-body">
-    <div class="row g-3">
+    <div class="row g-3"><div class="col-12"><label class="form-label" for="templateUsage">Verwendung</label><select class="form-select" name="usage" id="templateUsage"><option value="plan">Vollständiger Detailplan</option><option value="component" {% if request.form.get('usage', item.usage if item is defined else 'plan') == 'component' %}selected{% endif %}>Wiederverwendbarer Prüfbaustein</option></select></div>
       <div class="col-md-6">
         <label class="form-label">
           Bezeichnung
@@ -95,3 +95,4 @@
   </div>
 </form>
 {% endblock %}
+

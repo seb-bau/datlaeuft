@@ -54,7 +54,7 @@
         <tr>
           <td>
             <div class="fw-semibold">
-              {{ item.name }}
+              {{ item.name }} <span class="badge text-bg-secondary">{{ "Prüfbaustein" if item.usage == "component" else "Detailplan" }}</span>
             </div>
 
             {% if item.description %}
@@ -171,3 +171,4 @@
   </div>
 </div>
 {% endblock %}
+

@@ -138,6 +138,11 @@ def seed_profiles():
             SettingKeys.DMS_SAFETY_PROTOCOL_ID_PROPERTY_ID,
             SettingKeys.DMS_SAFETY_PROPERTY_MAP,
         ),
+        "safety_protocol_playground": (
+            SettingKeys.DMS_SAFETY_ECONOMIC_UNIT_CATEGORY_ID,
+            SettingKeys.DMS_SAFETY_PROTOCOL_ID_PROPERTY_ID,
+            SettingKeys.DMS_SAFETY_PROPERTY_MAP,
+        ),
         "safety_protocol_building": (
             SettingKeys.DMS_SAFETY_BUILDING_CATEGORY_ID,
             SettingKeys.DMS_SAFETY_PROTOCOL_ID_PROPERTY_ID,
@@ -1180,3 +1185,4 @@ def archive_new_document(document, client, path):
         str(path), category_id=snapshot["category_id"],
         properties=upload_properties(document, client),
     ) or "")
+

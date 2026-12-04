@@ -1,0 +1,554 @@
+from datetime import date
+from uuid import uuid4
+
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from sqlalchemy.exc import IntegrityError, OperationalError
+
+from .audit import audit
+from .auth import safety_inspection_manage_required, safety_inspection_review_required
+from .extensions import db
+from .models import (
+    AuditLog,
+    Commission,
+    CraftActivity,
+    TimeTaskTemplate,
+    WowiCommissionType,
+    Playground,
+    PlaygroundEquipment,
+    PlaygroundEquipmentProfile,
+    PlaygroundEquipmentType,
+    SafetyInspectionGroup,
+    SafetyInspectionJob,
+    SafetyInspectionSchedule,
+    SafetyInspectionTemplate,
+    User,
+    WowiBuilding,
+    WowiDepartment,
+    WowiEconomicUnit,
+)
+from .playground_service import (
+    EQUIPMENT_STATES,
+    INSPECTION_KINDS,
+    generate_playground_inspections,
+    published_component,
+    record_playground_change,
+    validate_equipment,
+    validate_playground,
+    validate_playground_plan,
+)
+from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
+
+
+playgrounds_bp = Blueprint(
+    "playgrounds", __name__, url_prefix="/admin/safety-inspections/playgrounds"
+)
+
+
+def text_field(name, maximum=255, required=False):
+    value = request.form.get(name, "").strip()
+    if len(value) > maximum or (required and not value):
+        raise ValueError(
+            f"Bitte alle Pflichtfelder ausfüllen und die Textlänge von höchstens {maximum} Zeichen beachten."
+        )
+    return value or None
+
+
+def date_field(name, required=False):
+    value = request.form.get(name, "").strip()
+    if not value:
+        if required:
+            raise ValueError("Bitte das erforderliche Datum angeben.")
+        return None
+    try:
+        return date.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError("Bitte ein gültiges Datum angeben.") from exc
+
+
+def integer_field(name, required=False):
+    value = request.form.get(name, "").strip()
+    if not value and not required:
+        return None
+    if not value.isdecimal() or not 0 < int(value) <= 2**31 - 1:
+        raise ValueError("Bitte eine gültige Zuordnung auswählen.")
+    return int(value)
+
+
+def locked_playground(playground_id):
+    item = db.session.get(
+        Playground,
+        playground_id,
+        with_for_update=request.method == "POST",
+        populate_existing=True,
+    )
+    if item is None:
+        abort(404)
+    return item
+
+
+def check_revision(item):
+    if item.id is not None and integer_field("revision", True) != item.revision:
+        raise ValueError(
+            "Die Stammdaten wurden zwischenzeitlich geändert. Bitte die Seite neu laden."
+        )
+
+
+def save_error(error):
+    db.session.rollback()
+    flash(
+        "Diese Bezeichnung oder Zuordnung wird bereits verwendet."
+        if isinstance(error, IntegrityError)
+        else str(error),
+        "danger",
+    )
+
+
+@playgrounds_bp.get("")
+@login_required
+@safety_inspection_review_required
+def index():
+    return render_template(
+        "admin/playgrounds.html", items=Playground.query.order_by(Playground.name).all()
+    )
+
+
+@playgrounds_bp.route("/rebuild", methods=["GET", "POST"])
+@playgrounds_bp.route("/<int:playground_id>/rebuild", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def rebuild(playground_id=None):
+    playground = db.get_or_404(Playground, playground_id) if playground_id is not None else None
+    signer = URLSafeTimedSerializer(current_app.secret_key, salt="playground-inspection-rebuild")
+    error, status = None, 200
+    if request.method == "POST":
+        try:
+            payload = signer.loads(request.form.get("preview_token", ""), max_age=1800)
+            if payload.get("playground_id") != playground_id or payload.get("actor_id") != current_user.id:
+                raise ValueError("Die Vorschau gehört nicht zu diesem Vorgang. Bitte erneut öffnen.")
+            if request.form.get("confirmed") != "yes":
+                raise ValueError("Bitte die Neuerstellung ausdrücklich bestätigen.")
+            result = rebuild_open_playground_jobs(
+                current_user, request.form.get("reason", ""), payload["fingerprint"],
+                payload["operation_id"], playground_id,
+            )
+            db.session.commit()
+            flash(
+                "Dieser Vorgang wurde bereits ausgeführt." if result.get("repeated") else
+                f"{result['created']} Prüfungen neu erstellt; {result['closed']} bisherige offene Aufträge nachvollziehbar abgebrochen.",
+                "success",
+            )
+            return redirect(url_for("playgrounds.detail", playground_id=playground_id) if playground else url_for("playgrounds.index"))
+        except (BadSignature, SignatureExpired):
+            db.session.rollback()
+            error, status = "Die Vorschau ist ungültig oder abgelaufen. Bitte erneut prüfen und bestätigen.", 409
+        except OperationalError as exc:
+            db.session.rollback()
+            if not exc.orig.args or exc.orig.args[0] not in {1020, 1205, 1213}:
+                raise
+            error, status = "Ein anderer Vorgang hat die Prüfungen gleichzeitig bearbeitet. Bitte die Vorschau erneut prüfen und bestätigen.", 409
+        except (ValueError, IntegrityError) as exc:
+            db.session.rollback()
+            error, status = (
+                "Die Daten wurden zwischenzeitlich geändert. Bitte die Vorschau erneut prüfen."
+                if isinstance(exc, IntegrityError) else str(exc)
+            ), 409
+    preview = rebuild_preview(playground_id)
+    token = signer.dumps({
+        "playground_id": playground_id, "actor_id": current_user.id,
+        "fingerprint": preview["fingerprint"], "operation_id": uuid4().hex,
+    })
+    return render_template(
+        "admin/playground_rebuild.html", playground=playground, preview=preview,
+        preview_token=token, error=error,
+    ), status
+
+
+@playgrounds_bp.route("/new", methods=["GET", "POST"])
+@playgrounds_bp.route("/<int:playground_id>/edit", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def edit(playground_id=None):
+    item = (
+        locked_playground(playground_id)
+        if playground_id
+        else Playground(created_by_user_id=current_user.id)
+    )
+    if request.method == "POST":
+        try:
+            if playground_id:
+                check_revision(item)
+            previous = (
+                item.economic_unit_erp_id,
+                item.building_erp_id,
+                item.address,
+                item.location,
+                item.active,
+            )
+            item.name = text_field("name", required=True)
+            item.economic_unit_erp_id = integer_field("economic_unit_erp_id", True)
+            item.building_erp_id = integer_field("building_erp_id")
+            item.address = text_field("address", 500)
+            item.location = text_field("location", 10000)
+            item.latitude = (
+                float(request.form["latitude"])
+                if request.form.get("latitude", "").strip()
+                else None
+            )
+            item.longitude = (
+                float(request.form["longitude"])
+                if request.form.get("longitude", "").strip()
+                else None
+            )
+            item.active = "active" in request.form
+            validate_playground(item)
+            db.session.add(item)
+            db.session.flush()
+            reason = text_field("change_reason", 2000)
+            if playground_id and previous != (
+                item.economic_unit_erp_id,
+                item.building_erp_id,
+                item.address,
+                item.location,
+                item.active,
+            ):
+                if not reason:
+                    raise ValueError("Bitte einen Grund für die Änderung angeben.")
+                record_playground_change(item, current_user, reason)
+            else:
+                audit("playground.saved", "playground", item.id, {"name": item.name})
+            db.session.commit()
+            return redirect(url_for("playgrounds.detail", playground_id=item.id))
+        except (ValueError, IntegrityError) as exc:
+            save_error(exc)
+    return render_template(
+        "admin/playground_form.html",
+        item=item,
+        units=WowiEconomicUnit.query.filter_by(active=True)
+        .order_by(WowiEconomicUnit.id_num)
+        .all(),
+        buildings=WowiBuilding.query.filter_by(active=True)
+        .order_by(WowiBuilding.id_num)
+        .all(),
+    )
+
+
+@playgrounds_bp.get("/<int:playground_id>")
+@login_required
+@safety_inspection_review_required
+def detail(playground_id):
+    item = locked_playground(playground_id)
+    jobs = (
+        SafetyInspectionJob.query.filter_by(playground_id=item.id)
+        .order_by(SafetyInspectionJob.created_at.desc())
+        .limit(100)
+        .all()
+    )
+    history = (
+        AuditLog.query.filter_by(entity_type="playground", entity_id=str(item.id))
+        .order_by(AuditLog.id.desc())
+        .limit(50)
+        .all()
+    )
+    orders = (
+        Commission.query.filter_by(playground_id=item.id)
+        .order_by(Commission.id.desc())
+        .limit(100)
+        .all()
+    )
+    return render_template(
+        "admin/playground_detail.html",
+        item=item,
+        jobs=jobs,
+        history=history,
+        orders=orders,
+        kinds=INSPECTION_KINDS,
+        states=EQUIPMENT_STATES,
+        job_states={
+            "planned": "Geplant",
+            "in_progress": "In Bearbeitung",
+            "completed": "Abgeschlossen",
+            "completed_with_defects": "Abgeschlossen mit Mängeln",
+            "missed": "Abgelaufen",
+            "canceled": "Abgebrochen",
+        },
+    )
+
+
+@playgrounds_bp.route("/<int:playground_id>/equipment/new", methods=["GET", "POST"])
+@playgrounds_bp.route(
+    "/<int:playground_id>/equipment/<int:equipment_id>", methods=["GET", "POST"]
+)
+@login_required
+@safety_inspection_manage_required
+def equipment_edit(playground_id, equipment_id=None):
+    playground = locked_playground(playground_id)
+    item = (
+        db.session.get(
+            PlaygroundEquipment,
+            equipment_id,
+            with_for_update=request.method == "POST",
+            populate_existing=True,
+        )
+        if equipment_id
+        else PlaygroundEquipment(playground_id=playground.id)
+    )
+    if item is None or (
+        item.playground_id is not None and item.playground_id != playground.id
+    ):
+        abort(404)
+    if request.method == "POST":
+        try:
+            if equipment_id:
+                check_revision(item)
+            previous = (
+                item.equipment_type_id,
+                item.status,
+                item.active_from,
+                item.inventory_recorded_on,
+                item.removed_on,
+                item.location,
+                item.model,
+            )
+            item.identifier = text_field("identifier", 100, True)
+            item.name = text_field("name", required=True)
+            item.equipment_type = db.session.get(
+                PlaygroundEquipmentType, integer_field("equipment_type_id", True)
+            )
+            for name in ("manufacturer", "model", "serial_number"):
+                setattr(item, name, text_field(name))
+            for name in (
+                "location",
+                "documentation_reference",
+                "commissioning_reference",
+            ):
+                setattr(item, name, text_field(name, 10000))
+            item.status = request.form.get("status", "planned")
+            for name in ("installed_on", "active_from", "inventory_recorded_on", "removed_on"):
+                setattr(item, name, date_field(name))
+            validate_equipment(item)
+            reason = text_field("change_reason", 2000, True)
+            db.session.add(item)
+            db.session.flush()
+            if not equipment_id or previous != (
+                item.equipment_type_id,
+                item.status,
+                item.active_from,
+                item.inventory_recorded_on,
+                item.removed_on,
+                item.location,
+                item.model,
+            ):
+                record_playground_change(playground, current_user, reason, item)
+            else:
+                audit(
+                    "playground.equipment_saved",
+                    "playground",
+                    playground.id,
+                    {"equipment_id": item.id, "reason": reason},
+                )
+            db.session.commit()
+            return redirect(url_for("playgrounds.detail", playground_id=playground.id))
+        except (ValueError, IntegrityError) as exc:
+            save_error(exc)
+    return render_template(
+        "admin/playground_equipment_form.html",
+        item=item,
+        playground=playground,
+        types=PlaygroundEquipmentType.query.order_by(
+            PlaygroundEquipmentType.name
+        ).all(),
+        states=EQUIPMENT_STATES,
+    )
+
+
+@playgrounds_bp.route("/types", methods=["GET", "POST"])
+@playgrounds_bp.route("/types/<int:type_id>", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def types(type_id=None):
+    item = (
+        db.get_or_404(PlaygroundEquipmentType, type_id)
+        if type_id
+        else PlaygroundEquipmentType(active=True)
+    )
+    if request.method == "POST":
+        try:
+            item.name = text_field("name", required=True)
+            item.description = text_field("description", 10000)
+            item.active = "active" in request.form
+            selected = {}
+            for kind in INSPECTION_KINDS:
+                values = request.form.getlist(f"profiles_{kind}")
+                if any(not value.isdecimal() for value in values):
+                    raise ValueError("Die Auswahl der Prüfbausteine ist ungültig.")
+                selected[kind] = sorted({int(value) for value in values})
+                for template_id in selected[kind]:
+                    published_component(
+                        db.session.get(SafetyInspectionTemplate, template_id)
+                    )
+            db.session.add(item)
+            db.session.flush()
+            for profile in list(item.profiles):
+                if profile.template_id not in selected[profile.inspection_kind]:
+                    db.session.delete(profile)
+            for kind, ids in selected.items():
+                for template_id in ids:
+                    if not any(
+                        profile.inspection_kind == kind
+                        and profile.template_id == template_id
+                        for profile in item.profiles
+                    ):
+                        db.session.add(
+                            PlaygroundEquipmentProfile(
+                                equipment_type=item,
+                                inspection_kind=kind,
+                                template_id=template_id,
+                            )
+                        )
+            audit(
+                "playground.equipment_type_saved",
+                "playground_equipment_type",
+                item.id,
+                {"profiles": selected},
+            )
+            db.session.commit()
+            return redirect(url_for("playgrounds.types", type_id=item.id))
+        except (ValueError, IntegrityError) as exc:
+            save_error(exc)
+    return render_template(
+        "admin/playground_types.html",
+        item=item,
+        items=PlaygroundEquipmentType.query.order_by(
+            PlaygroundEquipmentType.name
+        ).all(),
+        kinds=INSPECTION_KINDS,
+        components=SafetyInspectionTemplate.query.filter_by(
+            usage="component", active=True
+        )
+        .order_by(SafetyInspectionTemplate.name)
+        .all(),
+    )
+
+
+@playgrounds_bp.route("/<int:playground_id>/plans/new", methods=["GET", "POST"])
+@playgrounds_bp.route(
+    "/<int:playground_id>/plans/<int:plan_id>", methods=["GET", "POST"]
+)
+@login_required
+@safety_inspection_manage_required
+def plan_edit(playground_id, plan_id=None):
+    playground = locked_playground(playground_id)
+    item = (
+        db.get_or_404(SafetyInspectionGroup, plan_id)
+        if plan_id
+        else SafetyInspectionGroup(
+            playground_id=playground.id,
+            created_by_user_id=current_user.id,
+            first_period_start=date.today(),
+            active=True,
+        )
+    )
+    if item.playground_id is not None and item.playground_id != playground.id:
+        abort(404)
+    if request.method == "POST":
+        try:
+            with db.session.no_autoflush:
+                item.playground = playground
+                item.inspection_kind = request.form.get("inspection_kind")
+                item.name = text_field("name", required=True)
+                item.description = text_field("description", 10000)
+                item.object_level = "playground"
+                item.template = db.session.get(
+                    SafetyInspectionTemplate, integer_field("template_id", True)
+                )
+                item.schedule = db.session.get(
+                    SafetyInspectionSchedule, integer_field("schedule_id", True)
+                )
+                item.department = (
+                    db.session.get(WowiDepartment, integer_field("department_id"))
+                    if integer_field("department_id")
+                    else None
+                )
+                item.fallback_user = (
+                    db.session.get(User, integer_field("fallback_user_id"))
+                    if integer_field("fallback_user_id")
+                    else None
+                )
+                item.first_period_start = date_field("first_period_start", True)
+                item.ends_on = date_field("ends_on")
+                item.active = "active" in request.form
+                item.due_at_period_start = "due_at_period_start" in request.form
+                item.automatic_archive = "automatic_archive" in request.form
+                for name in (
+                    "corrective_commission_type_erp_id",
+                    "corrective_craft_activity_id",
+                    "corrective_task_template_id",
+                ):
+                    setattr(item, name, integer_field(name))
+                if (
+                    plan_id
+                    and SafetyInspectionJob.query.filter_by(group_id=item.id).first()
+                    and db.inspect(item).attrs.inspection_kind.history.has_changes()
+                ):
+                    raise ValueError(
+                        "Die Prüfart eines verwendeten Plans kann nicht geändert werden."
+                    )
+                validate_playground_plan(item)
+            db.session.add(item)
+            db.session.flush()
+            audit(
+                "playground.plan_saved",
+                "playground",
+                playground.id,
+                {"plan_id": item.id, "inspection_kind": item.inspection_kind},
+            )
+            result = generate_playground_inspections(group_id=item.id)
+            if result["errors"]:
+                raise ValueError(
+                    item.last_generation_error
+                    or "Der Prüfplan konnte nicht erzeugt werden."
+                )
+            db.session.commit()
+            return redirect(url_for("playgrounds.detail", playground_id=playground.id))
+        except (ValueError, IntegrityError) as exc:
+            save_error(exc)
+    return render_template(
+        "admin/playground_plan_form.html",
+        item=item,
+        playground=playground,
+        kinds=INSPECTION_KINDS,
+        components=SafetyInspectionTemplate.query.filter_by(
+            usage="component", active=True
+        )
+        .order_by(SafetyInspectionTemplate.name)
+        .all(),
+        schedules=SafetyInspectionSchedule.query.filter_by(active=True)
+        .order_by(SafetyInspectionSchedule.name)
+        .all(),
+        departments=WowiDepartment.query.filter_by(active=True)
+        .order_by(WowiDepartment.name)
+        .all(),
+        users=User.query.filter_by(is_active=True).order_by(User.display_name).all(),
+        commission_types=WowiCommissionType.query.order_by(WowiCommissionType.id).all(),
+        crafts=CraftActivity.query.filter_by(active=True)
+        .order_by(CraftActivity.name)
+        .all(),
+        tasks=TimeTaskTemplate.query.filter_by(active=True)
+        .order_by(TimeTaskTemplate.title)
+        .all(),
+    )
+
+
+@playgrounds_bp.post("/<int:playground_id>/generate")
+@login_required
+@safety_inspection_manage_required
+def generate(playground_id):
+    playground = locked_playground(playground_id)
+    for group in playground.plans:
+        result = generate_playground_inspections(group_id=group.id)
+        if result["errors"]:
+            flash(group.last_generation_error, "danger")
+    db.session.commit()
+    return redirect(url_for("playgrounds.detail", playground_id=playground.id))

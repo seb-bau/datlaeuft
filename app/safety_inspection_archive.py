@@ -80,6 +80,7 @@ def category_definition(
     object_level: str,
 ) -> SettingDefinition:
     definitions = {
+        "playground": SettingKeys.DMS_SAFETY_ECONOMIC_UNIT_CATEGORY_ID,
         SafetyInspectionObjectLevel
         .ECONOMIC_UNIT.value: (
             SettingKeys
@@ -166,9 +167,9 @@ def protocol_archive_values(
             "object_level": (
                 job.object_level
             ),
-            "object_erp_id": str(
-                job.object_erp_id
-            ),
+            "object_erp_id": str(job.object_erp_id or ""),
+            "playground_id": str(getattr(job, "playground_id", None) or ""),
+            "playground_name": (getattr(job, "scope_data", None) or {}).get("playground_name", ""),
             "company_code_erp_id": str(
                 job.company_code_erp_id
                 or ""
@@ -1046,3 +1047,4 @@ def process_pending_safety_inspection_archives(
             result["photo_failed"] += 1
 
     return result
+
