@@ -59,6 +59,7 @@ STATE_CLASSES = {
 
 
 OBJECT_LEVEL_LABELS = {
+    "playground": "Spielplatz",
     "economic_unit": "Wirtschaftseinheit",
     "building": "Gebäude",
     "use_unit": "Wohnung/Nutzungseinheit",
