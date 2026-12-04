@@ -1,0 +1,30 @@
+{% extends "base.html" %}
+{% block title %}Offene Spielplatzprüfungen neu erstellen{% endblock %}
+{% block content %}
+<h1 class="h3">Offene Prüfungen neu erstellen{% if playground %} · {{ playground.name }}{% endif %}</h1>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+<p>Die neuen Aufträge verwenden die aktuell veröffentlichten Prüfbausteine, die aktuellen Geräteangaben und die aktuelle Zuständigkeit. Prüfzeiträume und bestehende Fristen bleiben erhalten.</p>
+<div class="alert alert-warning">
+  <p>Die bisherigen offenen Aufträge werden abgebrochen und bleiben mit ihren Befunden, Fotos und bisherigen Mängeln erhalten. Bereits angelegte Reparaturaufträge bleiben bestehen. Die neuen Aufträge beginnen unbearbeitet; Ergebnisse werden nicht als neue Prüfung übernommen.</p>
+  <p class="mb-0">Auch begonnene und mobil vorbereitete Prüfungen werden ersetzt. Noch nicht synchronisierte mobile Eingaben können danach nicht mehr in den alten Auftrag übernommen werden. Abgeschlossene und abgelaufene Prüfungen bleiben unverändert.</p>
+</div>
+<p><strong>{{ preview.job_count }}</strong> offene Aufträge · <strong>{{ preview.replacement_count }}</strong> neue Aufträge · {{ preview.started_count }} begonnen · {{ preview.prepared_count }} mobil vorbereitet.</p>
+{% if preview.cancel_only_count %}<div class="alert alert-warning">{{ preview.cancel_only_count }} offene Aufträge gehören zu deaktivierten Plätzen oder Prüfplänen. Sie werden abgebrochen und nicht neu angelegt.</div>{% endif %}
+{% for message in preview.errors %}<div class="alert alert-danger">{{ message }}</div>{% endfor %}
+{% if preview.batches %}
+<div class="table-responsive"><table class="table"><thead><tr><th>Spielplatz</th><th>Prüfplan</th><th>Bisherige Aufträge</th><th>Neuer Umfang</th></tr></thead><tbody>
+{% for batch in preview.batches %}<tr><td>{{ batch.group.playground.name }}</td><td>{{ batch.group.name }}</td><td>{% for job in batch.jobs %}<a href="{{ url_for('safety_inspection_jobs_admin.job_detail',job_id=job.id) }}">Prüfung {{ job.id }}</a> · {{ job.period_start.strftime('%d.%m.%Y') }} bis {{ job.period_end.strftime('%d.%m.%Y') }}<br>{% endfor %}</td><td>{{ (batch.point_count|string ~ ' Prüfpunkte') if batch.active else 'Abbruch ohne neuen Auftrag' }}</td></tr>{% endfor %}
+</tbody></table></div>
+{% else %}<p>Es sind keine offenen Spielplatzprüfungen vorhanden.</p>{% endif %}
+{% if preview.job_count and not preview.errors %}
+<form method="post" class="card card-body">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="preview_token" value="{{ preview_token }}">
+  <label class="form-label" for="reason">Grund der Neuerstellung</label>
+  <textarea class="form-control mb-3" id="reason" name="reason" maxlength="2000" required>{{ request.form.get('reason','') }}</textarea>
+  <label class="mb-3"><input type="checkbox" name="confirmed" value="yes" required> Ich möchte die angezeigten offenen Aufträge ersetzen. Die neuen Prüfungen müssen vollständig neu durchgeführt werden.</label>
+  <div><button class="btn btn-warning">Offene Prüfungen jetzt neu erstellen</button></div>
+</form>
+{% endif %}
+<a class="btn btn-outline-secondary mt-3" href="{{ url_for('playgrounds.detail',playground_id=playground.id) if playground else url_for('playgrounds.index') }}">Zurück</a>
+{% endblock %}

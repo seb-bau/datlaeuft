@@ -507,6 +507,7 @@ def generate_playground_inspections(on=None, group_id=None):
                         )
                         stats["created"] += 1
                     else:
+                        job = current_playground_job(job, locking=True)
                         stats["existing"] += 1
                         if end >= on and job.status not in {"missed", "canceled"}:
                             stats["created"] += reconcile_playground_job(
@@ -522,6 +523,21 @@ def generate_playground_inspections(on=None, group_id=None):
             group.last_generation_at = utc_now()
             stats["errors"] += 1
     return stats
+
+
+def current_playground_job(job, locking=False):
+    visited = set()
+    while job.replacement_job_id is not None:
+        if job.id in visited:
+            raise ValueError("Die Verknüpfung der erneuerten Prüfungen ist widersprüchlich.")
+        visited.add(job.id)
+        job = db.session.get(
+            SafetyInspectionJob, job.replacement_job_id,
+            with_for_update=locking, populate_existing=locking,
+        )
+        if job is None:
+            raise ValueError("Die erneuerte Prüfung wurde nicht gefunden.")
+    return job
 
 
 def lock_playground_scope(job):

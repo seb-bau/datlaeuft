@@ -166,6 +166,7 @@ def safety_inspections() -> Any:
         selectinload(SafetyInspectionJob.department),
         selectinload(SafetyInspectionJob.assigned_user),
         selectinload(SafetyInspectionJob.completed_by),
+        selectinload(SafetyInspectionJob.replaced_jobs).load_only(SafetyInspectionJob.id),
         raiseload("*"),
     ).order_by(
         SafetyInspectionJob.due_to.asc(),
@@ -1164,6 +1165,8 @@ def serialize_safety_inspection_job(
             "name": (job.scope_data or {}).get("playground_name", job.object_location),
             "scope_version": job.scope_version,
             "parent_job_id": job.parent_job_id,
+            "replacement_job_id": job.replacement_job_id,
+            "replaces_job_ids": [previous.id for previous in job.replaced_jobs],
             "inspection_kind": (job.scope_data or {}).get("inspection_kind"),
             "equipment": (job.scope_data or {}).get("equipment", []),
             "supplements": [{"id": child.id, "status": child.status, "due_to": child.due_to.isoformat()} for child in supplements],
@@ -1405,6 +1408,7 @@ def safety_inspection_offline_details() -> Any:
         selectinload(SafetyInspectionJob.department),
         selectinload(SafetyInspectionJob.assigned_user),
         selectinload(SafetyInspectionJob.completed_by),
+        selectinload(SafetyInspectionJob.replaced_jobs).load_only(SafetyInspectionJob.id),
         selectinload(SafetyInspectionJob.defects),
         selectinload(SafetyInspectionJob.results).selectinload(
             SafetyInspectionResult.checked_by

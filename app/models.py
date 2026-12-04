@@ -6179,13 +6179,16 @@ class SafetyInspectionJob(db.Model):
 
     playground_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground.id"), index=True)
     parent_job_id: Mapped[int | None] = mapped_column(db.ForeignKey("safety_inspection_job.id"), index=True)
+    replacement_job_id: Mapped[int | None] = mapped_column(db.ForeignKey("safety_inspection_job.id"), index=True)
     scope_key: Mapped[str] = mapped_column(db.String(80), default="regular", server_default="regular", nullable=False)
     scope_version: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
     scope_locked_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
     scope_data: Mapped[dict | None] = mapped_column(db.JSON)
     playground: Mapped["Playground | None"] = relationship()
-    parent_job: Mapped["SafetyInspectionJob | None"] = relationship(remote_side="SafetyInspectionJob.id", back_populates="supplements")
-    supplements: Mapped[list["SafetyInspectionJob"]] = relationship(back_populates="parent_job")
+    parent_job: Mapped["SafetyInspectionJob | None"] = relationship(remote_side="SafetyInspectionJob.id", foreign_keys=[parent_job_id], back_populates="supplements")
+    supplements: Mapped[list["SafetyInspectionJob"]] = relationship(foreign_keys=[parent_job_id], back_populates="parent_job")
+    replacement_job: Mapped["SafetyInspectionJob | None"] = relationship(remote_side="SafetyInspectionJob.id", foreign_keys=[replacement_job_id], back_populates="replaced_jobs")
+    replaced_jobs: Mapped[list["SafetyInspectionJob"]] = relationship(foreign_keys=[replacement_job_id], back_populates="replacement_job")
 
     id: Mapped[int] = mapped_column(
         primary_key=True

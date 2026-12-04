@@ -1,5 +1,6 @@
 from copy import deepcopy
 from datetime import date, timedelta
+from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -7,6 +8,8 @@ from uuid import uuid4
 
 from flask import Flask, g
 from flask_jwt_extended import create_access_token
+from sqlalchemy import text
+from sqlalchemy.engine import make_url
 
 from app import create_app
 from app.extensions import db
@@ -34,6 +37,13 @@ class PlaygroundTests(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
+        database_url = getattr(self, "database_url", None)
+        if database_url:
+            if not (make_url(database_url).database or "").startswith("datlaeuft_test_"):
+                raise ValueError("Für diese Tests ist eine eigene Testdatenbank erforderlich.")
+            Path(directory.name, "config.py").write_text(
+                "SQLALCHEMY_DATABASE_URI = " + repr(database_url), encoding="utf-8"
+            )
         application = Flask(
             "app", instance_path=directory.name, instance_relative_config=True
         )
@@ -51,6 +61,13 @@ class PlaygroundTests(unittest.TestCase):
         self.context.push()
         self.addCleanup(self.context.pop)
         self.addCleanup(db.session.remove)
+        if database_url:
+            with db.engine.begin() as connection:
+                connection.execute(text("SET FOREIGN_KEY_CHECKS=0"))
+                try:
+                    db.metadata.drop_all(connection)
+                finally:
+                    connection.execute(text("SET FOREIGN_KEY_CHECKS=1"))
         db.create_all()
         self.today = date.today()
         self.manager = User(

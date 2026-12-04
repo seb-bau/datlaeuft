@@ -88,6 +88,24 @@ class PlaygroundMigrationTests(unittest.TestCase):
                 self.assertEqual(connection.execute(sa.text(
                     "SELECT due_at_period_start FROM safety_inspection_group WHERE id=1"
                 )).scalar(), 0)
+                replacement_path = path.with_name("ce48f6a0b213_playground_job_replacements.py")
+                replacement_spec = spec_from_file_location("playground_replacement_migration", replacement_path)
+                replacement_migration = module_from_spec(replacement_spec)
+                replacement_spec.loader.exec_module(replacement_migration)
+                connection.execute(sa.text("INSERT INTO safety_inspection_job (id, object_erp_id) VALUES (1, 101)"))
+                replacement_migration.upgrade()
+                self.assertIsNone(connection.execute(sa.text(
+                    "SELECT replacement_job_id FROM safety_inspection_job WHERE id=1"
+                )).scalar())
+                connection.execute(sa.text("INSERT INTO safety_inspection_job (id, object_erp_id) VALUES (2, 102)"))
+                connection.execute(sa.text("UPDATE safety_inspection_job SET replacement_job_id=2 WHERE id=1"))
+                self.assertEqual(connection.execute(sa.text(
+                    "SELECT replacement_job_id FROM safety_inspection_job WHERE id=1"
+                )).scalar(), 2)
+                replacement_migration.downgrade()
+                self.assertNotIn("replacement_job_id", {
+                    value["name"] for value in sa.inspect(connection).get_columns("safety_inspection_job")
+                })
                 inventory_migration.downgrade()
                 self.assertNotIn("inventory_recorded_on", {
                     value["name"] for value in sa.inspect(connection).get_columns("playground_equipment")

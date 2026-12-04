@@ -22,6 +22,8 @@
 </div>
 
 {% if item.playground_id %}<div class="alert alert-info"><a href="{{ url_for('playgrounds.detail',playground_id=item.playground_id) }}">Spielplatz anzeigen</a>{% if item.parent_job_id %} · Ergänzungsprüfung zu <a href="{{ url_for('safety_inspection_jobs_admin.job_detail',job_id=item.parent_job_id) }}">Prüfung {{ item.parent_job_id }}</a>{% endif %}{% for supplement in item.supplements %}<div>Ergänzung: <a href="{{ url_for('safety_inspection_jobs_admin.job_detail',job_id=supplement.id) }}">Prüfung {{ supplement.id }}</a> · {{ status_labels.get(supplement.status,supplement.status) }}</div>{% endfor %}</div>{% endif %}
+{% if item.replacement_job_id %}<div class="alert alert-warning">Dieser Auftrag wurde ersetzt. <a href="{{ url_for('safety_inspection_jobs_admin.job_detail',job_id=item.replacement_job_id) }}">Neue Prüfung {{ item.replacement_job_id }} öffnen</a></div>{% endif %}
+{% if item.replaced_jobs %}<div class="alert alert-info">Ersetzt {% for previous in item.replaced_jobs %}<a href="{{ url_for('safety_inspection_jobs_admin.job_detail',job_id=previous.id) }}">Prüfung {{ previous.id }}</a>{% if not loop.last %}, {% endif %}{% endfor %}. Die bisherigen Ergebnisse bleiben dort erhalten.</div>{% endif %}
 <div class="row g-3 mb-4">
   <div class="col-lg-8">
     <div class="card shadow-sm h-100">

@@ -26,7 +26,19 @@ Bereits vorhandene Geräte ohne übernommene Abnahmeunterlagen können ausdrück
 - Eine offene Ergänzung wird in der Spielplatzübersicht und in WattNu sichtbar. Der ursprüngliche Abschluss bestätigt ausschließlich den damals dokumentierten Prüfumfang.
 - Die mobile Vorbereitung reserviert den Umfang auch dann, wenn noch keine Ergebnisse eingegeben wurden. Damit bleibt der Umfang bei Offline-Arbeit stabil. Der Abschluss übermittelt die bearbeitete Umfangsversion; eine abweichende Version führt zu einem Konflikt, ohne gespeicherte Ergebnisse zu löschen.
 
-Bausteinversionen und Geräteangaben werden im Auftrag festgehalten. Änderungen an Bausteinen gelten für neu erzeugte Umfänge. Um einen bislang unvorbereiteten Auftrag bewusst vollständig neu zusammenzustellen, sollte ein nachvollziehbarer Abbruch mit anschließendem neuen Plantermin erfolgen. Die allgemeine Löschfunktion für unbearbeitete Altaufträge lässt Spielplatzaufträge unverändert.
+Bausteinversionen und Geräteangaben werden im Auftrag festgehalten. Änderungen an Bausteinen gelten für neu erzeugte Umfänge. Für eine vollständige Neuzusammenstellung bereits offener Aufträge steht die nachfolgend beschriebene Neuerstellung zur Verfügung. Die allgemeine Löschfunktion für unbearbeitete Altaufträge lässt Spielplatzaufträge unverändert.
+
+## Offene Prüfungen neu erstellen
+
+Die Spielplatzübersicht bietet für Verwaltungsberechtigte „Alle offenen Prüfungen neu erstellen“. Auf einem einzelnen Spielplatz steht dieselbe Aktion für dessen offene Aufträge zur Verfügung. Die Vorschau zeigt betroffene Prüfungen, den aktuellen Prüfumfang sowie begonnene und mobil vorbereitete Aufträge. Ein Grund und die ausdrückliche Bestätigung sind erforderlich.
+
+Alle noch offenen Aufträge derselben Prüfperiode werden nachvollziehbar abgebrochen und durch einen vollständigen aktuellen Auftrag ersetzt. Neue Prüfungen verwenden die neuesten veröffentlichten Platz- und Gerätebausteine, den aktuellen Gerätebestand und die aktuelle Zuständigkeit. Vorhandene Befunde, Fotos, Mängel und Reparaturaufträge bleiben am bisherigen Auftrag erhalten. Der neue Auftrag beginnt ohne Bewertungen. Prüfperioden und Fristen werden nicht nach hinten verschoben. Offene Ergänzungen zu einer abgeschlossenen Prüfung erhalten eine neue Ergänzung; die abgeschlossene Prüfung und ihre Dokumente bleiben unverändert.
+
+Deaktivierte Plätze und Prüfpläne werden in der Vorschau ausdrücklich als Abbruch ohne Ersatz ausgewiesen. Abgeschlossene, bereits abgebrochene und abgelaufene Aufträge werden nicht ersetzt. Andere Prüfentitäten sind von dieser Funktion nicht betroffen.
+
+Die Vorschau wird bei zwischenzeitlichen Änderungen an Ergebnissen oder Prüfvorgaben ungültig und muss erneut geprüft werden. Der gesamte bestätigte Vorgang wird in einer Transaktion gespeichert; ein Fehler lässt die bisherigen Aufträge unverändert. Wiederholte Übermittlung derselben Bestätigung erzeugt keine weiteren Aufträge. Die regelmäßige Erzeugung folgt der Ersatzverknüpfung, damit keine zweite reguläre Prüfung entsteht. Bisheriger und neuer Auftrag sind im Web und in WattNu miteinander verknüpft.
+
+Auch mobil vorbereitete oder begonnene Aufträge werden ersetzt. Noch nicht synchronisierte mobile Eingaben können danach nicht mehr in den alten Auftrag übernommen werden. Bereits auf dem Server gespeicherte Daten bleiben im bisherigen Auftrag erhalten. Ein alter mobiler Abschluss kann die neue Prüfung nicht abschließen.
 
 ## Reparaturen und Archivierung
 
@@ -36,4 +48,4 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 
 ## Einführung
 
-Vor dem Backend-Start werden die Alembic-Migrationen bis bd37e5f9a102 eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
+Vor dem Backend-Start werden die Alembic-Migrationen bis ce48f6a0b213 eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.

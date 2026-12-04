@@ -1,8 +1,10 @@
 from datetime import date
+from uuid import uuid4
 
-from flask import Blueprint, abort, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from sqlalchemy.exc import IntegrityError
+from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
+from sqlalchemy.exc import IntegrityError, OperationalError
 
 from .audit import audit
 from .auth import safety_inspection_manage_required, safety_inspection_review_required
@@ -36,6 +38,7 @@ from .playground_service import (
     validate_playground,
     validate_playground_plan,
 )
+from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
 
 
 playgrounds_bp = Blueprint(
@@ -109,6 +112,57 @@ def index():
     return render_template(
         "admin/playgrounds.html", items=Playground.query.order_by(Playground.name).all()
     )
+
+
+@playgrounds_bp.route("/rebuild", methods=["GET", "POST"])
+@playgrounds_bp.route("/<int:playground_id>/rebuild", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def rebuild(playground_id=None):
+    playground = db.get_or_404(Playground, playground_id) if playground_id is not None else None
+    signer = URLSafeTimedSerializer(current_app.secret_key, salt="playground-inspection-rebuild")
+    error, status = None, 200
+    if request.method == "POST":
+        try:
+            payload = signer.loads(request.form.get("preview_token", ""), max_age=1800)
+            if payload.get("playground_id") != playground_id or payload.get("actor_id") != current_user.id:
+                raise ValueError("Die Vorschau gehört nicht zu diesem Vorgang. Bitte erneut öffnen.")
+            if request.form.get("confirmed") != "yes":
+                raise ValueError("Bitte die Neuerstellung ausdrücklich bestätigen.")
+            result = rebuild_open_playground_jobs(
+                current_user, request.form.get("reason", ""), payload["fingerprint"],
+                payload["operation_id"], playground_id,
+            )
+            db.session.commit()
+            flash(
+                "Dieser Vorgang wurde bereits ausgeführt." if result.get("repeated") else
+                f"{result['created']} Prüfungen neu erstellt; {result['closed']} bisherige offene Aufträge nachvollziehbar abgebrochen.",
+                "success",
+            )
+            return redirect(url_for("playgrounds.detail", playground_id=playground_id) if playground else url_for("playgrounds.index"))
+        except (BadSignature, SignatureExpired):
+            db.session.rollback()
+            error, status = "Die Vorschau ist ungültig oder abgelaufen. Bitte erneut prüfen und bestätigen.", 409
+        except OperationalError as exc:
+            db.session.rollback()
+            if not exc.orig.args or exc.orig.args[0] not in {1205, 1213}:
+                raise
+            error, status = "Ein anderer Vorgang hat die Prüfungen gleichzeitig bearbeitet. Bitte die Vorschau erneut prüfen und bestätigen.", 409
+        except (ValueError, IntegrityError) as exc:
+            db.session.rollback()
+            error, status = (
+                "Die Daten wurden zwischenzeitlich geändert. Bitte die Vorschau erneut prüfen."
+                if isinstance(exc, IntegrityError) else str(exc)
+            ), 409
+    preview = rebuild_preview(playground_id)
+    token = signer.dumps({
+        "playground_id": playground_id, "actor_id": current_user.id,
+        "fingerprint": preview["fingerprint"], "operation_id": uuid4().hex,
+    })
+    return render_template(
+        "admin/playground_rebuild.html", playground=playground, preview=preview,
+        preview_token=token, error=error,
+    ), status
 
 
 @playgrounds_bp.route("/new", methods=["GET", "POST"])
