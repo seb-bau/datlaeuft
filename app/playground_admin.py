@@ -530,7 +530,12 @@ def plan_edit(playground_id, plan_id=None):
         departments=WowiDepartment.query.filter_by(active=True)
         .order_by(WowiDepartment.name)
         .all(),
-        users=User.query.filter_by(is_active=True).order_by(User.display_name).all(),
+        users=User.query.filter(
+            User.is_active_flag.is_(True),
+            User.craftsman_erp_id.isnot(None),
+        )
+        .order_by(User.display_name)
+        .all(),
         commission_types=WowiCommissionType.query.order_by(WowiCommissionType.id).all(),
         crafts=CraftActivity.query.filter_by(active=True)
         .order_by(CraftActivity.name)

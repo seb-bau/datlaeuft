@@ -1,6 +1,7 @@
 from copy import deepcopy
 from datetime import date, timedelta
 from pathlib import Path
+import re
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -14,6 +15,7 @@ from sqlalchemy.engine import make_url
 from app import create_app
 from app.extensions import db
 from app.models import (
+    BlacklistEntry,
     Playground,
     PlaygroundEquipment,
     PlaygroundEquipmentProfile,
@@ -394,6 +396,54 @@ class PlaygroundTests(unittest.TestCase):
             self.client.get("/admin/safety-inspections/playgrounds").status_code, 302
         )
 
+    def test_plan_forms_offer_available_craftsmen_and_preserve_the_selected_inspector(self):
+        inspector = User(
+            email="inspector@example.invalid",
+            display_name="Anna Prüfer",
+            craftsman_erp_id=18,
+        )
+        inactive = User(
+            email="inactive@example.invalid",
+            display_name="Inaktiv",
+            craftsman_erp_id=19,
+            is_active_flag=False,
+        )
+        blocked = User(
+            email="blocked@example.invalid",
+            display_name="Gesperrt",
+            craftsman_erp_id=20,
+        )
+        db.session.add_all([inspector, inactive, blocked])
+        db.session.flush()
+        db.session.add(BlacklistEntry(
+            target_type="user",
+            target_id=blocked.id,
+            name_snapshot=blocked.display_name,
+        ))
+        db.session.commit()
+        manager = self.web()
+        for plan_id in ("new", str(self.group.id)):
+            with self.subTest(plan_id=plan_id):
+                response = manager.get(
+                    f"/admin/safety-inspections/playgrounds/{self.playground.id}/plans/{plan_id}"
+                )
+                self.assertEqual(response.status_code, 200)
+                select = re.search(
+                    r'<select\b[^>]*\bid="fallback_user_id"[^>]*>(.*?)</select>',
+                    response.get_data(as_text=True),
+                    re.DOTALL,
+                )
+                self.assertIsNotNone(select)
+                self.assertEqual(
+                    re.findall(r'<option value="(\d+)"', select.group(1)),
+                    [str(inspector.id), str(self.manager.id)],
+                )
+                if plan_id != "new":
+                    self.assertRegex(
+                        select.group(1),
+                        rf'<option value="{self.manager.id}"\s+selected',
+                    )
+
     def test_template_component_is_protected_when_assigned_to_device_type(self):
         response = self.web().post(
             f"/admin/safety-inspections/templates/{self.device.id}/delete",
@@ -496,8 +546,18 @@ class PlaygroundTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 302, response.data)
         job = SafetyInspectionJob.query.filter_by(playground_id=playground.id).one()
+        self.assertEqual(job.assigned_user_id, self.manager.id)
+        self.assertEqual(job.assignment_source, "direct")
         self.assertEqual(len(job.results), 2)
         self.assertEqual(job.results[1].equipment.identifier, "TEST-1")
+        response = manager.post(
+            f"/admin/safety-inspections/playgrounds/{playground.id}/generate"
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(
+            SafetyInspectionJob.query.filter_by(playground_id=playground.id).count(),
+            1,
+        )
 
     def test_stale_equipment_editor_cannot_overwrite_a_newer_revision(self):
         equipment = self.equipment("A")
