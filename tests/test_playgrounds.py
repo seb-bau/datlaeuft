@@ -272,6 +272,34 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(job.due_to, self.today)
         self.assertGreater(job.period_end, self.today)
 
+    def test_short_and_annual_plan_use_their_own_configured_intervals(self):
+        self.equipment("A")
+        self.group.schedule.interval_value = 2
+        db.session.add(PlaygroundEquipmentProfile(
+            equipment_type=self.equipment_type, inspection_kind="annual", template=self.device,
+        ))
+        annual = SafetyInspectionGroup(
+            name="Test-Hauptinspektion", playground=self.playground,
+            inspection_kind="annual", object_level="playground", template=self.base,
+            fallback_user=self.manager, created_by=self.manager,
+            first_period_start=self.today, due_at_period_start=True,
+            schedule=SafetyInspectionSchedule(
+                name="Test-Jahresplan", frequency="yearly", interval_value=1,
+                generation_mode="lead_days", generation_lead_days=0, created_by=self.manager,
+            ),
+        )
+        db.session.add(annual)
+        db.session.flush()
+        stats = generate_playground_inspections(self.today)
+        self.assertEqual(stats["errors"], 0)
+        self.assertEqual(stats["created"], 2)
+        short_job = SafetyInspectionJob.query.filter_by(group_id=self.group.id).one()
+        annual_job = SafetyInspectionJob.query.filter_by(group_id=annual.id).one()
+        self.assertEqual(short_job.period_end, self.today + timedelta(days=13))
+        self.assertEqual(annual_job.due_to, self.today)
+        self.assertEqual(len(short_job.results), 2)
+        self.assertEqual(len(annual_job.results), 2)
+
     def test_delayed_generation_keeps_the_first_deadline(self):
         self.group.due_at_period_start = True
         self.group.schedule.frequency = "yearly"
