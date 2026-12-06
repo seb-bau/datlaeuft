@@ -5,6 +5,7 @@ from flask import Blueprint, abort, current_app, flash, redirect, render_templat
 from flask_login import current_user, login_required
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.exc import IntegrityError, OperationalError
+from sqlalchemy.orm import selectinload
 
 from .audit import audit
 from .auth import safety_inspection_manage_required, safety_inspection_review_required
@@ -39,6 +40,7 @@ from .playground_service import (
     validate_playground_plan,
 )
 from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
+from .playground_assignment import assign_playground_inspector, available_playground_inspectors
 
 
 playgrounds_bp = Blueprint(
@@ -112,6 +114,60 @@ def index():
     return render_template(
         "admin/playgrounds.html", items=Playground.query.order_by(Playground.name).all()
     )
+
+
+@playgrounds_bp.route("/assign", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def assign():
+    error, status = None, 200
+    if request.method == "POST":
+        try:
+            scope = request.form.get("scope", "selected")
+            if scope not in {"selected", "all"}:
+                raise ValueError("Bitte den Umfang der Zuweisung auswählen.")
+            playground_ids = None
+            if scope == "selected":
+                values = request.form.getlist("playground_ids")
+                if any(not value.isdecimal() or not 0 < int(value) <= 2**31 - 1 for value in values):
+                    raise ValueError("Die Auswahl der Spielplätze ist ungültig.")
+                playground_ids = {int(value) for value in values}
+            result = assign_playground_inspector(
+                integer_field("inspector_id", True), current_user,
+                playground_ids=playground_ids,
+                inspection_kind=request.form.get("inspection_kind", "all"),
+                include_open_jobs=request.form.get("include_open_jobs") == "yes",
+                reason=text_field("reason", 2000),
+            )
+            db.session.commit()
+            flash(
+                f"Prüfer für {result['plans']} Prüfpläne auf {result['playgrounds']} Spielplätzen festgelegt "
+                f"({result['changed_plans']} Pläne geändert). "
+                f"{result['transferred_jobs']} offene Prüfungen übertragen; "
+                f"{result['protected_jobs']} begonnene oder vorbereitete Prüfungen beibehalten.",
+                "success",
+            )
+            return redirect(url_for("playgrounds.index"))
+        except ValueError as exc:
+            db.session.rollback()
+            error, status = str(exc), 400
+        except IntegrityError:
+            db.session.rollback()
+            error, status = "Die Zuordnungen wurden zwischenzeitlich geändert. Bitte die Auswahl erneut prüfen.", 409
+        except OperationalError as exc:
+            db.session.rollback()
+            if not exc.orig.args or exc.orig.args[0] not in {1020, 1205, 1213}:
+                raise
+            error, status = "Ein anderer Vorgang bearbeitet die Prüfungen. Bitte die Zuweisung erneut speichern.", 409
+    playgrounds = Playground.query.options(
+        selectinload(Playground.plans).selectinload(SafetyInspectionGroup.fallback_user),
+        selectinload(Playground.plans).selectinload(SafetyInspectionGroup.department),
+    ).order_by(Playground.name, Playground.id).all()
+    return render_template(
+        "admin/playground_assignment.html", playgrounds=playgrounds,
+        users=available_playground_inspectors(), kinds=INSPECTION_KINDS,
+        selected_ids=set(request.form.getlist("playground_ids")), error=error,
+    ), status
 
 
 @playgrounds_bp.route("/rebuild", methods=["GET", "POST"])
@@ -530,12 +586,7 @@ def plan_edit(playground_id, plan_id=None):
         departments=WowiDepartment.query.filter_by(active=True)
         .order_by(WowiDepartment.name)
         .all(),
-        users=User.query.filter(
-            User.is_active_flag.is_(True),
-            User.craftsman_erp_id.isnot(None),
-        )
-        .order_by(User.display_name)
-        .all(),
+        users=available_playground_inspectors(),
         commission_types=WowiCommissionType.query.order_by(WowiCommissionType.id).all(),
         crafts=CraftActivity.query.filter_by(active=True)
         .order_by(CraftActivity.name)

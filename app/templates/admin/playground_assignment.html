@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+{% block title %}Prüfer gesammelt zuweisen{% endblock %}
+{% block content %}
+<h1 class="h3">Prüfer gesammelt zuweisen</h1>
+<p>Lege einen festen Prüfer für mehrere oder alle Spielplätze fest. Bei einem Prüferwechsel kannst du dieselbe Funktion erneut verwenden. Die Änderung gilt sofort für die vorhandenen Prüfpläne und die künftig daraus erzeugten Prüfungen.</p>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+<form method="post" class="card card-body">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="row g-3">
+    <div class="col-md-6">
+      <label class="form-label" for="inspector_id">Neuer fester Prüfer</label>
+      <select class="form-select" id="inspector_id" name="inspector_id" required>
+        <option value="">Bitte auswählen</option>
+        {% for user in users %}<option value="{{ user.id }}" {% if request.form.get('inspector_id') == user.id|string %}selected{% endif %}>{{ user.display_name }}</option>{% endfor %}
+      </select>
+      {% if not users %}<p class="text-danger mt-2">Es sind keine aktiven Benutzer mit Handwerkerzuordnung verfügbar. Bitte die Benutzerverwaltung prüfen.</p>{% endif %}
+    </div>
+    <div class="col-md-6">
+      <label class="form-label" for="inspection_kind">Prüfarten</label>
+      <select class="form-select" id="inspection_kind" name="inspection_kind">
+        <option value="all" {% if request.form.get('inspection_kind', 'all') == 'all' %}selected{% endif %}>Alle Prüfarten</option>
+        {% for key, label in kinds.items() %}<option value="{{ key }}" {% if request.form.get('inspection_kind') == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </div>
+    <fieldset class="col-12">
+      <legend class="h6">Spielplätze</legend>
+      <div class="form-check">
+        <input class="form-check-input" type="radio" name="scope" id="scope_selected" value="selected" {% if request.form.get('scope', 'selected') == 'selected' %}checked{% endif %}>
+        <label class="form-check-label" for="scope_selected">Unten ausgewählte Spielplätze</label>
+      </div>
+      <div class="form-check">
+        <input class="form-check-input" type="radio" name="scope" id="scope_all" value="all" {% if request.form.get('scope') == 'all' %}checked{% endif %}>
+        <label class="form-check-label" for="scope_all">Alle {{ playgrounds|length }} Spielplätze</label>
+      </div>
+    </fieldset>
+    <div class="col-12">
+      <div class="form-check">
+        <input class="form-check-input" type="checkbox" id="include_open_jobs" name="include_open_jobs" value="yes" {% if request.method != 'POST' or request.form.get('include_open_jobs') == 'yes' %}checked{% endif %}>
+        <label class="form-check-label" for="include_open_jobs">Bereits erzeugte, noch nicht begonnene Prüfungen ebenfalls übertragen</label>
+      </div>
+      <p class="form-text">Begonnene, abgeschlossene und für die Offlineprüfung vorbereitete Aufträge behalten ihre bisherige Zuordnung. Ohne diese Auswahl gilt der Wechsel nur für die Prüfpläne und künftig erzeugte Prüfungen.</p>
+    </div>
+    <div class="col-12">
+      <label class="form-label" for="reason">Grund / Hinweis (optional)</label>
+      <textarea class="form-control" id="reason" name="reason" maxlength="2000" rows="2">{{ request.form.get('reason', '') }}</textarea>
+    </div>
+  </div>
+  <p class="mt-3">Die gewählten Prüfarten werden in allen vorhandenen Prüfplänen der Auswahl umgestellt, auch in deaktivierten Plänen. Der feste Prüfer ersetzt dort die bisherige Abteilungszuordnung. Spielplätze ohne Prüfplan erhalten dadurch keinen neuen Plan.</p>
+  <div class="table-responsive">
+    <table class="table table-hover align-middle">
+      <thead><tr><th>Auswahl</th><th>Spielplatz</th><th>Prüfpläne und bisherige Zuordnung</th><th>Status</th></tr></thead>
+      <tbody>
+        {% for playground in playgrounds %}
+        <tr>
+          <td><input class="form-check-input" type="checkbox" id="playground_{{ playground.id }}" name="playground_ids" value="{{ playground.id }}" {% if playground.id|string in selected_ids %}checked{% endif %} {% if not playground.plans %}disabled{% endif %}></td>
+          <td><label class="form-label mb-0" for="playground_{{ playground.id }}">{{ playground.name }}</label>{% if playground.address %}<div class="small text-muted">{{ playground.address }}</div>{% endif %}</td>
+          <td>
+            {% for plan in playground.plans|sort(attribute='inspection_kind') %}
+            <div><a href="{{ url_for('playgrounds.plan_edit', playground_id=playground.id, plan_id=plan.id) }}">{{ kinds.get(plan.inspection_kind, plan.name) }}</a>: {% if plan.department %}Abteilung {{ plan.department.name }}{% if plan.fallback_user %} · Vertretung {{ plan.fallback_user.display_name }}{% endif %}{% elif plan.fallback_user %}{{ plan.fallback_user.display_name }}{% else %}Nicht zugewiesen{% endif %}{% if not plan.active %} · Deaktiviert{% endif %}</div>
+            {% else %}Keine Prüfpläne vorhanden{% endfor %}
+          </td>
+          <td>{{ 'Aktiv' if playground.active else 'Deaktiviert' }}</td>
+        </tr>
+        {% else %}<tr><td colspan="4">Noch keine Spielplätze erfasst.</td></tr>{% endfor %}
+      </tbody>
+    </table>
+  </div>
+  <div class="d-flex gap-2">
+    <button class="btn btn-primary" {% if not users or not playgrounds %}disabled{% endif %}>Prüfer jetzt zuweisen</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('playgrounds.index') }}">Zurück</a>
+  </div>
+</form>
+{% endblock %}
