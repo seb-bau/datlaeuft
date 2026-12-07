@@ -22,6 +22,8 @@ def parse_commission_priority(value: Any) -> bool:
 def set_manual_commission_priority(
     commission: Commission,
     value: str,
+    *,
+    source: str = "web",
 ) -> bool:
     high_priority = parse_commission_priority(value)
     db.session.flush()
@@ -44,8 +46,8 @@ def set_manual_commission_priority(
         return False
 
     audit(
-        "commission.priority.web", "commission", commission.id,
-        {"priority": value, "priority_is_manual": True},
+        f"commission.priority.{source}", "commission", commission.id,
+        {"priority": value, "previous_priority": "normal" if high_priority else "high", "priority_is_manual": True, "source": source},
     )
     if high_priority:
         enqueue_commission_push(

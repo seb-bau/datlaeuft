@@ -16,8 +16,8 @@ from .mobile_transaction import current_mobile_transaction
 
 
 mobile_sync_bp = Blueprint("mobile_sync", __name__, url_prefix="/api/mobile")
-read_pattern = re.compile(r"^/api/(?:commissions(?:/(?:simple-create-options|create-options|create-tasks|objects|users|[1-9]\d*(?:/(?:history|contacts|appointments|attachments|photos|materials|time|infos|completion-check|related(?:/[1-9]\d*)?))?))?|commission-objects/search|time-tasks(?:/search)?|inventory/(?:search|lookup|locations)|appointment-windows)$")
-write_pattern = re.compile(r"^/api/commissions(?:/simple|/[1-9]\d*/(?:start|reject|complete|time(?:/[1-9]\d*)?|materials(?:/[1-9]\d*/cancel)?|photos(?:/[1-9]\d*)?|appointments(?:/accepted)?|infos(?:/read)?))$")
+read_pattern = re.compile(r"^/api/(?:commissions(?:/(?:simple-create-options|create-options|create-tasks|objects|users|[1-9]\d*(?:/(?:history|contacts|appointments|attachments|photos|materials|time|infos|completion-check|related(?:/[1-9]\d*)?))?))?|commission-objects/search|time-tasks(?:/search)?|inventory/(?:search|lookup|locations)|appointment-windows|map-points)$")
+write_pattern = re.compile(r"^/api/commissions(?:/simple|/[1-9]\d*/(?:start|reject|complete|priority|time(?:/[1-9]\d*)?|materials(?:/[1-9]\d*/cancel)?|photos(?:/[1-9]\d*)?|appointments(?:/accepted)?|infos(?:/read)?))$")
 parent_pattern = re.compile(r"^/api/commissions/([1-9]\d*)(?:/|$)")
 booking_pattern = re.compile(r"^/api/commissions/[1-9]\d*/(?:time|materials)$")
 COMPLETED_STATUSES = {
@@ -45,7 +45,7 @@ def normalized_value(resource, payload, target_id=None):
     if re.fullmatch(r"/api/commissions/[1-9]\d*", resource):
         item = payload.get("item", payload)
         return {key: item.get(key) for key in (
-            "local_status", "assigned_user", "can_edit", "is_actionable",
+            "local_status", "assigned_user", "can_edit", "is_actionable", "is_high_priority",
             "accepted_appointment_from", "accepted_appointment_to",
             "accepted_appointment_comment", "accepted_appointment_is_manual",
             "accepted_appointment_has_time",
@@ -99,6 +99,8 @@ def matches_baseline(current, expected, status_change, *, allow_own_completion=F
     if status_change:
         fields = ("local_status", "assigned_user", "can_edit", "is_actionable")
         return all(same_value(current.get(field), expected.get(field)) for field in fields)
+    if "is_high_priority" not in expected:
+        current = {key: value for key, value in current.items() if key != "is_high_priority"}
     if (
         allow_own_completion
         and expected.get("local_status") == CommissionLocalStatus.IN_PROGRESS.value

@@ -37,6 +37,7 @@ from .document_articles import document_articles_bp
 from .invoice_delivery import invoice_delivery_bp
 from .external_charges import external_charges_bp
 from .playground_admin import playgrounds_bp
+from .map_points import map_points_admin_bp, map_points_api_bp
 
 # Worker starten: flask datlaeuft-worker --poll-seconds 10
 # fällige Aufgaben: flask datlaeuft-process-erp-work
@@ -89,6 +90,8 @@ def create_app() -> Flask:
         safety_inspection_jobs_admin_bp
     )
     app.register_blueprint(api_bp)
+    app.register_blueprint(map_points_admin_bp)
+    app.register_blueprint(map_points_api_bp)
     app.register_blueprint(mobile_sync_bp)
     app.register_blueprint(process_info_api_bp)
     app.register_blueprint(process_info_web_bp)
@@ -102,6 +105,7 @@ def create_app() -> Flask:
         safety_inspection_protocol_admin_bp
     )
     csrf.exempt(api_bp)
+    csrf.exempt(map_points_api_bp)
     csrf.exempt(mobile_sync_bp)
     csrf.exempt(process_info_api_bp)
     csrf.exempt(

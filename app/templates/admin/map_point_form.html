@@ -1,0 +1,44 @@
+{% extends "base.html" %}
+{% block title %}Kartenpunkt {{ 'bearbeiten' if item.id else 'erstellen' }}{% endblock %}
+{% block content %}
+<h1 class="h3 mb-4">Kartenpunkt {{ 'bearbeiten' if item.id else 'erstellen' }}</h1>
+<form method="post" enctype="multipart/form-data" class="card card-body">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="mb-3">
+    <label class="form-label" for="title">Bezeichnung</label>
+    <input class="form-control" id="title" name="title" maxlength="200" required value="{{ request.form.get('title', item.title or '') }}">
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="description">Beschreibung, z. B. Verfügbarkeit der Ladestationen</label>
+    <textarea class="form-control" id="description" name="description" rows="3" maxlength="2000">{{ request.form.get('description', item.description or '') }}</textarea>
+  </div>
+  <div class="row g-3 mb-3">
+    <div class="col-md-6">
+      <label class="form-label" for="latitude">Breitengrad</label>
+      <input class="form-control" id="latitude" name="latitude" inputmode="decimal" required placeholder="51,614" value="{{ request.form.get('latitude', item.latitude if item.latitude is not none else '') }}">
+    </div>
+    <div class="col-md-6">
+      <label class="form-label" for="longitude">Längengrad</label>
+      <input class="form-control" id="longitude" name="longitude" inputmode="decimal" required placeholder="7,529" value="{{ request.form.get('longitude', item.longitude if item.longitude is not none else '') }}">
+    </div>
+  </div>
+  <div class="mb-3">
+    <label class="form-label" for="logo">Logo dieses Kartenpunkts</label>
+    <input class="form-control" type="file" id="logo" name="logo" accept="image/png,image/jpeg,image/webp">
+    <div class="form-text">PNG, JPEG oder WebP, höchstens 1 MB. Ohne Logo erscheint ein Kartensymbol. Bei einem Eingabefehler bitte die Datei erneut auswählen.</div>
+    {% if item.logo_data %}
+    <img class="my-2" src="{{ url_for('map_points_admin.admin_logo', point_id=item.id, version=item.logo_version) }}" width="64" height="64" style="object-fit:contain" alt="Aktuelles Logo">
+    <label class="form-check"><input class="form-check-input" type="checkbox" name="remove_logo" value="yes"> Aktuelles Logo entfernen</label>
+    {% endif %}
+  </div>
+  <label class="form-check mb-3">
+    {% set active = request.form.get('active') == 'yes' if request.method == 'POST' else item.active %}
+    <input class="form-check-input" type="checkbox" name="active" value="yes" {% if active %}checked{% endif %}>
+    In der App anzeigen
+  </label>
+  <div class="d-flex gap-2">
+    <button class="btn btn-primary" type="submit">Speichern</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('map_points_admin.index') }}">Abbrechen</a>
+  </div>
+</form>
+{% endblock %}
