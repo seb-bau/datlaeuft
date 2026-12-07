@@ -7,7 +7,7 @@ const vm = require("node:vm");
 const source = fs.readFileSync(path.join(__dirname, "../app/static/js/ticket_filters.js"), "utf8");
 
 function setup({withForm = true, withOwners = true, review = false, savedFocus = null, searchText = "", storageUnavailable = false,
-    persistence = false, storageEntries = [], stateKey = "ticket-filters-1", currentUrl = "https://example.invalid/admin/tickets",
+    persistence = false, serverState = false, storageEntries = [], stateKey = "ticket-filters-1", currentUrl = "https://example.invalid/admin/tickets",
     canonicalUrl = "/admin/tickets?page=1&owner=mine&state=open&priority=all&department=all&ai_state=all&q="} = {}) {
     const listeners = () => ({listeners: {}, addEventListener(name, callback) { this.listeners[name] = callback; }});
     const summary = {...listeners(), setAttribute(name, value) { this[name] = value; }, focus() { this.focused = true; }};
@@ -31,6 +31,7 @@ function setup({withForm = true, withOwners = true, review = false, savedFocus =
         this.listeners.submit?.();
         submissions.push({owners: owners.filter(owner => owner.checked).map(owner => owner.value), search: search.value});
     }};
+    if (serverState) form.dataset.serverState = "true";
     if (review) Object.assign(form.dataset, {filterNames: "owner,status", ownerLabel: "Aufträge nach Erstellern filtern"});
     const timers = new Map();
     let nextTimer = 0;
@@ -288,3 +289,13 @@ test("review creator choices submit normalized selections and reset clears their
     assert.equal(new URLSearchParams(JSON.parse(reset.storage.get("commission-review-filters-1:/admin/commission-reviews")).query).get("owner"), "all");
 });
 
+
+
+test("server-backed ticket filters take precedence over a stale tab snapshot", () => {
+    const state = setup({persistence: true, serverState: true,
+        storageEntries: [["ticket-filters-1:/admin/tickets", JSON.stringify({query: "owner=all&q=Veraltet"})]]});
+    assert.equal(state.navigations.length, 0);
+    state.type("Neue Suche");
+    state.flush();
+    assert.equal(state.submissions[0].search, "Neue Suche");
+});

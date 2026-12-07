@@ -775,6 +775,8 @@ class User(UserMixin, db.Model):
         server_default=true(),
         nullable=False,
     )
+    web_list_preferences: Mapped[dict | None] = mapped_column(db.JSON, nullable=True)
+
     push_event_preferences: Mapped[
         dict[str, bool] | None
     ] = mapped_column(
@@ -3236,6 +3238,8 @@ class WowiCompanyCode(db.Model):
         db.String(255)
     )
     cover_letter_stationery_filename: Mapped[str | None] = mapped_column(db.String(255))
+    inspection_logo_data: Mapped[bytes | None] = mapped_column(db.LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb"))
+    inspection_logo_version: Mapped[str | None] = mapped_column(db.String(64))
     invoice_default_hourly_rate_net: Mapped[float | None] = mapped_column(
         db.Numeric(12, 4)
     )

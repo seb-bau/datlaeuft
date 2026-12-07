@@ -105,7 +105,44 @@ document.addEventListener("DOMContentLoaded", function () {
     );
 
     const stateOptions = {};
-    if (table.dataset.stateKey) {
+    if (table.dataset.preferencesUrl) {
+      let saveTimer = null;
+      let pendingState = null;
+      let resetting = false;
+      const notice = document.createElement("div");
+      notice.className = "alert alert-warning";
+      notice.hidden = true;
+      notice.setAttribute("role", "status");
+      notice.textContent = "Die Tabellenfilter konnten nicht gespeichert werden. Bitte die Seite neu laden.";
+      table.before(notice);
+      function saveState() {
+        clearTimeout(saveTimer);
+        if (!pendingState || resetting) return;
+        const state = pendingState;
+        pendingState = null;
+        fetch(table.dataset.preferencesUrl, {
+          method: "POST", credentials: "same-origin", keepalive: true,
+          headers: {"Content-Type": "application/json", "X-CSRFToken": table.dataset.csrf},
+          body: JSON.stringify({state, version: table.dataset.preferencesVersion || ""})
+        }).then(response => { notice.hidden = response.ok; }).catch(() => { notice.hidden = false; });
+      }
+      stateOptions.stateSave = true;
+      stateOptions.stateDuration = 0;
+      stateOptions.stateLoadCallback = () => {
+        try { return JSON.parse(table.dataset.savedState || "null"); } catch { return null; }
+      };
+      stateOptions.stateSaveCallback = (settings, data) => {
+        pendingState = data;
+        clearTimeout(saveTimer);
+        saveTimer = setTimeout(saveState, 300);
+      };
+      window.addEventListener("pagehide", saveState);
+      document.querySelectorAll("[data-reset-preferences]").forEach(link => {
+        if (link.dataset.resetPreferences === table.dataset.preferencesView) {
+          link.addEventListener("click", () => { resetting = true; clearTimeout(saveTimer); });
+        }
+      });
+    } else if (table.dataset.stateKey) {
       const prefix = `datatable:${table.dataset.stateKey}:${window.location.pathname}:`;
       const storageKey = prefix + window.location.search;
       stateOptions.stateSave = true;

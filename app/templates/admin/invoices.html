@@ -48,13 +48,13 @@
   </div>
   <div class="align-self-end d-flex gap-2">
     <button type="submit" class="btn btn-sm btn-outline-primary">Filtern</button>
-    <a class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.invoices') }}">Filter zurücksetzen</a>
+    <a class="btn btn-sm btn-outline-secondary" data-reset-preferences="invoices" href="{{ url_for('admin.invoices', reset=1) }}">Filter zurücksetzen</a>
   </div>
 </form>
 
 <div class="card shadow-sm">
   <div class="card-body">
-    <table class="table table-striped datatable align-middle">
+    <table class="table table-striped datatable align-middle" data-preferences-view="invoices" data-preferences-version="{{ table_version }}" data-preferences-url="{{ url_for('admin.invoice_table_state') }}" data-saved-state="{{ table_state|tojson|forceescape }}" data-csrf="{{ csrf_token() }}">
       <thead>
         <tr>
           <th>Rechnungsnummer</th>

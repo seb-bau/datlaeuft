@@ -112,3 +112,83 @@ test("other tables retain their existing behavior", () => {
   assert.equal(state.instance.options.stateLoadCallback, undefined);
   assert.equal(state.reset.listeners.click, undefined);
 });
+
+function serverFixture({snapshot = null, succeeds = true} = {}) {
+  const table = new Element();
+  table.dataset = {preferencesUrl: "/admin/invoices/table-state", preferencesView: "invoices", preferencesVersion: "current", savedState: JSON.stringify(snapshot), csrf: "csrf-token"};
+  const head = new Element();
+  head.rows = [{cells: ["Nummer", "Empfänger", ""].map(text => Object.assign(new Element(), {textContent: text}))}];
+  table.tHead = head;
+  let notice;
+  table.before = element => { notice = element; };
+  const reset = new Element();
+  reset.dataset.resetPreferences = "invoices";
+  const calls = [];
+  const timers = new Map();
+  const events = {};
+  let timerId = 0;
+  let instance;
+  vm.runInNewContext(source, {
+    document: {addEventListener: (name, handler) => handler(), createElement: () => new Element(),
+      querySelectorAll: selector => selector === "table.datatable" ? [table] : [reset]},
+    window: {addEventListener: (name, handler) => { events[name] = handler; }},
+    fetch: async (url, options) => { calls.push({url, options}); return {ok: succeeds}; },
+    setTimeout: callback => { timers.set(++timerId, callback); return timerId; },
+    clearTimeout: id => timers.delete(id),
+    DataTable: class {
+      constructor(element, options) {
+        this.options = options;
+        this.loaded = options.stateLoadCallback();
+        this.columns = head.rows[0].cells.map((cell, index) => {
+          let value = this.loaded?.columns?.[index]?.search?.search || "";
+          return {search(next) { if (next === undefined) return value; value = next; return this; }, draw() { return this; }};
+        });
+        instance = this;
+      }
+      column(index) { return this.columns[index]; }
+    }
+  });
+  return {instance, calls, reset, events, notice, inputs: head.children[0].children.flatMap(cell => cell.children),
+    flush() { const pending = [...timers.values()]; timers.clear(); pending.forEach(callback => callback()); }};
+}
+
+test("invoice table restores server-backed searches and saves with the session CSRF token", async () => {
+  const snapshot = {start: 50, length: 25, search: {search: "Schlüssel"}, columns: [{search: {search: "F-"}}, {search: {search: "Firma"}}, {search: {search: ""}}]};
+  const state = serverFixture({snapshot});
+  assert.equal(state.instance.options.stateDuration, 0);
+  assert.deepEqual(state.inputs.map(input => input.value), ["F-", "Firma"]);
+  state.instance.options.stateSaveCallback({}, snapshot);
+  assert.equal(state.calls.length, 0);
+  state.flush();
+  await Promise.resolve();
+  assert.equal(state.calls[0].url, "/admin/invoices/table-state");
+  assert.equal(state.calls[0].options.headers["X-CSRFToken"], "csrf-token");
+  assert.deepEqual(JSON.parse(state.calls[0].options.body), {state: snapshot, version: "current"});
+  assert.equal(state.notice.hidden, true);
+});
+
+test("invoice table flushes pending state before leaving and reset cancels unsent changes", () => {
+  const leaving = serverFixture();
+  leaving.instance.options.stateSaveCallback({}, {start: 25});
+  leaving.events.pagehide();
+  assert.equal(leaving.calls.length, 1);
+  assert.equal(leaving.calls[0].options.keepalive, true);
+  const resetting = serverFixture();
+  resetting.instance.options.stateSaveCallback({}, {start: 25});
+  resetting.reset.listeners.click();
+  resetting.events.pagehide();
+  resetting.flush();
+  assert.equal(resetting.calls.length, 0);
+});
+
+test("failed preference saves show a German notice while table filtering remains usable", async () => {
+  const state = serverFixture({succeeds: false});
+  state.instance.options.stateSaveCallback({}, {start: 0});
+  state.flush();
+  await Promise.resolve();
+  assert.equal(state.notice.hidden, false);
+  assert.match(state.notice.textContent, /Tabellenfilter konnten nicht gespeichert/);
+  state.inputs[0].value = "F-123";
+  state.inputs[0].listeners.input();
+  assert.equal(state.instance.column(0).search(), "F-123");
+});

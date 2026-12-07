@@ -82,29 +82,8 @@
       <button class="btn btn-outline-primary">Arbeitsnachweis neu erzeugen</button>
     </form>
     {% endif %}
-    {% if item.erp_id %}
-    <form
-      method="post"
-      action="{{ url_for('admin.commission_sync', commission_id=item.id) }}"
-    >
-      <input
-        type="hidden"
-        name="csrf_token"
-        value="{{ csrf_token() }}"
-      >
-      <input type="hidden" name="return_to" value="{{ list_return_url }}">
-      <input
-        type="hidden"
-        name="next"
-        value="{{ request.full_path }}"
-      >
-      <button
-        class="btn btn-outline-primary"
-        type="submit"
-      >
-        Synchronisieren
-      </button>
-    </form>
+    {% if not item.deleted_at %}
+    <a class="btn btn-outline-primary" href="{{ url_for('admin.commission_create', duplicate_id=item.id) }}">Auftrag duplizieren</a>
     {% endif %}
 
     {% if wowiport_url %}

@@ -53,6 +53,11 @@
             margin: 0 0 2mm;
         }
 
+        .protocol-header { display: table; width: 100%; margin-bottom: 2mm; }
+        .protocol-heading { display: table-cell; vertical-align: top; }
+        .protocol-logo { display: table-cell; width: 42mm; text-align: right; vertical-align: top; }
+        .protocol-logo img { max-width: 40mm; max-height: 18mm; }
+
         .subtitle {
             color: #4b5563;
             font-size: 10.5pt;
@@ -250,7 +255,10 @@
 </head>
 
 <body>
-    <h1>Prüfprotokoll</h1>
+    <div class="protocol-header">
+        <div class="protocol-heading"><h1>Prüfprotokoll</h1></div>
+        {% if inspection_logo %}<div class="protocol-logo"><img src="{{ inspection_logo }}" alt="Logo des Buchwerks"></div>{% endif %}
+    </div>
 
     <div class="subtitle">
         {{ template_name }} · {{ group_name }}

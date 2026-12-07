@@ -75,7 +75,7 @@
   <span class="small text-muted">Gespiegelte Tickets aus Wowiport</span>
 </div>
 
-<form id="ticketFilters" method="get" action="{{ url_for('admin.tickets') }}" data-state-key="ticket-filters-{{ current_user.id }}" data-current-url="{{ ticket_list_url }}" class="d-flex flex-wrap align-items-center gap-1 mb-3">
+<form id="ticketFilters" method="get" action="{{ url_for('admin.tickets') }}" data-state-key="ticket-filters-{{ current_user.id }}" data-server-state="true" data-current-url="{{ ticket_list_url }}" class="d-flex flex-wrap align-items-center gap-1 mb-3">
   {% for filter_key, filter_label, filter_value, filter_choices in ticket_filters %}
   {% if filter_key == "owner" %}
   <details id="ticketOwnerFilter" class="ticket-owner-filter">

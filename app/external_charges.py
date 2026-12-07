@@ -1,5 +1,5 @@
 import re
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from hashlib import sha256
 from pathlib import Path
@@ -31,7 +31,7 @@ from .invoice_attachments import (
     validate_invoice_attachment,
 )
 from .invoice_document import resolve_invoice_document_path
-from .models import ExternalCharge, Invoice, InvoiceKind, User, WowiCompanyCode, utc_now
+from .models import ExternalCharge, Invoice, InvoiceKind, InvoiceRecipientType, User, WowiCompanyCode, utc_now
 from .settings import SettingKeys, settings
 from .tenant_billing import (
     agreement_company_code,
@@ -143,6 +143,39 @@ def new_charge(agreement, recipient):
     return invoice
 
 
+def save_free_recipient(invoice, values):
+    from .invoice_delivery import invoice_recipient_email
+
+    for field, maximum in (("name", 255), ("name_addition", 255), ("street", 255), ("postal_code", 20), ("town", 120)):
+        text = values.get("recipient_" + field, "").strip()
+        if len(text) > maximum or any(ord(character) < 32 for character in text):
+            raise ValueError("Die Empfängeranschrift ist zu lang oder enthält ungültige Zeichen.")
+        if field in {"name", "street", "postal_code", "town"} and not text:
+            raise ValueError("Bitte Firma beziehungsweise Empfänger, Straße, Postleitzahl und Ort vollständig angeben.")
+        setattr(invoice, "recipient_" + field, text or None)
+    country = values.get("recipient_country_code", "DE").strip().upper()
+    if not re.fullmatch(r"[A-Z]{2}", country):
+        raise ValueError("Bitte einen zweistelligen Ländercode angeben.")
+    invoice.recipient_country_code = country
+    email = values.get("recipient_email", "").strip()
+    invoice.recipient_email = invoice_recipient_email(email) if email else None
+    invoice.recipient_type = InvoiceRecipientType.BUSINESS.value
+
+
+def new_company_charge(company, values):
+    invoice = Invoice(
+        company_code=company, company_code_erp_id=company.erp_id, company_code_code=company.code,
+        created_by=current_user, responsible_user=current_user, invoice_kind=InvoiceKind.EXTERNAL_CHARGE.value,
+        document_type=InvoiceKind.EXTERNAL_CHARGE.value, external_charge=ExternalCharge(),
+    )
+    for field in ("seller_name", "seller_street", "seller_postal_code", "seller_town", "seller_country_code", "seller_email", "seller_phone", "seller_vat_id", "seller_iban", "seller_bic"):
+        setattr(invoice, field, getattr(company, field))
+    invoice.seller_name = company.seller_name or company.name
+    save_free_recipient(invoice, values)
+    db.session.add(invoice)
+    return invoice
+
+
 def charge_item(invoice_id, *, lock=False):
     invoice = db.get_or_404(Invoice, invoice_id, populate_existing=lock, with_for_update=lock)
     if not invoice.is_external_charge or invoice.external_charge is None:
@@ -168,6 +201,10 @@ def validate_charge(invoice):
 def create():
     from .object_directory import search_invoice_contracts
 
+    recipient_mode = request.values.get("recipient_mode", "tenant")
+    if recipient_mode not in {"tenant", "company"}:
+        abort(400)
+    company_choices = WowiCompanyCode.query.filter_by(active=True).order_by(WowiCompanyCode.code).all()
     search = request.args.get("q", "").strip()[:160]
     former = request.values.get("former_tenants") == "1"
     agreement_id = request.values.get("agreement_id", type=int)
@@ -176,15 +213,21 @@ def create():
     recipients = []
     results = []
     try:
-        if agreement_id:
+        if agreement_id and recipient_mode == "tenant":
             agreement = tenant_billing_agreement(agreement_id, allow_former=former)
             company = agreement_company_code(agreement)
             recipients = contract_recipients(WowiportService(), agreement_id)
         if request.method == "POST":
-            if agreement is None:
-                raise ValueError("Bitte einen Mietvertrag auswählen.")
-            recipient = choose_contract_recipient(recipients, request.form.get("person_id", type=int))
-            item = new_charge(agreement, recipient)
+            if recipient_mode == "company":
+                company = next((choice for choice in company_choices if choice.id == request.form.get("company_code_id", type=int)), None)
+                if company is None:
+                    raise ValueError("Bitte ein verfügbares ausstellendes Buchwerk auswählen.")
+                item = new_company_charge(company, request.form)
+            else:
+                if agreement is None:
+                    raise ValueError("Bitte einen Mietvertrag auswählen.")
+                recipient = choose_contract_recipient(recipients, request.form.get("person_id", type=int))
+                item = new_charge(agreement, recipient)
             db.session.flush()
             audit("external_charge.create", "invoice", item.id)
             db.session.commit()
@@ -197,7 +240,7 @@ def create():
         flash(str(exc), "danger")
     return render_template("admin/external_charge_create.html", search=search, former=former, results=results,
                            agreement=agreement, recipients=recipients,
-                           company=company)
+                           company=company, recipient_mode=recipient_mode, company_choices=company_choices, values=request.form.to_dict())
 
 
 @external_charges_bp.route("/admin/invoices/recharges/<int:invoice_id>", methods=["GET", "POST"])
@@ -239,6 +282,8 @@ def edit(invoice_id):
                 if not item.total_gross and source.gross_amount:
                     item.total_gross = source.gross_amount
             else:
+                if not item.tenant_billing_reference:
+                    save_free_recipient(item, request.form)
                 for field, maximum in (("supplier_name", 255), ("invoice_number", 160), ("purpose", 4000)):
                     value = request.form.get(field, "").strip()
                     if len(value) > maximum:
@@ -260,6 +305,13 @@ def edit(invoice_id):
                     previous_path = resolve_invoice_document_path(item.document_filename) if item.document_filename else None
                     new_path = store_source(item, upload.stream.read(MAX_INVOICE_ATTACHMENT_BYTES + 1), upload.filename)
                 if action == "ready":
+                    if not item.tenant_billing_reference:
+                        from .invoice_correspondence import letter_date
+                        from .invoice_payments import freeze_invoice_payment_information
+
+                        days = item.company_code.invoice_payment_terms_days
+                        item.due_date = letter_date() + timedelta(days=14 if days is None else days)
+                        freeze_invoice_payment_information(item)
                     validate_charge(item)
                     item.status = "finalized"
                     item.finalized_at = utc_now()

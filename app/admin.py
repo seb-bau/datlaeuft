@@ -1571,6 +1571,12 @@ def company_code_invoicing(
 
     if request.method == "POST":
         try:
+            logo_upload = request.files.get("inspection_logo")
+            logo_data = None
+            if logo_upload is not None and logo_upload.filename:
+                from .map_points import normalized_logo
+
+                logo_data = normalized_logo(logo_upload)
             cover_upload = request.files.get("cover_letter_stationery")
             own_cover = bool(cover_upload is not None and cover_upload.filename) or (
                 bool(item.cover_letter_stationery_filename) and "remove_cover_letter_stationery" not in request.form
@@ -1609,6 +1615,14 @@ def company_code_invoicing(
             cover_stationery = request.files.get("cover_letter_stationery")
             if cover_stationery is not None and cover_stationery.filename:
                 store_company_code_stationery(item, cover_stationery, attribute="cover_letter_stationery_filename")
+
+            if "remove_inspection_logo" in request.form:
+                item.inspection_logo_data = item.inspection_logo_version = None
+            if logo_data is not None:
+                from hashlib import sha256
+
+                item.inspection_logo_data = logo_data
+                item.inspection_logo_version = sha256(logo_data).hexdigest()
 
             audit(
                 "company_code.invoicing.update",
@@ -1650,6 +1664,20 @@ def company_code_invoicing(
         issuer_choices=issuer_choices,
         stationery_layouts=form_layout_values(item),
     )
+
+
+@admin_bp.get("/admin/company-codes/<int:item_id>/inspection-logo/<version>")
+@admin_required
+def company_code_inspection_logo(item_id, version):
+    from io import BytesIO
+
+    item = db.get_or_404(WowiCompanyCode, item_id)
+    if not item.inspection_logo_data or item.inspection_logo_version != version:
+        abort(404)
+    response = send_file(BytesIO(item.inspection_logo_data), mimetype="image/png")
+    response.headers["Cache-Control"] = "private, max-age=86400"
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    return response
 
 
 @admin_bp.post("/admin/company-codes/<int:item_id>/invoicing/preview/<kind>")
@@ -2456,17 +2484,6 @@ def ticket_assignment_rule_save() -> Any:
             raise ValueError(
                 "Die Leistungsposition gehört nicht "
                 "zum ausgewählten Gewerk."
-            )
-
-        if (
-                target_user is not None
-                and effective_craft_activity is not None
-                and effective_craft_activity
-                not in target_user.craft_activities
-        ):
-            raise ValueError(
-                "Der ausgewählte Handwerker ist dem "
-                "ausgewählten Gewerk nicht zugeordnet."
             )
 
         if rule_id is None:
@@ -4485,7 +4502,10 @@ def ticket_filter_options(query: Any) -> dict[str, dict[str, str]]:
 @admin_bp.get("/admin/tickets")
 @foreman_required
 def tickets() -> Any:
-    search_text = request.args.get(
+    from .list_preferences import list_filter_args, save_list_filters
+
+    filter_args = list_filter_args("tickets", ("owner", "state", "priority", "department", "ai_state", "q"))
+    search_text = filter_args.get(
         "q",
         "",
     ).strip()
@@ -4519,7 +4539,7 @@ def tickets() -> Any:
         "ai_state": "all",
     }
     selected_filters = {
-        key: request.args.get(key, default).strip()
+        key: filter_args.get(key, default).strip()
         for key, default in defaults.items()
     }
 
@@ -4529,7 +4549,7 @@ def tickets() -> Any:
 
     selected_owners = list(dict.fromkeys(
         value.strip()
-        for value in request.args.getlist("owner")
+        for value in filter_args.getlist("owner")
         if value.strip() in filter_options["owner"]
     )) or ["mine"]
     if "all" in selected_owners:
@@ -4604,6 +4624,7 @@ def tickets() -> Any:
     if pagination.page > max(pagination.pages, 1):
         pagination = ordered_query.paginate(page=max(pagination.pages, 1), per_page=50, error_out=False)
     pagination_filters = {**selected_filters, "owner": selected_owners, "q": search_text}
+    save_list_filters("tickets", pagination_filters)
     ticket_list_url = url_for("admin.tickets", page=pagination.page, **pagination_filters)
 
     openai_configured = bool(
@@ -5019,7 +5040,10 @@ def commission_create() -> Any:
         )
     )
 
-    source_commission_id = request.form.get("source_commission_id", type=int) if request.method == "POST" else request.args.get("reissue_id", type=int)
+    duplicate_commission = request.form.get("source_mode") == "duplicate" if request.method == "POST" else "duplicate_id" in request.args
+    source_commission_id = request.form.get("source_commission_id", type=int) if request.method == "POST" else request.args.get("duplicate_id" if duplicate_commission else "reissue_id", type=int)
+    if duplicate_commission and (source_commission_id is None or request.args.get("reissue_id")):
+        abort(400)
 
     if sum(value is not None for value in (source_ticket_id, source_offer_id, source_commission_id)) > 1:
         flash(
@@ -5032,7 +5056,12 @@ def commission_create() -> Any:
 
     if source_commission_id is not None:
         try:
-            source_commission = review_commission(source_commission_id, current_user, lock=request.method == "POST")
+            if duplicate_commission:
+                source_commission = db.get_or_404(Commission, source_commission_id, with_for_update=request.method == "POST", populate_existing=request.method == "POST")
+                if source_commission.deleted_at is not None:
+                    abort(404)
+            else:
+                source_commission = review_commission(source_commission_id, current_user, lock=request.method == "POST")
         except ValueError as exc:
             db.session.rollback()
             flash(str(exc), "danger")
@@ -5040,6 +5069,8 @@ def commission_create() -> Any:
         if request.method == "GET":
             draft = commission_reissue_data(source_commission)
             form_values, position_rows = draft["form_values"], draft["position_rows"] or [{}]
+            if duplicate_commission:
+                form_values["crafts_process_id"] = ""
             if form_values["object_id"]:
                 try:
                     selected_object = get_commission_object_choice(form_values["object_type"], form_values["object_id"])
@@ -5516,6 +5547,9 @@ def commission_create() -> Any:
             if source_offer is not None:
                 form_data["contact_person"] = None
 
+            if duplicate_commission:
+                form_data["crafts_process_id"] = None
+
             commission = create_pending_commission(
                 data=form_data,
                 created_by_user=current_user,
@@ -5533,7 +5567,10 @@ def commission_create() -> Any:
                     partial(save_web_commission_photo, stored_paths=stored_file_paths),
                     partial(save_web_commission_upload, stored_paths=stored_file_paths, as_attachment=True),
                 )
-                resolve_commission_review(source_commission, current_user, replacement=commission)
+                if duplicate_commission:
+                    audit("commission.duplicate", "commission", commission.id, {"source_commission_id": source_commission.id})
+                else:
+                    resolve_commission_review(source_commission, current_user, replacement=commission)
 
             if source_ticket is not None:
                 store_selected_ticket_attachments(
@@ -5634,7 +5671,7 @@ def commission_create() -> Any:
             stored_file_paths.clear()
 
             if source_commission is not None:
-                flash("Der neue Auftrag wurde erfasst. Die Prüfung des ursprünglichen Auftrags ist abgeschlossen.", "success")
+                flash("Der Auftrag wurde als neuer Auftrag dupliziert." if duplicate_commission else "Der neue Auftrag wurde erfasst. Die Prüfung des ursprünglichen Auftrags ist abgeschlossen.", "success")
                 return redirect(url_for("admin.commission_detail", commission_id=commission.id))
 
             if source_offer is not None:
@@ -5728,6 +5765,7 @@ def commission_create() -> Any:
         external_craftsmen=external_craftsmen,
         source_offer=source_offer,
         source_commission=source_commission,
+        duplicate_commission=duplicate_commission,
         notify_tenants_default=settings.get(
             SettingKeys.COMMISSION_NOTIFY_TENANTS_DEFAULT
         ),
@@ -7296,19 +7334,23 @@ def offer_agreement(
 @admin_bp.get("/admin/invoices")
 @invoice_required
 def invoices() -> Any:
+    from .list_preferences import list_filter_args, save_list_filters, saved_list_preferences
+
     status_labels = {
         "active": "Offene Rechnungen", "draft": "Entwurf", "finalized": "Rechnung erstellt",
         "sent": "Versendet", "canceled": "Storniert",
     }
-    creator_filter = request.args.get("creator", "all").strip()
-    responsible_filter = request.args.get("responsible", "mine").strip()
-    status_filter = request.args.get("status", "active").strip()
+    filter_args = list_filter_args("invoices", ("creator", "responsible", "status"))
+    creator_filter = filter_args.get("creator", "all").strip()
+    responsible_filter = filter_args.get("responsible", "mine").strip()
+    status_filter = filter_args.get("status", "active").strip()
     if creator_filter not in {"all", "mine"} and not (creator_filter.isdecimal() and len(creator_filter) <= 18):
         creator_filter = "all"
     if responsible_filter not in {"all", "mine"} and not (responsible_filter.isdecimal() and len(responsible_filter) <= 18):
         responsible_filter = "mine"
     if status_filter not in {"all", *status_labels}:
         status_filter = "active"
+    save_list_filters("invoices", {"creator": creator_filter, "responsible": responsible_filter, "status": status_filter})
     query = Invoice.query.options(
         selectinload(Invoice.created_by), selectinload(Invoice.responsible_user),
         selectinload(Invoice.commission_links),
@@ -7332,10 +7374,18 @@ def invoices() -> Any:
     creator_choices = User.query.join(Invoice, Invoice.created_by_user_id == User.id).distinct().order_by(User.display_name, User.id).all()
     responsible_choices = User.query.join(Invoice, Invoice.responsible_user_id == User.id).distinct().order_by(User.display_name, User.id).all()
     return render_template(
-        "admin/invoices.html", items=query.order_by(Invoice.created_at.desc(), Invoice.id.desc()).all(),
+        "admin/invoices.html", table_state=saved_list_preferences("invoices").get("table"), table_version=saved_list_preferences("invoices").get("table_version", ""), items=query.order_by(Invoice.created_at.desc(), Invoice.id.desc()).all(),
         status_labels=status_labels, creator_filter=creator_filter, responsible_filter=responsible_filter,
         status_filter=status_filter, creator_choices=creator_choices, responsible_choices=responsible_choices,
     )
+
+
+@admin_bp.post("/admin/invoices/table-state")
+@invoice_required
+def invoice_table_state():
+    from .list_preferences import table_state_response
+
+    return table_state_response("invoices")
 
 
 @admin_bp.post("/admin/invoices/<int:invoice_id>/responsibility")
@@ -7432,6 +7482,8 @@ def invoice_complete(invoice_id: int):
     if saving:
         try:
             if request.form.get("action") == "skip":
+                if item.is_external_charge:
+                    raise ValueError("Bitte erstellen Sie für die Weiterbelastung ein Anschreiben.")
                 if item.cover_letter_title is not None:
                     raise ValueError("Das gespeicherte Anschreiben ist Teil des Versands.")
             else:
@@ -9332,6 +9384,7 @@ def commission_detail(
         "commission.reject": "Auftrag vom Handwerker abgelehnt",
         "commission.review.acknowledged": "Prüfauftrag zur Kenntnis genommen",
         "commission.review.reissued": "Auftrag neu erteilt",
+        "commission.duplicate": "Auftrag dupliziert",
         "commission.create.web": "Auftrag im Web erfasst",
         "commission.create.ios": "Auftrag in der App erfasst",
         "commission.approval.requested": "Auftrag zur Freigabe vorgelegt",
