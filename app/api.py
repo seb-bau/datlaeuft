@@ -20,6 +20,7 @@ from .media_sync import MEDIA_SOURCE
 from uuid import uuid4
 
 from .audit import audit
+from .commission_priority import set_manual_commission_priority
 from .auth import resolve_microsoft_user, validate_microsoft_id_token
 from .extensions import db
 from .models import (
@@ -1227,6 +1228,19 @@ def commission_contacts(commission_id: int) -> Any:
         return jsonify({"message": "Die Mieterkontakte konnten nicht geladen werden."}), 503
 
     return jsonify({"contact_items": contact_items}), 200
+
+
+@api_bp.post("/commissions/<int:commission_id>/priority")
+@jwt_required()
+def lower_commission_priority(commission_id: int) -> Any:
+    user = current_api_user()
+    commission = editable_commission(commission_id, user)
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or data.get("priority") != "normal":
+        return jsonify(message="In der App kann nur die hohe Priorität entfernt werden."), 400
+    set_manual_commission_priority(commission, "normal", source="mobile")
+    commit_mobile_changes()
+    return jsonify(item=serialize_commission(commission, include_details=True, viewer=user))
 
 
 @api_bp.post("/commissions/<int:commission_id>/start")
@@ -4279,6 +4293,9 @@ def history_title(
         entry: AuditLog,
 ) -> str:
     titles = {
+        "commission.priority.mobile": "Hohe Priorität entfernt",
+        "commission.priority.web": "Priorität im Backend geändert",
+        "commission.priority.wowiport": "Priorität aus Wowiport übernommen",
         "commission.create.web": "Auftrag im Web erfasst",
         "commission.create.ios": "Auftrag in der App erfasst",
         "commission.start": "Auftrag angenommen",
@@ -4310,6 +4327,9 @@ def history_detail(
 ) -> str | None:
     metadata = entry.metadata_json or {}
     action = entry.action
+
+    if action.startswith("commission.priority."):
+        return "Priorität: Hoch" if metadata.get("priority") == "high" else "Priorität: Normal"
 
     if action == "commission.complete":
         completed = bool(

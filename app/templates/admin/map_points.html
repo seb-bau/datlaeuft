@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Kartenpunkte{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-4">
+  <h1 class="h3 mb-0">Kartenpunkte</h1>
+  <a class="btn btn-primary" href="{{ url_for('map_points_admin.edit') }}">Kartenpunkt erstellen</a>
+</div>
+<p>Aktive Kartenpunkte erscheinen unabhängig von Auftrags- und Prüfungsfiltern auf der Übersichtskarte der App.</p>
+<div class="table-responsive">
+  <table class="table align-middle">
+    <thead><tr><th>Logo</th><th>Bezeichnung</th><th>Koordinaten</th><th>Status</th><th>Aktionen</th></tr></thead>
+    <tbody>
+      {% for item in items %}
+      <tr>
+        <td>{% if item.logo_version %}<img src="{{ url_for('map_points_admin.admin_logo', point_id=item.id, version=item.logo_version) }}" width="44" height="44" style="object-fit:contain" alt="Logo: {{ item.title }}">{% else %}<i class="bi bi-geo-alt" aria-hidden="true"></i>{% endif %}</td>
+        <td>{{ item.title }}</td>
+        <td>{{ item.latitude }}, {{ item.longitude }}</td>
+        <td>{{ 'Aktiv' if item.active else 'Ausgeblendet' }}</td>
+        <td>
+          <div class="d-flex flex-wrap gap-2">
+            <a class="btn btn-sm btn-outline-primary" href="{{ url_for('map_points_admin.edit', point_id=item.id) }}">Bearbeiten</a>
+            <form method="post" action="{{ url_for('map_points_admin.delete', point_id=item.id) }}" onsubmit="return confirm('Diesen Kartenpunkt löschen?')">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button>
+            </form>
+          </div>
+        </td>
+      </tr>
+      {% else %}
+      <tr><td colspan="5">Noch keine Kartenpunkte vorhanden.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% endblock %}

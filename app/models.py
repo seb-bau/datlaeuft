@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 from flask_login import UserMixin
 from sqlalchemy import UniqueConstraint, false, true
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
-from sqlalchemy.dialects.mysql import LONGTEXT
+from sqlalchemy.dialects.mysql import LONGTEXT, MEDIUMBLOB
 from werkzeug.security import check_password_hash, generate_password_hash
 from decimal import Decimal
 
@@ -7923,6 +7923,24 @@ class MobileSyncDelivery(db.Model):
     error: Mapped[str | None] = mapped_column(db.Text)
     available_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False, index=True)
     created_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+
+
+class MapPoint(db.Model):
+    __tablename__ = "map_point"
+    __table_args__ = (
+        db.CheckConstraint("latitude >= -90 AND latitude <= 90", name="ck_map_point_latitude"),
+        db.CheckConstraint("longitude >= -180 AND longitude <= 180", name="ck_map_point_longitude"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    title: Mapped[str] = mapped_column(db.String(200), nullable=False)
+    description: Mapped[str | None] = mapped_column(db.Text)
+    latitude: Mapped[float] = mapped_column(db.Float, nullable=False)
+    longitude: Mapped[float] = mapped_column(db.Float, nullable=False)
+    active: Mapped[bool] = mapped_column(default=True, nullable=False)
+    logo_data: Mapped[bytes | None] = mapped_column(db.LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb"))
+    logo_version: Mapped[str | None] = mapped_column(db.String(64))
+    updated_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
 
 
 class TicketAiJob(db.Model):

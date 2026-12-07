@@ -85,6 +85,7 @@
     or request.path.startswith('/admin/invoice-billing-rules')
     or request.path.startswith('/admin/offer-settings')
     or request.path.startswith('/admin/settings')
+    or request.path.startswith('/admin/map-points')
     or is_document_templates_section
     or request.path.startswith('/admin/sync-health')
     or request.path.startswith('/admin/dms')
@@ -590,6 +591,13 @@
                 <div class="sidebar-subnav-label">
                   System
                 </div>
+
+                {{ sidebar_link(
+                  'map_points_admin.index',
+                  'Kartenpunkte',
+                  'geo-alt',
+                  request.path.startswith('/admin/map-points')
+                ) }}
 
                 {{ sidebar_link(
                   'admin.settings_page',
