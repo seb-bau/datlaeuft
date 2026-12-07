@@ -87,7 +87,7 @@ def sync_all_ticket_mirrors(
 ) -> dict[str, int]:
     wowiport = service or WowiportService()
     rows = wowiport.get_ticket_rows(
-        include_comments=False
+        include_comments=True
     )
     result = {
         "seen": 0,
@@ -744,12 +744,9 @@ def resolve_assignment_rule(
 
 
 def mark_ticket_analyses_stale() -> int:
-    from .ticket_ai_service import enqueue_ticket_ai
-
     tickets = TicketMirror.query.filter_by(ai_state=TicketAiState.READY.value).all()
     for ticket in tickets:
         ticket.ai_state = TicketAiState.STALE.value
-        enqueue_ticket_ai(ticket)
     return len(tickets)
 
 
