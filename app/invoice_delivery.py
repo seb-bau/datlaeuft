@@ -394,6 +394,8 @@ def delivery_download_response(content, mimetype, filename):
 
 def completion_package(invoice, original):
     validate_invoice_payment_policy(invoice)
+    if invoice.is_external_charge and not invoice.tenant_billing_reference and invoice.cover_letter_title is None:
+        raise ValueError("Bitte erstellen Sie zuerst das Anschreiben zur Weiterbelastung.")
     if not invoice.tenant_billing_reference or invoice.invoice_kind == InvoiceKind.CANCELLATION.value:
         from .invoice_correspondence import prepend_cover_letter
 
@@ -480,7 +482,7 @@ def delivery_complete(invoice_id):
     if not downloading:
         if invoice.completed_at:
             return redirect(invoice_url)
-        if completing_tenant_charge and not invoice.tenant_charge_letter:
+        if (completing_tenant_charge and not invoice.tenant_charge_letter) or (invoice.is_external_charge and not invoice.tenant_billing_reference and invoice.cover_letter_title is None):
             return redirect(letter_url)
         return render_template(
             "admin/invoice_completion_delivery.html", item=invoice, letter_url=letter_url,

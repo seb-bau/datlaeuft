@@ -2,7 +2,7 @@
 {% block title %}Weiterbelastung {{ item.reference_number or item.id }}{% endblock %}
 {% block content %}
 <div class="d-flex justify-content-between gap-3 mb-3">
-  <div><h1 class="h3">Weiterbelastung {{ item.reference_number or ('Entwurf ' ~ item.id) }}</h1><p class="text-muted">{{ item.recipient_name }} · Mietvertrag {{ item.billing_contract_number }} · Absender {{ item.company_code.seller_name or item.company_code.name }}</p></div>
+  <div><h1 class="h3">Weiterbelastung {{ item.reference_number or ('Entwurf ' ~ item.id) }}</h1><p class="text-muted">{{ item.recipient_name }} · {{ ('Mietvertrag ' ~ item.billing_contract_number) if item.billing_contract_number else 'Freier Empfänger' }} · Absender {{ item.company_code.seller_name or item.company_code.name }}</p></div>
   <a href="{{ url_for('admin.invoices') }}" class="btn btn-outline-secondary align-self-start">Zur Übersicht</a>
 </div>
 {% include 'admin/_invoice_responsibility.html' %}
@@ -20,13 +20,14 @@
 {% endif %}
 <form method="post" enctype="multipart/form-data" class="card mb-3"><div class="card-body row g-3">
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ source.revision }}">
+  {% if not item.tenant_billing_reference %}{% set recipient_item = item %}{% include 'admin/_external_charge_recipient.html' %}{% endif %}
   {% for field, label, maximum in [('supplier_name', 'Rechnungssteller', 255), ('invoice_number', 'Fremdrechnungsnummer', 160)] %}
   <div class="col-md-6"><label class="form-label" for="{{ field }}">{{ label }}</label><input class="form-control" id="{{ field }}" name="{{ field }}" value="{{ values.get(field, source[field] or '') }}" maxlength="{{ maximum }}"></div>
   {% endfor %}
   {% for field, label, saved in [('invoice_date', 'Rechnungsdatum', item.invoice_date), ('service_date', 'Leistungsdatum (optional)', source.service_date)] %}
   <div class="col-md-6"><label class="form-label" for="{{ field }}">{{ label }}</label><input class="form-control" type="date" id="{{ field }}" name="{{ field }}" value="{{ values.get(field, saved.isoformat() if saved else '') }}"></div>
   {% endfor %}
-  {% for field, label, saved in [('gross_amount', 'Gesamtbetrag der Fremdrechnung (EUR)', source.gross_amount), ('charge_amount', 'Davon an diesen Mieter weiterbelasten (EUR)', item.total_gross)] %}
+  {% for field, label, saved in [('gross_amount', 'Gesamtbetrag der Fremdrechnung (EUR)', source.gross_amount), ('charge_amount', 'Davon an diesen Empfänger weiterbelasten (EUR)', item.total_gross)] %}
   <div class="col-md-6"><label class="form-label" for="{{ field }}">{{ label }}</label><input class="form-control" inputmode="decimal" id="{{ field }}" name="{{ field }}" value="{{ values.get(field, (saved|string|replace('.', ',')) if saved else '') }}" maxlength="30"></div>
   {% endfor %}
   <div class="col-12"><label class="form-label" for="purpose">Anlass der Belastung</label><textarea class="form-control" id="purpose" name="purpose" maxlength="4000" rows="3">{{ values.get('purpose', source.purpose or '') }}</textarea></div>
@@ -42,6 +43,7 @@
   <p>Originalbetrag {{ '%.2f'|format(source.gross_amount)|replace('.', ',') }} EUR · <strong>Belastungsbetrag {{ '%.2f'|format(item.total_gross)|replace('.', ',') }} EUR</strong></p>
   <p class="text-break">{{ source.purpose }}</p>
   {% if item.status == 'finalized' and not item.completed_at %}<a class="btn btn-primary" href="{{ url_for('admin.invoice_complete', invoice_id=item.id) }}">Anschreiben erstellen und versenden</a>{% endif %}
+  {% if item.cover_letter_title %}<a class="btn btn-outline-primary" href="{{ url_for('admin.invoice_correspondence', invoice_id=item.id) }}" target="_blank" rel="noopener">PDF mit Anschreiben anzeigen</a>{% endif %}
   {% if item.tenant_charge_letter %}<a class="btn btn-outline-primary" href="{{ url_for('admin.invoice_tenant_charge_document', invoice_id=item.id) }}" target="_blank" rel="noopener">PDF mit Anschreiben anzeigen</a>{% endif %}
   {% if invoice_dms_url %}<a class="btn btn-outline-secondary" href="{{ invoice_dms_url }}" target="_blank" rel="noopener">Versanddokument im DMS</a>{% endif %}
   {% if dms_dispatch %}<p class="mt-3 mb-0">DMS-Übergabe: {{ 'Archiviert' if dms_dispatch.status == 'archived' else 'Ausstehend' }}{% if dms_dispatch.error %} · {{ dms_dispatch.error }}{% endif %}</p>{% endif %}

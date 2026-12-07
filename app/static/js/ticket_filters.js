@@ -9,7 +9,7 @@ document.addEventListener("DOMContentLoaded", () => {
     let composing = false;
     const searchFocusKey = "ticketSearchFocus";
 
-    if (form.dataset?.stateKey && form.dataset.currentUrl) {
+    if (!form.dataset?.serverState && form.dataset?.stateKey && form.dataset.currentUrl) {
         try {
             const current = new URL(window.location.href);
             const canonical = new URL(form.dataset.currentUrl, current);

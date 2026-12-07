@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% block title %}{{ 'Auftrag neu erteilen' if source_commission else 'Auftrag erfassen' }}{% endblock %}
+{% block title %}{{ 'Auftrag duplizieren' if duplicate_commission else 'Auftrag neu erteilen' if source_commission else 'Auftrag erfassen' }}{% endblock %}
 {% block head %}
 <style>
   .commission-object-child { padding-inline-start: 1.75rem; font-size: .95em; }
@@ -21,7 +21,9 @@
 >
   <div>
     <h1 class="h3 mb-1">
-      {% if source_commission %}
+      {% if duplicate_commission %}
+        Auftrag duplizieren
+      {% elif source_commission %}
         Auftrag neu erteilen
       {% elif source_offer %}
         Auftrag vorbereiten
@@ -40,7 +42,7 @@
 
   <a
     class="btn btn-outline-secondary"
-    href="{% if source_commission %}{{ url_for('admin.commission_reviews') }}{% elif source_offer %}{{ url_for('admin.offer_edit', offer_id=source_offer.id) }}{% elif source_ticket %}{{ ticket_list_url }}{% else %}{{ url_for('admin.commissions') }}{% endif %}"
+    href="{% if duplicate_commission %}{{ url_for('admin.commission_detail', commission_id=source_commission.id) }}{% elif source_commission %}{{ url_for('admin.commission_reviews') }}{% elif source_offer %}{{ url_for('admin.offer_edit', offer_id=source_offer.id) }}{% elif source_ticket %}{{ ticket_list_url }}{% else %}{{ url_for('admin.commissions') }}{% endif %}"
   >
     Zurück
   </a>
@@ -48,9 +50,10 @@
 
 {% if source_commission %}
 <div class="alert alert-primary">
-  <div class="fw-semibold">Neuvergabe zu Auftrag {{ source_commission.erp_idnum or source_commission.code or source_commission.id }}</div>
+  <div class="fw-semibold">{{ 'Kopie von' if duplicate_commission else 'Neuvergabe zu' }} Auftrag {{ source_commission.erp_idnum or source_commission.code or source_commission.id }}</div>
   <div>{{ source_commission.completion_reason or '' }}</div>
-  <div class="mt-2">Die Auftragsdaten wurden übernommen. Bitte die Angaben prüfen und bei Bedarf den Handwerker wechseln. Aktive Fotos und Dateien werden beim Speichern kopiert. Erst dann ist die Prüfung des ursprünglichen Auftrags abgeschlossen.</div>
+  {% if duplicate_commission %}<div class="mt-2">Die Auftragsdaten wurden als Vorlage übernommen. Bitte vor dem Speichern prüfen. Aktive Fotos und Dateien werden kopiert. Der ursprüngliche Auftrag behält seinen Bearbeitungsstand.</div>{% else %}
+  <div class="mt-2">Die Auftragsdaten wurden übernommen. Bitte die Angaben prüfen und bei Bedarf den Handwerker wechseln. Aktive Fotos und Dateien werden beim Speichern kopiert. Erst dann ist die Prüfung des ursprünglichen Auftrags abgeschlossen.</div>{% endif %}
 </div>
 {% endif %}
 
@@ -116,8 +119,8 @@
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="next" value="{{ ticket_list_url }}">
     <button class="btn btn-outline-primary" type="submit"
-            onclick="return confirm('KI-Vorschläge und ungespeicherte Formulareingaben verwerfen und neu erstellen?')">
-      KI-Vorschläge verwerfen und neu erstellen
+            onclick="return confirm('KI-Vorschläge für dieses Ticket und ungespeicherte Formulareingaben verwerfen und neu erstellen?')">
+      KI-Vorschläge für dieses Ticket neu berechnen
     </button>
   </form>
 </div>
@@ -185,6 +188,7 @@
   >
   {% if source_commission %}
   <input type="hidden" name="source_commission_id" value="{{ source_commission.id }}">
+  <input type="hidden" name="source_mode" value="{{ 'duplicate' if duplicate_commission else 'reissue' }}">
   <input type="hidden" name="crafts_process_id" value="{{ form_values.get('crafts_process_id', '') }}">
   <input type="hidden" name="creditor_id" value="{{ form_values.get('creditor_id', '') }}">
   {% endif %}
@@ -848,7 +852,7 @@
       {% if source_offer %}
         Auftrag anlegen
       {% else %}
-        {{ 'Auftrag neu erteilen' if source_commission else 'Auftrag erfassen' }}
+        {{ 'Duplikat als neuen Auftrag erfassen' if duplicate_commission else 'Auftrag neu erteilen' if source_commission else 'Auftrag erfassen' }}
       {% endif %}
     </button>
   </div>

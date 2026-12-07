@@ -141,7 +141,7 @@ def invoice_payment_context(invoice, complete=False):
         return {"payment_terms_text": ""}
     value = normalize_payment_information(invoice_payment_information(invoice), complete=complete)
     display_iban = masked_payment_iban(value["iban"]) if value["method"] == "sepa_debit" else value["iban"]
-    number = invoice.invoice_number or "Entwurf"
+    number = getattr(invoice, "reference_number", None) or invoice.invoice_number or "Entwurf"
     due = invoice.due_date.strftime("%d.%m.%Y") if invoice.due_date else "vereinbarten Fälligkeitstermin"
     definition = SettingKeys.INVOICE_SEPA_PAYMENT_TEXT if value["method"] == "sepa_debit" else SettingKeys.INVOICE_TRANSFER_PAYMENT_TEXT
     template = settings.get(definition)

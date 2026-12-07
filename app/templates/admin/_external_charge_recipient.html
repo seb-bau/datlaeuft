@@ -1,0 +1,6 @@
+{% for field, label, maximum in [('name', 'Firma / Empfänger', 255), ('name_addition', 'Adresszusatz (optional)', 255), ('street', 'Straße und Hausnummer', 255), ('postal_code', 'Postleitzahl', 20), ('town', 'Ort', 120), ('country_code', 'Ländercode', 2), ('email', 'E-Mail-Adresse (optional)', 255)] %}
+<div class="col-md-6">
+  <label class="form-label" for="recipient_{{ field }}">{{ label }}</label>
+  <input class="form-control" id="recipient_{{ field }}" name="recipient_{{ field }}" type="{{ 'email' if field == 'email' else 'text' }}" maxlength="{{ maximum }}" value="{{ values.get('recipient_' ~ field, recipient_item['recipient_' ~ field] if recipient_item and recipient_item['recipient_' ~ field] else 'DE' if field == 'country_code' else '') }}" {% if field in ('name', 'street', 'postal_code', 'town', 'country_code') %}required{% endif %}>
+</div>
+{% endfor %}

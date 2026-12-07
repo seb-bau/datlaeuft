@@ -12,7 +12,7 @@ from pypdf import PdfReader, PdfWriter
 from weasyprint import HTML, default_url_fetcher
 
 from .document_previews import address_lines, invoice_preview_context, render_document_preview
-from .invoice_document import InvoiceDocumentError, _apply_stationery, _stationery_path, resolve_invoice_document_path
+from .invoice_document import InvoiceDocumentError, _format_date, _format_money, _apply_stationery, _stationery_path, resolve_invoice_document_path
 from .models import utc_now
 from .pdf_sections import add_duplex_separator
 from .invoice_cover_letter_layout import render_cover_letter_html
@@ -28,6 +28,17 @@ def letter_date():
 
 
 def cover_letter_values(invoice):
+    if invoice.is_external_charge and not invoice.tenant_billing_reference:
+        purpose = str(invoice.external_charge.purpose or "").replace("{", "{{").replace("}", "}}")
+        return {
+            "title": invoice.cover_letter_title if invoice.cover_letter_title is not None else "Weiterbelastung zur Rechnung {invoice_number}",
+            "text": invoice.cover_letter_text if invoice.cover_letter_text is not None else (
+                "Guten Tag {recipient_name},\n\n" + purpose + "\n\n"
+                "Die Kosten der beigefügten Fremdrechnung {invoice_number} belasten wir Ihnen mit {amount} {currency} weiter.\n\n"
+                "{payment_terms}\n\nMit freundlichen Grüßen\n{sig}"
+            ),
+            "saved": invoice.cover_letter_title is not None,
+        }
     return {
         "title": invoice.cover_letter_title if invoice.cover_letter_title is not None else settings.get(SettingKeys.INVOICE_COVER_LETTER_TITLE),
         "text": invoice.cover_letter_text if invoice.cover_letter_text is not None else settings.get(SettingKeys.INVOICE_COVER_LETTER_TEXT),
@@ -38,7 +49,15 @@ def cover_letter_values(invoice):
 def cover_letter_context(invoice, title, text, *, preview=None):
     title = validate_cover_letter_text(title, title=True)
     text = validate_cover_letter_text(text)
-    values = invoice_preview_context(invoice)
+    if invoice.is_external_charge:
+        from .invoice_payments import invoice_payment_context
+
+        values = {"invoice_date_formatted": _format_date(invoice.invoice_date),
+                  "due_date_formatted": _format_date(invoice.due_date),
+                  "total_gross_formatted": _format_money(invoice.total_gross),
+                  **invoice_payment_context(invoice)}
+    else:
+        values = invoice_preview_context(invoice)
     creator = invoice.created_by
     contact = {
         "name": creator.display_name if creator else "",
@@ -46,11 +65,11 @@ def cover_letter_context(invoice, title, text, *, preview=None):
         "phone": (creator.phone if creator else None) or invoice.seller_phone or invoice.company_code.seller_phone or "",
     }
     fields = {
-        "invoice_number": invoice.invoice_number or f"Entwurf {invoice.id}",
+        "invoice_number": invoice.reference_number or f"Entwurf {invoice.id}",
         "invoice_date": values["invoice_date_formatted"],
         "contract_number": invoice.billing_contract_number or "",
         "recipient_name": invoice.recipient_name or "",
-        "amount": values["total_gross_formatted"], "currency": invoice.currency_code or "EUR",
+        "amount": _format_money(invoice.total_gross) if invoice.is_external_charge else values["total_gross_formatted"], "currency": invoice.currency_code or "EUR",
         "due_date": values["due_date_formatted"], "payment_terms": values["payment_terms_text"],
         "seller_name": invoice.seller_name or invoice.company_code.seller_name or invoice.company_code.name or "",
         "caseworker_name": contact["name"], "caseworker_email": contact["email"], "caseworker_phone": contact["phone"],

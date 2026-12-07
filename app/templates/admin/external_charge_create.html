@@ -2,6 +2,23 @@
 {% block title %}Weiterbelastung erfassen{% endblock %}
 {% block content %}
 <h1 class="h3">Weiterbelastung erfassen</h1>
+<nav class="nav nav-pills mb-3" aria-label="Art des Empfängers">
+  <a class="nav-link {{ 'active' if recipient_mode == 'tenant' else '' }}" href="{{ url_for('external_charges.create') }}">Mieter</a>
+  <a class="nav-link {{ 'active' if recipient_mode == 'company' else '' }}" href="{{ url_for('external_charges.create', recipient_mode='company') }}">Firma / freier Empfänger</a>
+</nav>
+{% if recipient_mode == 'company' %}
+<p class="text-muted">Geben Sie die Firma beziehungsweise den Empfänger frei ein und wählen Sie das ausstellende Buchwerk. Für die Überweisung wird dessen Bankverbindung verwendet.</p>
+<form method="post" class="card mb-3"><div class="card-body row g-3">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="recipient_mode" value="company">
+  <div class="col-12"><label class="form-label" for="chargeCompany">Ausstellendes Buchwerk</label>
+    <select class="form-select" id="chargeCompany" name="company_code_id" required><option value="">Bitte auswählen</option>
+      {% for choice in company_choices %}<option value="{{ choice.id }}" {% if values.get('company_code_id') == choice.id|string %}selected{% endif %}>{{ choice.code }} · {{ choice.seller_name or choice.name }}</option>{% endfor %}
+    </select>
+  </div>
+  {% set recipient_item = none %}{% include 'admin/_external_charge_recipient.html' %}
+  <div class="col-12"><button class="btn btn-primary">Weiter zur Fremdrechnung</button></div>
+</div></form>
+{% else %}
 <p class="text-muted">Wählen Sie den belasteten Mieter. Das Anschreiben wird vom Buchwerk des Mietvertrags ausgestellt.</p>
 <form method="get" class="row g-2 mb-4">
   <div class="col-md-8"><label class="form-label" for="chargeSearch">Mieter oder Mietvertrag suchen</label><input class="form-control" type="search" id="chargeSearch" name="q" value="{{ search }}" minlength="2" maxlength="160" required></div>
@@ -26,6 +43,7 @@
 <div class="list-group mb-3">
   {% for result in results %}<a class="list-group-item list-group-item-action" href="{{ url_for('external_charges.create', q=search, agreement_id=result.license_agreement.erp_id, former_tenants='1' if former else None) }}">{{ result.label }} · {{ result.license_agreement.id_num }} · {{ result.company_code.code }}</a>{% else %}{% if search %}<p>Keine passenden Mietverträge gefunden.</p>{% endif %}{% endfor %}
 </div>
+{% endif %}
 {% endif %}
 <a class="btn btn-outline-secondary" href="{{ url_for('admin.invoices') }}">Zur Übersicht</a>
 {% endblock %}

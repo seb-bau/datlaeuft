@@ -34,7 +34,7 @@ class CommissionApprovalTests(unittest.TestCase):
         real_modules = {
             "models", "extensions", "settings", "utils", "blacklist", "email_templates", "email_layout",
             "object_directory", "commission_service", "wowiport", "api", "tenant_notifications",
-            "commission_approval", "workflow_notifications", "push_service", "push_preferences", "audit",
+            "commission_approval", "workflow_notifications", "push_service", "push_preferences", "audit", "list_preferences",
         }
         for name in ("audit", "push_preferences", "push_service", "workflow_notifications", "commission_approval"):
             sys.modules.pop(cls.package_name + "." + name, None)

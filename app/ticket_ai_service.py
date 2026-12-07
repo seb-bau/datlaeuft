@@ -144,7 +144,7 @@ def claim_ticket_ai() -> TicketAiClaim | None:
                 TicketAiJob.locked_at < utc_now() - timedelta(seconds=lease_seconds),
             )
         )
-        .order_by(TicketAiJob.available_at, TicketAiJob.ticket_id)
+        .order_by(TicketAiJob.automatic.asc(), TicketAiJob.available_at, TicketAiJob.ticket_id)
         .with_for_update(skip_locked=True, of=TicketMirror)
         .first()
     )

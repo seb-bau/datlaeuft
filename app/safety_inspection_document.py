@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from base64 import b64encode
 from collections import Counter
 from datetime import date, datetime
 from hashlib import sha256
@@ -19,6 +20,7 @@ from .models import (
     SafetyInspectionProtocol,
     SafetyInspectionResultState,
     User,
+    WowiCompanyCode,
 )
 from .photo_service import commission_photo_path
 from .utils import ensure_utc
@@ -229,8 +231,13 @@ def document_context(
         job.template_version.template
     )
 
+    company_id = getattr(job, "company_code_erp_id", None)
+    company = WowiCompanyCode.query.filter_by(erp_id=company_id).one_or_none() if company_id is not None else None
+    logo = "data:image/png;base64," + b64encode(company.inspection_logo_data).decode("ascii") if company is not None and company.inspection_logo_data else None
+
     return {
         "job": job,
+        "inspection_logo": logo,
         "protocol_version": (
             version_number
         ),

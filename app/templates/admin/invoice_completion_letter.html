@@ -1,10 +1,10 @@
 {% extends "base.html" %}
-{% block title %}Rechnung abschließen und versenden{% endblock %}
+{% block title %}{{ 'Weiterbelastung' if item.is_external_charge else 'Rechnung' }} abschließen und versenden{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-start gap-3 mb-4">
   <div>
-    <h1 class="h3 mb-1">Rechnung abschließen und versenden</h1>
-    <div class="text-muted">Rechnung {{ item.invoice_number }} · Schritt 1 von 2 · Anschreiben</div>
+    <h1 class="h3 mb-1">{{ 'Weiterbelastung' if item.is_external_charge else 'Rechnung' }} abschließen und versenden</h1>
+    <div class="text-muted">{{ item.document_label }} {{ item.reference_number }} · Schritt 1 von 2 · Anschreiben</div>
   </div>
   <a class="btn btn-outline-secondary" href="{{ url_for('admin.invoice_edit', invoice_id=item.id) }}">Zur Rechnung</a>
 </div>
@@ -18,7 +18,7 @@
         <button class="btn btn-outline-primary" type="button" data-document-preview data-preview-form="invoiceCompletionLetter"
                 data-preview-title="Anschreiben und Rechnung" data-preview-url="{{ url_for('admin.invoice_cover_letter_preview', invoice_id=item.id) }}">PDF-Vorschau</button>
         <button class="btn btn-primary" type="submit">Weiter zum Versand</button>
-        {% if not item.cover_letter_title %}
+        {% if not item.cover_letter_title and not item.is_external_charge %}
         <button class="btn btn-outline-secondary" type="submit" name="action" value="skip" formnovalidate>Ohne Anschreiben weiter</button>
         {% endif %}
       </div>
