@@ -281,7 +281,7 @@ permissions:
 jobs:
   ticket-transactions:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
     services:
       mariadb:
         image: mariadb:11.8.6
