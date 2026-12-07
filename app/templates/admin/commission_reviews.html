@@ -246,30 +246,6 @@
               {% if item.approval_state == 'pending' %}
               <a class="btn btn-sm btn-primary" href="{{ url_for('admin.commission_detail', commission_id=item.id) }}">Freigabe prüfen</a>
               {% endif %}
-              {% if item.erp_id %}
-              <form
-                method="post"
-                action="{{ url_for('admin.commission_sync', commission_id=item.id) }}"
-              >
-                <input
-                  type="hidden"
-                  name="csrf_token"
-                  value="{{ csrf_token() }}"
-                >
-                <input
-                  type="hidden"
-                  name="next"
-                  value="{{ request.full_path }}"
-                >
-
-                <button
-                  class="btn btn-sm btn-outline-secondary"
-                  type="submit"
-                >
-                  Synchronisieren
-                </button>
-              </form>
-              {% endif %}
             </td>
           </tr>
           {% endfor %}
