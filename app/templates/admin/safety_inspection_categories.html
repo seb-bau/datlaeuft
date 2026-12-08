@@ -1,0 +1,25 @@
+{% extends "base.html" %}
+{% block title %}Prüfkategorien{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+  <h1 class="h3 mb-0">Prüfkategorien</h1>
+  <a class="btn btn-outline-secondary" href="{{ url_for('safety_inspection_admin.templates') }}">Prüfdetailpläne</a>
+</div>
+<div class="card shadow-sm mb-3"><div class="card-body">
+  <form method="post" class="d-flex gap-2">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input class="form-control" name="name" maxlength="120" required placeholder="Neue Kategorie, z. B. Pumpenwartung" aria-label="Neue Kategorie">
+    <button class="btn btn-primary text-nowrap" type="submit">Kategorie anlegen</button>
+  </form>
+</div></div>
+<div class="card shadow-sm"><div class="card-body">
+  {% for category in categories %}
+  <form method="post" class="d-flex gap-2 mb-2">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="category_id" value="{{ category.id }}">
+    <input class="form-control" name="name" maxlength="120" required value="{{ category.name }}" aria-label="Kategoriename">
+    <button class="btn btn-outline-primary" type="submit">Speichern</button>
+  </form>
+  {% endfor %}
+</div></div>
+{% endblock %}

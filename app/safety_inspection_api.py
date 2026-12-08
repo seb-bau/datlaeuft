@@ -32,6 +32,7 @@ from .models import (
     SafetyInspectionDefect,
     SafetyInspectionJob,
     SafetyInspectionJobStatus,
+    SafetyInspectionTemplate,
     SafetyInspectionPhoto,
     SafetyInspectionPhotoSource,
     SafetyInspectionResult,
@@ -82,6 +83,7 @@ def safety_inspections() -> Any:
     status = request.args.get("status", "active").strip()
     user_id_filter = request.args.get("user_id", "").strip()
     overdue_only = request.args.get("overdue") == "1"
+    category_id = request.args.get("category_id", "").strip()
 
     if scope not in {"mine", "all"}:
         return jsonify({
@@ -90,6 +92,12 @@ def safety_inspections() -> Any:
 
     allowed_user_ids = viewable_safety_inspection_user_ids(user)
     query = SafetyInspectionJob.query
+    if category_id:
+        if not category_id.isdecimal() or len(category_id) > 10 or int(category_id) > 2**31 - 1:
+            return jsonify({"message": "Die ausgewählte Kategorie ist ungültig."}), 400
+        query = query.filter(SafetyInspectionJob.template_version.has(
+            SafetyInspectionTemplateVersion.template.has(SafetyInspectionTemplate.category_id == int(category_id))
+        ))
     if request.headers.get("X-WattNu-Playgrounds") != "1":
         query = query.filter(SafetyInspectionJob.playground_id.is_(None))
 
@@ -162,7 +170,7 @@ def safety_inspections() -> Any:
         selectinload(SafetyInspectionJob.group),
         selectinload(SafetyInspectionJob.template_version).selectinload(
             SafetyInspectionTemplateVersion.template
-        ),
+        ).selectinload(SafetyInspectionTemplate.category),
         selectinload(SafetyInspectionJob.department),
         selectinload(SafetyInspectionJob.assigned_user),
         selectinload(SafetyInspectionJob.completed_by),
@@ -407,6 +415,7 @@ def complete_safety_inspection(
             overall_note=data.get(
                 "overall_note"
             ),
+            duration_minutes=data.get("duration_minutes"),
         )
 
         audit(
@@ -1077,6 +1086,11 @@ def serialize_safety_inspection_job(
             "version": (
                 job.template_version.version_number
             ),
+            "requires_duration": job.template_version.template.requires_duration,
+            "category": {
+                "id": job.template_version.template.category.id,
+                "name": job.template_version.template.category.name,
+            },
         },
         "department": (
             {
@@ -1131,6 +1145,7 @@ def serialize_safety_inspection_job(
         "progress": progress,
         "visit": job.visit_data,
         "overall_note": job.overall_note,
+        "duration_minutes": job.duration_minutes,
         "started_at": iso_datetime(
             job.started_at
         ),
@@ -1404,7 +1419,7 @@ def safety_inspection_offline_details() -> Any:
         selectinload(SafetyInspectionJob.group),
         selectinload(SafetyInspectionJob.template_version).selectinload(
             SafetyInspectionTemplateVersion.template
-        ),
+        ).selectinload(SafetyInspectionTemplate.category),
         selectinload(SafetyInspectionJob.department),
         selectinload(SafetyInspectionJob.assigned_user),
         selectinload(SafetyInspectionJob.completed_by),
@@ -1716,6 +1731,7 @@ def safety_inspection_offline_operation(job_id: int) -> Any:
                 user,
                 overall_note=data.get("overall_note"),
                 occurred_at=occurred_at,
+                duration_minutes=data.get("duration_minutes"),
             )
 
         job.updated_at = utc_now()

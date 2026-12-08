@@ -7588,6 +7588,9 @@ def build_tenant_charge_letter(values, recipients, payment, today, revision):
         "purpose": values["purpose"], "due_date": due.isoformat(), "letter_date": today.isoformat(),
         "closing": validate_tenant_charge_closing(values["closing"]),
         "caseworker_name": values["caseworker_name"], "include_work_reports": values["include_work_reports"],
+        "caseworker_user_id": current_user.id,
+        "caseworker_email": current_user.email or "",
+        "caseworker_phone": current_user.phone or "",
         "recipient": {field: recipient.get(field) for field in (
             "person_id", "name", "name_addition", "street", "postal_code", "town", "country_code",
         )},
@@ -10919,7 +10922,7 @@ def work_time_profiles() -> Any:
 def work_time_reports() -> Any:
     period = request.args.get(
         "period",
-        "day",
+        "week",
     ).strip()
 
     if period not in {
@@ -10927,7 +10930,7 @@ def work_time_reports() -> Any:
         "week",
         "month",
     }:
-        period = "day"
+        period = "week"
 
     anchor_text = request.args.get(
         "anchor",
@@ -10989,6 +10992,7 @@ def work_time_reports() -> Any:
         period_start=period_start,
         period_end=period_end,
         evaluation_end=evaluation_end,
+        show_overview=not selected_user_id.isdigit(),
     )
 
 
@@ -11410,6 +11414,8 @@ def time_template_edit(item_id: int) -> Any:
 @admin_bp.get("/admin/performance-reviews")
 @office_review_required
 def performance_reviews() -> Any:
+    address_filter = request.args.get("address", "").strip()[:500]
+    address_sort = request.args.get("address_sort", "").strip()
     status_filter = request.args.get(
         "status",
         TimeReviewStatus.NEEDS_REVIEW.value,
@@ -11428,6 +11434,21 @@ def performance_reviews() -> Any:
         )
         .order_by(TimeEntry.service_date.desc(), TimeEntry.id.desc())
     )
+
+    if address_filter:
+        rows = [row for row in rows if address_filter.casefold() in (row["commission"].apartment_address or "").casefold()]
+        inspection_times = inspection_times.where(TimeEntry.safety_inspection_job.has(
+            SafetyInspectionJob.object_address.icontains(address_filter, autoescape=True)
+        ))
+    if address_sort in {"asc", "desc"}:
+        rows.sort(key=lambda row: (row["commission"].apartment_address or "").casefold(), reverse=address_sort == "desc")
+        address_order = select(SafetyInspectionJob.object_address).where(
+            SafetyInspectionJob.id == TimeEntry.safety_inspection_job_id
+        ).correlate(TimeEntry).scalar_subquery()
+        inspection_times = inspection_times.order_by(None).order_by(
+            address_order.desc() if address_sort == "desc" else address_order.asc(),
+            TimeEntry.service_date.desc(), TimeEntry.id.desc(),
+        )
 
     if status_filter != "all":
         rows = [
@@ -11471,6 +11492,7 @@ def performance_reviews() -> Any:
                         row["commission"].title
                         or ""
                     ),
+                    row["commission"].apartment_address or "",
                     str(
                         row["task_template"].code
                         if row["task_template"]
@@ -11505,6 +11527,8 @@ def performance_reviews() -> Any:
             error_out=False,
         ),
         status_filter=status_filter,
+        address_filter=address_filter,
+        address_sort=address_sort,
         search_text=request.args.get(
             "q",
             "",
@@ -11557,6 +11581,8 @@ def performance_review_decision(
                 "needs_review",
             ),
             q=request.form.get("q", ""),
+            address=request.form.get("address", ""),
+            address_sort=request.form.get("address_sort", ""),
         )
     )
 

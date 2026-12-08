@@ -17,6 +17,7 @@ from app.models import (
     SafetyInspectionResult,
     SafetyInspectionSchedule,
     SafetyInspectionTemplate,
+    SafetyInspectionCategory,
     SafetyInspectionTemplateItem,
     TimeEntry,
     User,
@@ -174,7 +175,7 @@ class SafetyInspectionTimeTests(unittest.TestCase):
         foreman = self.web_client(self.foreman_id)
         for path, duration in (
             ("/admin/performance-reviews?q=Spielplätze", b"35 Min."),
-            ("/admin/work-time-reports?anchor=" + service_date.isoformat(), b"0:35 Std."),
+            (f"/admin/work-time-reports?user_id={self.craftsman_id}&anchor=" + service_date.isoformat(), b"0:35 Std."),
             (self.job_url, b"35 Min."),
         ):
             page = foreman.get(path)
@@ -224,3 +225,136 @@ class SafetyInspectionTimeTests(unittest.TestCase):
         with self.app.app_context():
             self.assertEqual(TimeEntry.query.count(), 0)
             self.assertIsNone(db.session.get(SafetyInspectionJob, self.job_id).completed_at)
+
+    def test_actual_duration_is_required_and_replaces_the_allowance(self):
+        manager = self.web_client(self.manager_id)
+        manager.post(self.template_url + "/time-allowance", data={"time_allowance_minutes": "35", "requires_duration": "on"})
+        headers = self.auth(self.craftsman_id)
+        for duration in (None, 0, -1, 1441, True, 2.5, "30"):
+            response = self.client.post(self.api_url + "/complete", json={"duration_minutes": duration}, headers=headers)
+            self.assertEqual(response.status_code, 409, response.json)
+        with self.app.app_context():
+            self.assertEqual(TimeEntry.query.count(), 0)
+            self.assertIsNone(db.session.get(SafetyInspectionJob, self.job_id).completed_at)
+        response = self.client.post(self.api_url + "/complete", json={"duration_minutes": 62}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["item"]["duration_minutes"], 62)
+        with self.app.app_context():
+            entry = TimeEntry.query.one()
+            self.assertEqual((entry.minutes, entry.work_minutes, entry.user_id), (62, 62, self.craftsman_id))
+        page = manager.get("/admin/performance-reviews?address=Beispielstraße&q=Spielplätze&address_sort=desc").get_data(as_text=True)
+        self.assertIn("62 Min.", page)
+        self.assertIn("Tatsächliche Prüfzeit", page)
+        self.assertIn(self.job_url, page)
+        self.assertNotIn("62 Min.", manager.get("/admin/performance-reviews?address=Andere Straße").get_data(as_text=True))
+
+    def test_offline_actual_duration_credits_the_original_day_once(self):
+        with self.app.app_context():
+            db.session.get(SafetyInspectionTemplate, self.template_id).requires_duration = True
+            db.session.commit()
+        occurred_at = datetime.combine(date.today() - timedelta(days=1), time(12), ZoneInfo("Europe/Berlin"))
+        operation = {"operation_id": str(uuid4()), "job_id": self.job_id, "kind": "complete",
+                     "occurred_at": occurred_at.isoformat(), "duration_minutes": 73}
+        headers = self.auth(self.craftsman_id)
+        response = self.client.post(self.api_url + "/offline-operations", json=operation, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(self.client.post(self.api_url + "/offline-operations", json=operation, headers=headers).json, response.json)
+        operation["duration_minutes"] = 74
+        self.assertEqual(self.client.post(self.api_url + "/offline-operations", json=operation, headers=headers).status_code, 409)
+        with self.app.app_context():
+            entry = TimeEntry.query.one()
+            self.assertEqual((entry.minutes, entry.service_date), (73, occurred_at.date()))
+
+    def test_flat_rate_plan_rejects_an_unexpected_duration(self):
+        response = self.client.post(self.api_url + "/complete", json={"duration_minutes": 62}, headers=self.auth(self.craftsman_id))
+        self.assertEqual(response.status_code, 409)
+        with self.app.app_context():
+            self.assertEqual(TimeEntry.query.count(), 0)
+
+    def test_categories_can_be_created_assigned_after_publication_and_filtered(self):
+        manager = self.web_client(self.manager_id)
+        url = "/admin/safety-inspections/categories"
+        self.assertEqual(manager.post(url, data={"name": "Spielplatz"}).status_code, 302)
+        self.assertEqual(manager.post(url, data={"name": "Pumpenwartung"}).status_code, 302)
+        with self.app.app_context():
+            category_id = SafetyInspectionCategory.query.filter_by(name="Spielplatz").one().id
+            other_id = SafetyInspectionCategory.query.filter_by(name="Pumpenwartung").one().id
+        response = manager.post(self.template_url + "/category", data={"category_id": category_id})
+        self.assertEqual(response.status_code, 302)
+        headers = self.auth(self.craftsman_id)
+        response = self.client.get("/api/safety-inspections", query_string={"category_id": category_id}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["items"][0]["template"]["category"], {"id": category_id, "name": "Spielplatz"})
+        self.assertEqual(self.client.get("/api/safety-inspections", query_string={"category_id": other_id}, headers=headers).json["items"], [])
+        self.assertEqual(self.client.get("/api/safety-inspections?category_id=abc", headers=headers).status_code, 400)
+        self.assertEqual(self.web_client(self.craftsman_id).post(url, data={"name": "Verboten"}).status_code, 403)
+        manager.post(url, data={"name": "spielplatz"})
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionCategory.query.count(), 3)
+            self.assertEqual(db.session.get(SafetyInspectionTemplate, self.template_id).category_id, category_id)
+        manager.post(self.template_url + "/category", data={"category_id": "999999"})
+        with self.app.app_context():
+            self.assertEqual(db.session.get(SafetyInspectionTemplate, self.template_id).category_id, category_id)
+
+    def test_work_time_starts_with_weekly_totals_and_details_show_addresses(self):
+        today = date.today()
+        with self.app.app_context():
+            other = User(email="second@example.invalid", display_name="Zweiter Handwerker", craftsman_erp_id=20)
+            commission = Commission(code="A-42", apartment_address="Auftragsstraße 8", user_id=self.craftsman_id)
+            db.session.add_all([other, commission])
+            db.session.flush()
+            db.session.add_all([
+                TimeEntry(user_id=self.craftsman_id, commission=commission, service_date=today, minutes=90),
+                TimeEntry(user=other, service_date=today, minutes=45),
+            ])
+            db.session.commit()
+        foreman = self.web_client(self.foreman_id)
+        page = foreman.get("/admin/work-time-reports").get_data(as_text=True)
+        self.assertIn('value="week" selected', page)
+        self.assertIn("1:30 Std.", page)
+        self.assertIn("0:45 Std.", page)
+        self.assertNotIn("Erfasste Zeiten", page)
+        detail = foreman.get(f"/admin/work-time-reports?user_id={self.craftsman_id}").get_data(as_text=True)
+        self.assertIn("Erfasste Zeiten", detail)
+        self.assertIn("Auftragsstraße 8", detail)
+        self.assertIn("table table-sm align-middle mb-0 datatable", detail)
+        review = foreman.get("/admin/performance-reviews?status=all&address=Auftragsstraße&address_sort=asc").get_data(as_text=True)
+        self.assertIn("Auftragsstraße 8", review)
+        self.assertIn("A-42", review)
+        filtered = foreman.get("/admin/performance-reviews?status=all&address=Andere Straße").get_data(as_text=True)
+        self.assertNotIn("A-42", filtered)
+
+    def test_wowiport_sync_imports_the_caseworkers_personal_extension(self):
+        from app.object_directory import sync_responsible_official_directory
+        from app.user_sync import extract_craftsman_phone
+        from app.models import utc_now
+
+        row = {"Id": 901, "Person": {"Id": 99, "FirstEmailCommunication": {"Content": "manager@example.invalid"},
+               "FirstLandlinePhoneCommunication": {"Content": "+49 2306 123-456"}}}
+        with self.app.app_context():
+            sync_responsible_official_directory(None, utc_now(), rows=[row])
+            db.session.flush()
+            self.assertEqual(db.session.get(User, self.manager_id).phone, "+49 2306 123-456")
+            self.assertIsNone(db.session.get(User, self.craftsman_id).phone)
+            db.session.get(User, self.manager_id).exclude_from_wowiport_sync = True
+            row["Person"]["FirstLandlinePhoneCommunication"]["Content"] = "02306 999-111"
+            sync_responsible_official_directory(None, utc_now(), rows=[row])
+            self.assertEqual(db.session.get(User, self.manager_id).phone, "+49 2306 123-456")
+        self.assertEqual(extract_craftsman_phone({"Person": {"Communications": [
+            {"CommunicationType": {"Id": 3}, "Content": "0171 2345678"},
+            {"CommunicationType": {"Id": 1}, "Content": "02306 123-456"},
+        ]}}), "02306 123-456")
+
+    def test_performance_review_sorts_order_addresses_in_both_directions(self):
+        with self.app.app_context():
+            for code, address in (("LAST-ORDER", "Zweiter Weg 9"), ("FIRST-ORDER", "Am Markt 1")):
+                commission = Commission(code=code, apartment_address=address, user_id=self.craftsman_id)
+                db.session.add(TimeEntry(user_id=self.craftsman_id, commission=commission, service_date=date.today(), minutes=10))
+            db.session.commit()
+        foreman = self.web_client(self.foreman_id)
+        for direction, first, last in (("asc", "FIRST-ORDER", "LAST-ORDER"), ("desc", "LAST-ORDER", "FIRST-ORDER")):
+            page = foreman.get("/admin/performance-reviews", query_string={"status": "all", "address_sort": direction}).get_data(as_text=True)
+            self.assertLess(page.index(first), page.index(last))
+        searched = foreman.get("/admin/performance-reviews?status=all&q=Am Markt").get_data(as_text=True)
+        self.assertIn("FIRST-ORDER", searched)
+        self.assertNotIn("LAST-ORDER", searched)

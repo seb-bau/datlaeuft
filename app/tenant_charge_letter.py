@@ -4,6 +4,8 @@ from types import SimpleNamespace
 from markupsafe import escape
 
 from .document_previews import address_lines
+from .extensions import db
+from .models import User
 from .invoice_correspondence import SIGNATURE_ANCHOR, letter_date, prepend_letter_pdf, render_letter_pdf
 from .invoice_document import _format_money
 from .invoice_payments import invoice_bank_transfer_only, masked_payment_iban, payment_options_from_wowiport
@@ -157,6 +159,7 @@ def tenant_letter_context(invoice, company, letter) -> dict:
     closing = tenant_letter_closing(company, letter)
     if closing:
         text += "\n\n" + escape(closing).replace("{sig}", SIGNATURE_ANCHOR)
+    caseworker = db.session.get(User, letter["caseworker_user_id"]) if letter.get("caseworker_user_id") else (invoice.responsible_user or invoice.created_by)
     return {
         **vars(address),
         "title": "Mieterbelastung", "text": text,
@@ -169,7 +172,8 @@ def tenant_letter_context(invoice, company, letter) -> dict:
         "letter_date": date.fromisoformat(letter["letter_date"]).strftime("%d.%m.%Y"),
         "amount": amount, "currency": currency, "due_date": due, "payment_terms": terms,
         "caseworker_name": letter["caseworker_name"],
-        "caseworker_email": company.seller_email, "caseworker_phone": company.seller_phone,
+        "caseworker_email": letter.get("caseworker_email") or (caseworker.email if caseworker else None) or company.seller_email,
+        "caseworker_phone": letter.get("caseworker_phone") or (caseworker.phone if caseworker else None) or company.seller_phone,
         "preview": False,
     }
 

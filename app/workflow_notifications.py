@@ -317,7 +317,13 @@ def execute_workflow_notification(item_id):
             set_external_order_content(message, item.payload["subject"], item.payload["body"], followup_assignment(item),
                                        include_actions=item.payload.get("event") != "cancel")
         if item.kind == "invoice_delivery":
-            from .invoice_delivery import attach_invoice_delivery_pdf
+            from .invoice_delivery import attach_invoice_delivery_pdf, invoice_recipient_email
+            from .models import User
+
+            actor = db.session.get(User, item.payload.get("requested_by_user_id"))
+            cc = invoice_recipient_email(item.payload.get("cc") or (actor.email if actor else ""))
+            if cc.casefold() != item.payload["recipient"].casefold():
+                message["Cc"] = cc
             attach_invoice_delivery_pdf(message, item)
         if item.kind == "appointment_calendar":
             from .appointment_calendar import attach_appointment_calendar

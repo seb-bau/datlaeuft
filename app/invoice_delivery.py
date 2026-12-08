@@ -149,6 +149,10 @@ def invoice_recipient_email(value):
         raise ValueError("Bitte genau eine gültige E-Mail-Adresse ohne Anzeigenamen eingeben.") from exc
 
 
+def invoice_copy_recipient():
+    return invoice_recipient_email(current_user.email)
+
+
 def normalize_invoice_delivery_recipients(value):
     if not isinstance(value, str) or len(value) > 25000:
         raise ValueError("Bitte gültige E-Mail-Adressen für den automatischen Versand eingeben.")
@@ -226,6 +230,7 @@ def queue_automatic_invoice_copies(invoice, correspondence):
             "invoice_id": invoice.id, "invoice_number": invoice.reference_number,
             "document_filename": invoice.document_filename, "document_sha256": invoice.document_sha256,
             "recipient": recipient, "requested_by_user_id": current_user.id,
+            "cc": invoice_copy_recipient(),
             "automatic_copy": True, "without_attachments": invoice.delivery_without_attachments,
             **content, **correspondence,
         })
@@ -339,6 +344,7 @@ def delivery_send(invoice_id):
             "invoice_id": invoice.id, "invoice_number": invoice.reference_number,
             "document_filename": invoice.document_filename, "document_sha256": invoice.document_sha256,
             "recipient": recipient, "requested_by_user_id": current_user.id,
+            "cc": invoice_copy_recipient(),
             "without_attachments": invoice.delivery_without_attachments,
             "complete_invoice": completing, "dms_channel": channel, **content, **correspondence,
         })
