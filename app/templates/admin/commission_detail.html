@@ -784,7 +784,9 @@
               {{ entry.actor.display_name if entry.actor else "System" }}
             </td>
             <td>
-              {% if entry.metadata_json %}
+              {% if entry.action == "commission.reject.superseded" and entry.metadata_json %}
+              <span class="text-break">Ablehnungsgrund: {{ entry.metadata_json.reason }}</span>
+              {% elif entry.metadata_json %}
               <code class="history-metadata">
                 {{ entry.metadata_json | tojson }}
               </code>

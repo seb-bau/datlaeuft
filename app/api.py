@@ -4300,6 +4300,7 @@ def history_title(
         "commission.create.ios": "Auftrag in der App erfasst",
         "commission.start": "Auftrag angenommen",
         "commission.complete": "Auftragsabschluss übermittelt",
+        "commission.reject.superseded": "Verspätete Ablehnung nach Stornierung als überholt gespeichert",
         "inventory.withdrawal": "Material gebucht",
         "inventory.cancel_withdrawal": "Materialbuchung storniert",
         "time.create": "Zeit erfasst",
@@ -4330,6 +4331,9 @@ def history_detail(
 
     if action.startswith("commission.priority."):
         return "Priorität: Hoch" if metadata.get("priority") == "high" else "Priorität: Normal"
+
+    if action == "commission.reject.superseded":
+        return "Ablehnungsgrund: " + str(metadata.get("reason") or "").strip()
 
     if action == "commission.complete":
         completed = bool(
