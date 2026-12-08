@@ -5,6 +5,7 @@ from .document_layout import compile_document_layout, document_layout_values, re
 
 DEFAULT_INVOICE_LAYOUT = (Path(__file__).parent / "templates" / "admin" / "invoice_pdf.html").read_text(encoding="utf-8")
 INVOICE_LAYOUT_FIELDS = {
+    "seller_phone": "Persönliche Durchwahl der Sachbearbeitung oder Telefonnummer des Buchwerks",
     "document_title": "Rechnung oder Stornorechnung",
     "invoice_number": "Rechnungsnummer oder Entwurfskennung",
     "invoice_date_formatted": "Rechnungsdatum",
@@ -67,6 +68,7 @@ def render_invoice_html(context, layout):
 
 def example_invoice_layout_context() -> dict:
     return {
+        "seller_phone": "02306 202-123",
         "document_title": "Rechnung", "invoice_number": "RE-BEISPIEL-001", "invoice_date_formatted": "17.11.2026",
         "due_date_formatted": "01.12.2026", "service_date_formatted": "16.11.2026",
         "recipient_address": ["Max Mustermann", "Musterstraße 12", "12345 Musterstadt"],

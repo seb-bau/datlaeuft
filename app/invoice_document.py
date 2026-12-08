@@ -23,6 +23,7 @@ from .models import (
 )
 from .invoice_payments import invoice_payment_context
 from .invoice_attachments import append_invoice_attachments
+from .document_contact import document_contact_phone
 from .invoice_layout import DEFAULT_INVOICE_LAYOUT, render_invoice_html
 from .settings import SettingKeys, settings
 from .stationery_layout import company_page_layout, page_stylesheets
@@ -675,6 +676,7 @@ def _document_context(
         )
         or ""
     ).strip()
+    seller_phone = document_contact_phone(invoice, seller_phone)
     seller_iban = str(
         _company_value(
             invoice,

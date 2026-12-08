@@ -13,6 +13,7 @@ from flask import current_app
 from pypdf import PdfReader, PdfWriter
 from weasyprint import HTML
 
+from .document_contact import document_contact_phone
 from .document_layout import document_layout_url_fetcher
 from .models import Offer
 from .offer_layout import DEFAULT_OFFER_LAYOUT, render_offer_html
@@ -335,7 +336,9 @@ def document_context(
     vat_rows: list[dict],
     preview: bool = False,
 ) -> dict:
+    seller_phone = document_contact_phone(offer, offer.seller_phone or offer.company_code.seller_phone)
     return {
+        "seller_phone": seller_phone,
         "document_title": "Angebot",
         "preview": preview,
         "offer_number": (offer.offer_number or "Entwurf") if preview else required_text(

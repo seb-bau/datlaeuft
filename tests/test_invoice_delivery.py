@@ -806,3 +806,19 @@ class InvoiceDeliveryTests(unittest.TestCase):
         parser.feed(html)
         self.assertEqual(parser.maximum_depth, 1)
         self.assertEqual(parser.depth, 0)
+
+    def test_final_invoice_pdf_and_zugferd_use_the_same_personal_phone_or_company_fallback(self):
+        self.company.seller_phone = "02306 202-0"
+        for phone, expected in (("02306 202-456", "02306 202-456"), (None, "02306 202-0")):
+            with self.subTest(phone=phone):
+                self.reviewer.phone = phone
+                invoice = self.complete_draft()
+                invoice.responsible_user = self.reviewer
+                self.db.session.commit()
+                self.prepare_stationery()
+                result = self.invoice_document.create_invoice_document(invoice)
+                content = self.invoice_document.resolve_invoice_document_path(result.pdf_storage_name).read_bytes()
+                reader = PdfReader(BytesIO(content))
+                self.assertIn(expected, "\n".join(page.extract_text() for page in reader.pages))
+                xml = reader.attachments["factur-x.xml"][0]
+                self.assertIn(expected.encode(), xml)
