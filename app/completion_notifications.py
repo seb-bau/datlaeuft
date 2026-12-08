@@ -14,7 +14,7 @@ from .models import (
     Commission, CommissionCompletionNotification, CommissionLocalStatus, CommissionSource,
     CommissionSyncState, utc_now,
 )
-from .settings import SettingKeys, settings, validate_debug_email_address
+from .settings import SettingKeys, email_configuration_error, settings, validate_debug_email_address
 from .email_templates import commission_email_context, render_email_template, set_email_content
 from .utils import ensure_utc
 
@@ -171,8 +171,8 @@ def execute_completion_notification(item_id: int) -> None:
         db.session.commit()
     smtp_host = settings.get(SettingKeys.SMTP_HOST).strip()
     smtp_sender = settings.get(SettingKeys.SMTP_SENDER).strip()
-    if not smtp_host or not smtp_sender:
-        raise RuntimeError("SMTP-Server oder Absenderadresse fehlen.")
+    if error := email_configuration_error(smtp_host, smtp_sender):
+        raise RuntimeError(error)
     message = EmailMessage()
     message["From"] = smtp_sender
     message["To"] = item.payload["recipient"]

@@ -27,7 +27,7 @@ from .models import (
     User,
     utc_now,
 )
-from .settings import SettingKeys, settings
+from .settings import SettingKeys, email_configuration_error, settings
 from .user_sync import (
     extract_craft_activity_ids,
     extract_craftsman_display_name,
@@ -393,10 +393,8 @@ def external_mail_configuration(
             "Es ist keine öffentliche Basis-URL konfiguriert."
         )
 
-    if not smtp_host or not smtp_sender:
-        raise RuntimeError(
-            "SMTP-Server oder Absenderadresse fehlen."
-        )
+    if error := email_configuration_error(smtp_host, smtp_sender):
+        raise RuntimeError(error)
 
     return (
         public_base_url,

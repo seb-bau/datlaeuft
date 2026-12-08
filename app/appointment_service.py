@@ -22,7 +22,7 @@ from .models import (
     User,
     utc_now,
 )
-from .settings import SettingKeys, settings
+from .settings import SettingKeys, email_configuration_error, settings
 
 
 GERMAN_WEEKDAYS = [
@@ -538,15 +538,8 @@ def send_appointment_request_email(
         SettingKeys.PUBLIC_BASE_URL
     ).strip().rstrip("/")
 
-    if not smtp_host:
-        raise RuntimeError(
-            "Es ist kein SMTP-Server konfiguriert."
-        )
-
-    if not smtp_sender:
-        raise RuntimeError(
-            "Es ist keine SMTP-Absenderadresse konfiguriert."
-        )
+    if error := email_configuration_error(smtp_host, smtp_sender):
+        raise RuntimeError(error)
 
     if not public_base_url:
         raise RuntimeError(
@@ -605,8 +598,8 @@ def send_appointment_confirmation_email(
     smtp_port = settings.get(SettingKeys.SMTP_PORT)
     smtp_sender = settings.get(SettingKeys.SMTP_SENDER).strip()
 
-    if not smtp_host or not smtp_sender:
-        raise RuntimeError("SMTP-Server oder Absenderadresse fehlen.")
+    if error := email_configuration_error(smtp_host, smtp_sender):
+        raise RuntimeError(error)
 
     commission = appointment_request.commission
     context = appointment_email_context(appointment_request)
@@ -686,15 +679,8 @@ def send_appointment_response_email(
         SettingKeys.SMTP_SENDER
     ).strip()
 
-    if not smtp_host:
-        raise RuntimeError(
-            "Es ist kein SMTP-Server konfiguriert."
-        )
-
-    if not smtp_sender:
-        raise RuntimeError(
-            "Es ist keine SMTP-Absenderadresse konfiguriert."
-        )
+    if error := email_configuration_error(smtp_host, smtp_sender):
+        raise RuntimeError(error)
 
     if appointment_request.status == AppointmentRequestStatus.ACCEPTED.value:
         if accepted_proposal is None:

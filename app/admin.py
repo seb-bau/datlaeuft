@@ -8312,52 +8312,50 @@ def invoice_delete(
 ) -> Any:
     item = Invoice.query.filter_by(id=invoice_id).populate_existing().with_for_update().first_or_404()
 
-    if (
-        item.status
-        != InvoiceStatus.DRAFT.value
+    if not item.can_delete:
+        flash("Rechnungen mit einer Nummer aus dem Rechnungsnummern-Pool können nicht gelöscht werden.", "danger")
+        return redirect(url_for("admin.invoice_edit", invoice_id=item.id))
+
+    from .models import DmsDocument
+
+    notifications = WorkflowNotification.query.filter(
+        WorkflowNotification.kind == "invoice_delivery",
+        WorkflowNotification.payload["invoice_id"].as_integer() == item.id,
+    ).with_for_update().all()
+    documents = DmsDocument.query.filter_by(entity_type="invoice", entity_id=item.id).with_for_update().all()
+    if any(notification.state == "sending" for notification in notifications) or any(
+        document.status == "processing" for document in documents
     ):
-        flash(
-            "Nur Entwürfe können "
-            "gelöscht werden.",
-            "danger",
-        )
+        flash("Für diesen Vorgang läuft gerade ein Versand oder eine DMS-Übergabe. Bitte nach Abschluss erneut löschen.", "warning")
+        return redirect(url_for("admin.invoice_edit", invoice_id=item.id))
 
-        return redirect(
-            url_for(
-                "admin.invoice_edit",
-                invoice_id=item.id,
-            )
-        )
-
-    audit(
-        "invoice.delete",
-        "invoice",
-        item.id,
-        {
-            "commission_ids": [
-                link.commission_id
-                for link
-                in item.commission_links
-            ],
-        },
-    )
+    audit("invoice.delete", "invoice", item.id, {
+        "commission_ids": [link.commission_id for link in item.commission_links],
+        "invoice_kind": item.invoice_kind, "status": item.status, "reference_number": item.reference_number,
+        "completed_at": item.completed_at.isoformat() if item.completed_at else None,
+        "notification_ids": [notification.id for notification in notifications],
+        "dms_document_ids": [document.id for document in documents],
+    })
+    for notification in notifications:
+        if notification.state in {"pending", "failed", "uncertain"}:
+            notification.state = "discarded"
+            notification.locked_at = None
+    for document in documents:
+        if document.status not in {"archived", "cancelled"}:
+            document.status = "cancelled"
+            document.locked_at = document.lock_token = None
+            document.error = "Der zugehörige Vorgang wurde gelöscht."
     from .invoice_attachments import invoice_attachment_path, remove_invoice_attachment_files
+
     attachment_paths = [invoice_attachment_path(attachment) for attachment in item.pdf_attachments]
-    if item.is_external_charge and item.external_charge:
-        if item.document_filename:
-            attachment_paths.append(resolve_invoice_document_path(item.document_filename))
+    if item.document_filename:
+        attachment_paths.append(resolve_invoice_document_path(item.document_filename))
+    label = "Weiterbelastung" if item.is_external_charge else "Rechnungsentwurf" if item.status == "draft" else "Vorgang"
     db.session.delete(item)
     db.session.commit()
     remove_invoice_attachment_files(attachment_paths)
-
-    flash(
-        "Rechnungsentwurf gelöscht.",
-        "success",
-    )
-
-    return redirect(
-        url_for("admin.invoices")
-    )
+    flash(f"{label} gelöscht.", "success")
+    return redirect(url_for("admin.invoices"))
 
 
 def invoice_edit_context(

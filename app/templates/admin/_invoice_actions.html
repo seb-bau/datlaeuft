@@ -80,11 +80,11 @@
          target="_blank" rel="noopener" {% if not item.cover_letter_title %}hidden{% endif %}>PDF mit Anschreiben aufrufen</a>
       {% endif %}
 
-      {% if editable %}
+      {% if item.can_delete %}
       <form method="post" action="{{ url_for('admin.invoice_delete', invoice_id=item.id) }}"
-            onsubmit="return confirm('Rechnungsentwurf wirklich löschen?')">
+            onsubmit="return confirm('Vorgang wirklich löschen?')">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <button class="btn btn-outline-secondary" type="submit">Entwurf löschen</button>
+        <button class="btn btn-outline-danger" type="submit">{{ 'Entwurf löschen' if editable else 'Vorgang löschen' }}</button>
       </form>
       {% elif item.status == 'finalized' and item.invoice_kind == 'invoice' %}
       <button class="btn btn-danger" type="button" data-bs-toggle="modal" data-bs-target="#invoiceCancelModal">Storno</button>

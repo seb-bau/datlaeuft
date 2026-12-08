@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import dataclass
 from typing import Any, Generic, TypeVar, cast
 from string import Formatter
 
+from sqlalchemy import select
 from sqlalchemy.exc import SQLAlchemyError
 
 from .extensions import db
@@ -406,6 +408,18 @@ class SettingKeys:
         "MachMa!",
         "Anzeigename für externe Handwerker (leer = MachMa!)",
         "Auftragnehmerportal",
+    )
+    MAIL_PROVIDER = SettingDefinition[str](
+        "mail.provider", SettingValueType.STRING, "smtp", "Versanddienst", "E-Mail",
+    )
+    MAILGUN_REGION = SettingDefinition[str](
+        "mailgun.region", SettingValueType.STRING, "eu", "Mailgun-Region", "E-Mail",
+    )
+    MAILGUN_DOMAIN = SettingDefinition[str](
+        "mailgun.domain", SettingValueType.STRING, "", "Mailgun-Versanddomain", "E-Mail",
+    )
+    MAILGUN_API_KEY = SettingDefinition[str](
+        "mailgun.api_key", SettingValueType.SECRET, "", "Mailgun-API-Schlüssel", "E-Mail", True,
     )
     SMTP_HOST = SettingDefinition[str](
         "smtp.host",
@@ -1036,6 +1050,61 @@ def validate_debug_email_address(value: str) -> str:
     return address.addr_spec
 
 
+def validate_mail_transport_setting(key: str, value: str) -> str:
+    if not isinstance(value, str):
+        raise ValueError("Die E-Mail-Einstellung muss als Text angegeben werden.")
+    value = value.strip()
+    if key == SettingKeys.MAIL_PROVIDER.key and value not in {"smtp", "mailgun"}:
+        raise ValueError("Bitte SMTP oder Mailgun als Versanddienst auswählen.")
+    if key == SettingKeys.MAILGUN_REGION.key and value not in {"eu", "us", "au"}:
+        raise ValueError("Bitte eine gültige Mailgun-Region auswählen.")
+    if key == SettingKeys.MAILGUN_DOMAIN.key and value:
+        try:
+            value = value.encode("idna").decode("ascii").lower()
+        except UnicodeError as exc:
+            raise ValueError("Bitte eine gültige Mailgun-Versanddomain ohne URL oder Pfad eingeben.") from exc
+        if len(value) > 253 or "." not in value or any(
+            not re.fullmatch(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", label)
+            for label in value.split(".")
+        ):
+            raise ValueError("Bitte eine gültige Mailgun-Versanddomain ohne URL oder Pfad eingeben.")
+    if key == SettingKeys.MAILGUN_API_KEY.key and (
+        len(value) > 512 or not value.isascii()
+        or any(character.isspace() or ord(character) < 32 or ord(character) == 127 for character in value)
+    ):
+        raise ValueError("Der Mailgun-API-Schlüssel darf keine Leer- oder Steuerzeichen enthalten.")
+    return value
+
+
+def _transport_configuration(connection) -> dict[str, str]:
+    definitions = (SettingKeys.MAIL_PROVIDER, SettingKeys.MAILGUN_REGION,
+                   SettingKeys.MAILGUN_DOMAIN, SettingKeys.MAILGUN_API_KEY)
+    values = dict(connection.execute(select(AppSetting.key, AppSetting.value_text).where(
+        AppSetting.key.in_([definition.key for definition in definitions]),
+    )).all())
+    return {definition.key: validate_mail_transport_setting(
+        definition.key, values.get(definition.key, definition.default),
+    ) for definition in definitions}
+
+
+def _configuration_error(configuration: dict[str, str], smtp_host: str, sender: str) -> str | None:
+    if not sender.strip():
+        return "Es ist keine E-Mail-Absenderadresse konfiguriert."
+    if configuration[SettingKeys.MAIL_PROVIDER.key] == "smtp":
+        if not smtp_host.strip():
+            return "Es ist kein SMTP-Server konfiguriert."
+    elif not configuration[SettingKeys.MAILGUN_DOMAIN.key] or not configuration[SettingKeys.MAILGUN_API_KEY.key]:
+        return "Mailgun-Versanddomain oder Mailgun-API-Schlüssel fehlen."
+    return None
+
+
+def email_configuration_error(smtp_host: str, sender: str) -> str | None:
+    try:
+        return _configuration_error(_transport_configuration(db.session), smtp_host, sender)
+    except (SQLAlchemyError, ValueError):
+        return "Die E-Mail-Einstellungen konnten nicht sicher gelesen werden oder sind ungültig."
+
+
 class SettingsService:
     def get(self, definition: SettingDefinition[T]) -> T:
         try:
@@ -1048,6 +1117,11 @@ class SettingsService:
         return cast(T, self._deserialize(row.value_text, definition.value_type))
 
     def set(self, definition: SettingDefinition[T], value: T) -> None:
+        if definition.key in {
+            SettingKeys.MAIL_PROVIDER.key, SettingKeys.MAILGUN_REGION.key,
+            SettingKeys.MAILGUN_DOMAIN.key, SettingKeys.MAILGUN_API_KEY.key,
+        }:
+            value = cast(T, validate_mail_transport_setting(definition.key, value))
         if definition.key == SettingKeys.DMS_RECHARGE_IMPORT_FIELDS.key and (
             not isinstance(value, dict)
             or set(value) - {"supplier_name", "invoice_number", "invoice_date", "gross_amount", "service_date"}
@@ -1130,6 +1204,9 @@ class SettingsService:
         raw_value: str | None,
     ) -> None:
         if raw_value is None and definition.key in {
+            SettingKeys.MAIL_PROVIDER.key,
+            SettingKeys.MAILGUN_REGION.key,
+            SettingKeys.MAILGUN_DOMAIN.key,
             SettingKeys.SMTP_DEBUG_RECIPIENT.key,
             SettingKeys.SMTP_EXTERNAL_DEBUG_RECIPIENT.key,
             SettingKeys.INVOICE_TENANT_CHARGE_CUTOFF_DAY.key,

@@ -223,6 +223,20 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.assertFalse(path.exists())
         self.assertEqual(self.models.InvoiceAttachment.query.count(), 0)
 
+    def test_numbered_invoice_cannot_be_deleted_and_keeps_its_document_and_attachments(self):
+        invoice = self.rendered_invoice(with_attachments=True)
+        identity, number = invoice.id, invoice.invoice_number
+        path = self.invoice_document.resolve_invoice_document_path(invoice.document_filename)
+        attachment_path = self.invoice_attachments.invoice_attachment_path(invoice.pdf_attachments[0])
+        counter = self.company.invoice_counter
+        self.assertTrue(number)
+        self.assertFalse(invoice.can_delete)
+        self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 302)
+        self.assertEqual(self.db.session.get(self.models.Invoice, identity).invoice_number, number)
+        self.assertTrue(path.is_file())
+        self.assertTrue(attachment_path.is_file())
+        self.assertEqual(self.company.invoice_counter, counter)
+
     def test_outlook_delivery_is_removed(self):
         invoice = self.rendered_invoice()
         self.assertEqual(self.client.get(f"/admin/invoices/{invoice.id}/delivery/draft.eml").status_code, 404)
