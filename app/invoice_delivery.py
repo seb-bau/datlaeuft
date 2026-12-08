@@ -17,7 +17,7 @@ from .invoice_payments import validate_invoice_payment_policy
 from .models import (
     Invoice, InvoiceAttachment, InvoiceKind, WorkflowNotification, WowiCompanyCode, WowiLicenseAgreement, utc_now,
 )
-from .settings import SettingKeys, settings, validate_debug_email_address
+from .settings import SettingKeys, email_configuration_error, settings, validate_debug_email_address
 from .workflow_notifications import enqueue_notification
 from .wowiport import WowiportService
 
@@ -217,8 +217,8 @@ def invoice_mail_content(invoice, recipient_name="", *, template_key="invoice_te
 
 def queue_automatic_invoice_copies(invoice, correspondence):
     recipients = automatic_invoice_recipients(invoice)
-    if recipients and (not settings.get(SettingKeys.SMTP_HOST).strip() or not settings.get(SettingKeys.SMTP_SENDER).strip()):
-        raise ValueError("Für den automatischen Rechnungsversand fehlen SMTP-Server oder Absenderadresse.")
+    if recipients and (error := email_configuration_error(settings.get(SettingKeys.SMTP_HOST), settings.get(SettingKeys.SMTP_SENDER))):
+        raise ValueError(error)
     for recipient in recipients:
         recipient = invoice_recipient_email(recipient)
         signature = sha256(recipient.casefold().encode()).hexdigest()[:32]
@@ -314,8 +314,8 @@ def delivery_send(invoice_id):
             return invoice_response({"message": "Für die Rechnung läuft bereits ein E-Mail-Versand. Bitte den Versandstatus prüfen."}, 409)
         if completing and (dispatch := existing_dispatch(invoice.id, lock=True)) and dispatch.invoice_dispatch["mode"] == "dms":
             return invoice_response({"message": "Für die Rechnung wurde bereits ein Versand über das DMS vorgemerkt."}, 409)
-        if not settings.get(SettingKeys.SMTP_HOST).strip() or not settings.get(SettingKeys.SMTP_SENDER).strip():
-            raise ValueError("SMTP-Server oder Absenderadresse fehlen. Bitte die E-Mail-Einstellungen ergänzen.")
+        if error := email_configuration_error(settings.get(SettingKeys.SMTP_HOST), settings.get(SettingKeys.SMTP_SENDER)):
+            raise ValueError(error)
         select_delivery_attachments(invoice, without_attachments)
         original = final_invoice_pdf(invoice)
         content = invoice_mail_content(invoice)

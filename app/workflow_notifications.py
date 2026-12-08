@@ -14,7 +14,7 @@ from .models import (
     Commission, CommissionLocalStatus, CommissionSyncState, ExternalCraftsman,
     PushEventType, TicketMirror, User, WorkflowNotification, WowiResponsibleOfficial, utc_now,
 )
-from .settings import SettingKeys, settings, validate_debug_email_address
+from .settings import SettingKeys, email_configuration_error, settings, validate_debug_email_address
 from .email_templates import commission_email_context, render_email_template, set_email_content
 from .mail_service import send_email
 from .utils import ensure_utc, format_local_datetime
@@ -302,8 +302,8 @@ def execute_workflow_notification(item_id):
             db.session.commit()
         host = settings.get(SettingKeys.SMTP_HOST).strip()
         sender = settings.get(SettingKeys.SMTP_SENDER).strip()
-        if not host or not sender:
-            raise RuntimeError("SMTP-Server oder Absenderadresse fehlen.")
+        if error := email_configuration_error(host, sender):
+            raise RuntimeError(error)
         message = EmailMessage()
         message["From"] = sender
         message["To"] = item.payload["recipient"]

@@ -51,6 +51,11 @@ class MailServiceTests(unittest.TestCase):
         smtp_patch = patch.object(self.mail.smtplib, "SMTP", return_value=self.smtp)
         self.smtp_factory = smtp_patch.start()
         self.addCleanup(smtp_patch.stop)
+        http_patch = patch.object(self.mail.requests, "post")
+        self.http = http_patch.start()
+        self.http.return_value.status_code = 200
+        self.http.return_value.json.return_value = {"id": "<queued@example.invalid>", "message": "Queued. Thank you."}
+        self.addCleanup(http_patch.stop)
 
     def message(self):
         message = EmailMessage()
@@ -285,6 +290,213 @@ class MailServiceTests(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, "nicht versendet werden"):
                     self.mail.send_email(self.message(), smtp_host="smtp.example.invalid", smtp_port=2525)
                 self.smtp_factory.assert_called_once()
+
+
+    def configure_mailgun(self, region="eu"):
+        for definition, value in (
+            (self.settings.SettingKeys.MAIL_PROVIDER, "mailgun"),
+            (self.settings.SettingKeys.MAILGUN_DOMAIN, "mg.example.invalid"),
+            (self.settings.SettingKeys.MAILGUN_API_KEY, "test-domain-sending-key"),
+            (self.settings.SettingKeys.MAILGUN_REGION, region),
+        ):
+            self.settings.settings.set(definition, value)
+        self.db.session.commit()
+
+    def send_mailgun(self, message, **values):
+        result = self.mail.send_email(message, smtp_host="", smtp_port=25, **values)
+        self.smtp_factory.assert_not_called()
+        data = self.http.call_args.kwargs["files"]["message"][1]
+        return result, BytesParser(policy=policy.default).parsebytes(data)
+
+    def test_mailgun_regions_use_mime_and_preserve_hidden_recipients_attachments_and_headers(self):
+        for region, host in (("eu", "api.eu.mailgun.net"), ("us", "api.mailgun.net"), ("au", "api.au.mailgun.net")):
+            with self.subTest(region=region):
+                self.configure_mailgun(region)
+                self.http.reset_mock()
+                message = self.message()
+                message["Cc"] = "Kopie <copy@example.invalid>"
+                message["Bcc"] = "hidden@example.invalid"
+                message["Reply-To"] = "reply@example.invalid"
+                message.add_alternative("<p>Ihr Termin wurde bestätigt.</p>", subtype="html")
+                calendar = b"BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n"
+                message.add_attachment(calendar, maintype="text", subtype="calendar", filename="termin.ics")
+                message.add_attachment(b"%PDF-test", maintype="application", subtype="pdf", filename="rechnung.pdf")
+                before = message.as_bytes()
+                result, sent = self.send_mailgun(message)
+                self.assertIsNone(result)
+                self.http.assert_called_once()
+                self.assertEqual(self.http.call_args.args, (f"https://{host}/v3/mg.example.invalid/messages.mime",))
+                values = self.http.call_args.kwargs
+                self.assertEqual(values["auth"], ("api", "test-domain-sending-key"))
+                self.assertEqual(values["data"], [("to", "tenant@example.invalid"), ("to", "copy@example.invalid"), ("to", "hidden@example.invalid")])
+                self.assertEqual(values["timeout"], (10, 30))
+                self.assertFalse(values["allow_redirects"])
+                self.assert_valid_headers(sent)
+                self.assertNotIn("Bcc", sent)
+                self.assertEqual(str(sent["Cc"]), "Kopie <copy@example.invalid>")
+                self.assertEqual(str(sent["Reply-To"]), "reply@example.invalid")
+                self.assertEqual(sent.get_body(preferencelist=("plain",)).get_content().splitlines(), message.get_body(preferencelist=("plain",)).get_content().splitlines())
+                self.assertIn("Ihr Termin wurde bestätigt", sent.get_body(preferencelist=("html",)).get_content())
+                self.assertEqual([(part.get_filename(), part.get_payload(decode=True)) for part in sent.iter_attachments()], [("termin.ics", calendar), ("rechnung.pdf", b"%PDF-test")])
+                self.assertEqual(message.as_bytes(), before)
+
+    def test_mailgun_global_debug_removes_all_real_delivery_and_receipt_recipients(self):
+        self.configure_mailgun()
+        self.set_debug("debug@example.invalid", external=False)
+        self.set_debug("invalid-external-address")
+        message = self.message()
+        for header in ("Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc", "Disposition-Notification-To", "Return-Receipt-To"):
+            message[header] = "real@example.invalid"
+        message["Resent-Date"] = "Tue, 08 Dec 2026 10:00:00 +0100"
+        message["Resent-From"] = "sender@example.invalid"
+        before = message.as_bytes()
+        result, sent = self.send_mailgun(message)
+        self.assertEqual(result, "debug@example.invalid")
+        self.assertEqual(self.http.call_args.kwargs["data"], [("to", result)])
+        self.assertEqual(str(sent["To"]), result)
+        self.assertEqual(str(sent["Subject"]), "[DEBUG] Information zu Ihrem Auftrag")
+        self.assertFalse(any(name.lower() in {"cc", "bcc", "disposition-notification-to", "return-receipt-to"} or name.lower().startswith("resent-") for name in sent.keys()))
+        self.assertEqual(message.as_bytes(), before)
+
+    def test_mailgun_external_debug_recognizes_every_recipient_header_and_explicit_external_mail(self):
+        self.configure_mailgun()
+        self.external_craftsman()
+        self.set_debug("external-debug@example.invalid")
+        for header in ("To", "Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc", None):
+            with self.subTest(header=header):
+                message = self.message()
+                if header == "To":
+                    message.replace_header(header, "EXTERNAL@example.invalid")
+                elif header:
+                    message[header] = "EXTERNAL@example.invalid"
+                result, sent = self.send_mailgun(message, external_craftsman=header is None)
+                self.assertEqual(result, "external-debug@example.invalid")
+                self.assertEqual(self.http.call_args.kwargs["data"], [("to", result)])
+                self.assertEqual(str(sent["To"]), result)
+                self.assertNotIn("Cc", sent)
+
+    def test_mailgun_external_debug_does_not_redirect_internal_or_tenant_messages(self):
+        self.configure_mailgun()
+        self.set_debug("external-debug@example.invalid")
+        result, sent = self.send_mailgun(self.message())
+        self.assertIsNone(result)
+        self.assertEqual(str(sent["To"]), "tenant@example.invalid")
+        self.assertEqual(self.http.call_args.kwargs["data"], [("to", "tenant@example.invalid")])
+
+    def test_mailgun_respects_resent_envelope_without_leaking_hidden_addresses(self):
+        self.configure_mailgun()
+        message = self.message()
+        message["Resent-Date"] = "Tue, 08 Dec 2026 10:00:00 +0100"
+        message["Resent-From"] = "sender@example.invalid"
+        message["Resent-To"] = "resent@example.invalid"
+        message["Resent-Bcc"] = "hidden@example.invalid"
+        _, sent = self.send_mailgun(message)
+        self.assertEqual(self.http.call_args.kwargs["data"], [("to", "resent@example.invalid"), ("to", "hidden@example.invalid")])
+        self.assertNotIn("Resent-Bcc", sent)
+
+    def test_mailgun_requires_its_credentials_but_no_smtp_host(self):
+        self.configure_mailgun()
+        self.assertIsNone(self.settings.email_configuration_error("", "app@example.invalid"))
+        self.assertIn("Absenderadresse", self.settings.email_configuration_error("", ""))
+        self.settings.settings.set(self.settings.SettingKeys.MAILGUN_API_KEY, "")
+        self.db.session.commit()
+        self.assertIn("Mailgun-API-Schlüssel", self.settings.email_configuration_error("", "app@example.invalid"))
+        with self.assertRaises(RuntimeError):
+            self.mail.send_email(self.message(), smtp_host="smtp.example.invalid", smtp_port=25)
+        self.http.assert_not_called()
+        self.smtp_factory.assert_not_called()
+
+    def test_mailgun_invalid_debug_settings_fail_closed(self):
+        self.configure_mailgun()
+        self.set_debug("invalid-debug", external=False)
+        with self.assertRaisesRegex(RuntimeError, "Debug-E-Mail-Einstellung"):
+            self.send_mailgun(self.message())
+        self.http.assert_not_called()
+        self.smtp_factory.assert_not_called()
+
+    def test_mailgun_database_failure_fails_closed(self):
+        self.configure_mailgun()
+        with patch.object(self.db.engine, "connect", side_effect=SQLAlchemyError("unavailable")):
+            with self.assertRaisesRegex(RuntimeError, "Debug-E-Mail-Einstellung"):
+                self.send_mailgun(self.message())
+        self.http.assert_not_called()
+        self.smtp_factory.assert_not_called()
+
+    def test_mailgun_rejections_are_retryable_without_exposing_response_or_api_key(self):
+        self.configure_mailgun()
+        for status in (400, 401, 403, 429):
+            with self.subTest(status=status):
+                self.http.reset_mock()
+                self.http.return_value.status_code = status
+                self.http.return_value.text = "test-domain-sending-key sensitive response"
+                with self.assertRaisesRegex(RuntimeError, f"HTTP {status}") as caught:
+                    self.send_mailgun(self.message())
+                self.assertIsInstance(caught.exception.__cause__, ValueError)
+                self.assertNotIn("test-domain-sending-key", str(caught.exception))
+                self.http.assert_called_once()
+                self.smtp_factory.assert_not_called()
+
+    def test_mailgun_ambiguous_responses_and_network_failures_never_trigger_fallback_or_safe_retry(self):
+        self.configure_mailgun()
+        for status, result in ((302, {}), (408, {}), (500, {}), (200, {}), (200, {"id": ""}), (200, [])):
+            with self.subTest(status=status, result=result):
+                self.http.reset_mock()
+                self.http.return_value.status_code = status
+                self.http.return_value.json.return_value = result
+                with self.assertRaises(RuntimeError) as caught:
+                    self.send_mailgun(self.message())
+                self.assertNotIsInstance(caught.exception.__cause__, ValueError)
+                self.http.assert_called_once()
+                self.smtp_factory.assert_not_called()
+        for error in (self.mail.requests.ReadTimeout("sensitive response"), self.mail.requests.ConnectionError("sensitive response")):
+            with self.subTest(error=type(error).__name__):
+                self.http.reset_mock()
+                self.http.side_effect = error
+                with self.assertRaises(RuntimeError) as caught:
+                    self.send_mailgun(self.message())
+                self.assertNotIsInstance(caught.exception.__cause__, ValueError)
+                self.assertNotIn("sensitive response", str(caught.exception))
+                self.http.assert_called_once()
+                self.smtp_factory.assert_not_called()
+
+    def test_mailgun_connect_timeout_is_known_not_to_have_submitted_the_message(self):
+        self.configure_mailgun()
+        self.http.side_effect = self.mail.requests.ConnectTimeout()
+        with self.assertRaises(RuntimeError) as caught:
+            self.send_mailgun(self.message())
+        self.assertIsInstance(caught.exception.__cause__, ValueError)
+        self.http.assert_called_once()
+        self.smtp_factory.assert_not_called()
+
+    def test_invalid_transport_settings_cannot_be_saved_and_a_stored_invalid_provider_blocks_delivery(self):
+        for definition, value in (
+            (self.settings.SettingKeys.MAIL_PROVIDER, "other"),
+            (self.settings.SettingKeys.MAILGUN_REGION, "other"),
+            (self.settings.SettingKeys.MAILGUN_DOMAIN, "https://mg.example.invalid"),
+            (self.settings.SettingKeys.MAILGUN_DOMAIN, "mg.example.invalid/path"),
+            (self.settings.SettingKeys.MAILGUN_API_KEY, "key internal"),
+        ):
+            with self.subTest(key=definition.key):
+                with self.assertRaises(ValueError):
+                    self.settings.settings.set(definition, value)
+        self.configure_mailgun()
+        self.db.session.query(self.models.AppSetting).filter_by(key=self.settings.SettingKeys.MAIL_PROVIDER.key).update({"value_text": "other"})
+        self.db.session.commit()
+        with self.assertRaises(RuntimeError):
+            self.send_mailgun(self.message())
+        self.http.assert_not_called()
+        self.smtp_factory.assert_not_called()
+
+    def test_mailgun_secret_and_provider_are_retained_when_omitted_from_a_settings_form(self):
+        self.configure_mailgun()
+        definition = self.settings.SettingKeys.MAILGUN_API_KEY
+        self.settings.settings.set_from_form(definition, "")
+        for item in (self.settings.SettingKeys.MAIL_PROVIDER, self.settings.SettingKeys.MAILGUN_REGION, self.settings.SettingKeys.MAILGUN_DOMAIN):
+            self.settings.settings.set_from_form(item, None)
+        self.db.session.commit()
+        self.assertEqual(self.settings.settings.get(definition), "test-domain-sending-key")
+        self.assertEqual(self.settings.settings.get(self.settings.SettingKeys.MAIL_PROVIDER), "mailgun")
+        self.assertTrue(self.models.AppSetting.query.filter_by(key=definition.key).one().is_secret)
 
 
 if __name__ == "__main__":

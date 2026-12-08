@@ -176,7 +176,7 @@ Nach dem Update die oben beschriebene Datenbankmigration ausführen. Bestehende 
 
 Die Rechnungsübersicht zeigt standardmäßig die eigene Zuständigkeit. Sachbearbeiter bezeichnet den Ersteller; Zuständig bezeichnet die aktuelle Bearbeitung. Beide Angaben und der Status lassen sich unabhängig filtern. Die Dashboard-Kachel „Meine Rechnungen“ öffnet die eigenen Entwürfe und festgeschriebenen Rechnungen.
 
-Die Zuständigkeit kann auch nach der Festschreibung geändert werden. Zur Auswahl stehen aktive Administratoren und Benutzer mit der Berechtigung „Rechnungen bearbeiten“. Die Benachrichtigung läuft über die vorhandene E-Mail-Warteschlange des Hintergrundworkers. SMTP und die öffentliche Anwendungsadresse müssen wie für andere System-E-Mails eingerichtet sein.
+Die Zuständigkeit kann auch nach der Festschreibung geändert werden. Zur Auswahl stehen aktive Administratoren und Benutzer mit der Berechtigung „Rechnungen bearbeiten“. Die Benachrichtigung läuft über die vorhandene E-Mail-Warteschlange des Hintergrundworkers. Der gewählte E-Mail-Versanddienst und die öffentliche Anwendungsadresse müssen wie für andere System-E-Mails eingerichtet sein.
 
 Unter Einstellungen → Rechnungen lassen sich Überschrift und Text für Anschreiben vorbelegen. Die aufgeführten Platzhalter werden beim Erzeugen der PDF mit den Rechnungsdaten gefüllt. Im Overlay kann das Anschreiben pro Rechnung angepasst, als gemeinsame PDF mit Rechnung und Anlagen geprüft, gespeichert und entfernt werden. Es verwendet die gespeicherten Rechnungsdaten und steht schon im Entwurf zur Verfügung.
 
@@ -296,3 +296,17 @@ Synchronisierungsberichte neuer WattNu-Versionen ergänzen je Eintrag `requests`
 Das Backend speichert abgewiesene mobile Vergleichsstände zusätzlich unabhängig vom Gerätebericht. Unter „Synchronisierung → Serverseitig erfasste Auftragskonflikte“ sind App-Vergleichsstand, Serverstand bei Ablehnung und relevante übermittelte Änderungen einsehbar. Abweichende Felder werden markiert. Details zu Bereinigung, Bestätigungsstatus und Bereitstellung stehen in [docs/mobile-sync-conflicts.md](docs/mobile-sync-conflicts.md).
 
 `POST /api/mobile/offline-data` weist ungültige Datenbereiche einzeln mit Status 400 und Code `invalid_resource` in `items` ab. Gültige Datenbereiche desselben Aufrufs werden weiter geladen; die Berechtigungen und die Liste erlaubter Abrufpfade gelten weiterhin. Ungültige Anfragehüllen und mehr als 30 Datenbereiche werden weiterhin als gesamte Anfrage abgewiesen. Zuerst das Backend, danach die neue WattNu-Version bereitstellen. Bereits gespeicherte Berichte werden erst bei einer erneuten Meldung des jeweiligen Geräts um die zusätzlichen Angaben ergänzt; eine Datenbankmigration ist nicht erforderlich.
+
+# E-Mail-Versand über SMTP oder Mailgun
+
+Unter Einstellungen → E-Mail lässt sich der Versanddienst zwischen SMTP-Server und Mailgun-API wählen. Bestehende Installationen verwenden weiterhin SMTP. Für Mailgun die Versanddomain, den dafür berechtigten API-Schlüssel und die passende Region (EU, US oder AU) eintragen. Der API-Schlüssel ist als geheime Einstellung maskiert; ein leeres Eingabefeld behält den gespeicherten Schlüssel bei. SMTP-Server und SMTP-Port werden bei ausgewählter Mailgun-API nicht benötigt. Die vorhandene Absenderadresse gilt für beide Versanddienste.
+
+Beide Debug-Einstellungen greifen vor der Übergabe an den ausgewählten Versanddienst. Die allgemeine Debug-Adresse leitet alle E-Mails ausschließlich an diese Adresse um und hat Vorrang. Die Debug-Adresse für externe Handwerker fängt nur deren E-Mails ab. In Debug-Mails werden sämtliche ursprünglichen To-, CC-, BCC-, Resent- und Empfangsbestätigungs-Empfänger entfernt. Ist die Debug-Konfiguration ungültig oder nicht lesbar, wird nicht versendet. PDF-Anhänge, Kalenderdateien und HTML-/Text-Inhalte werden über die Mailgun-MIME-Schnittstelle übertragen. Rechnungs-E-Mails behalten die Sachbearbeiter-Kopie; im Debug-Modus wird auch diese umgeleitet und der echte Rechnungsabschluss nicht als versendet markiert.
+
+Es gibt keinen automatischen Wechsel von Mailgun auf SMTP. Bei einem unklaren Versandstatus, etwa nach einer unterbrochenen Übertragung, muss vor erneutem Versand in Mailgun geprüft werden, ob die Nachricht bereits angenommen wurde. Für die neuen E-Mail-Einstellungen ist keine Datenbankmigration und kein Wowiport-Abgleich nötig.
+
+# Weiterbelastungen löschen
+
+Benutzer mit der Berechtigung „Rechnungen bearbeiten“ können Weiterbelastungen über „Weiterbelastung löschen“ auch nach Freigabe, Versand oder Rücknahme entfernen. Maßgeblich ist die interne Rechnungsnummer: Sobald ein Vorgang eine Nummer aus dem Rechnungsnummern-Pool hat, ist das Löschen gesperrt, auch bei einem Entwurf. Die Nummer der Fremdrechnung steht separat und verhindert das Löschen einer Weiterbelastung nicht.
+
+Beim Löschen werden die lokalen Daten und zugehörigen lokalen Rechnungs-/Anhangsdateien entfernt. Vorgemerkte E-Mails werden verworfen und noch offene DMS-Aufträge abgebrochen. Während ein Worker gerade versendet oder an das DMS übergibt, muss dessen Abschluss abgewartet werden. Bereits archivierte DMS-Dokumente, ursprüngliche Fremdrechnungen im DMS und das Löschprotokoll bleiben erhalten. Andere Weiterbelastungen derselben Fremdrechnung bleiben bestehen.

@@ -19,7 +19,7 @@ from .models import (
     CommissionTenantNotification, CommissionTenantSmsNotification, CommissionTicketLink, CraftActivity,
     ExternalCraftsman, TicketMirror, User, WowiLicenseAgreement, utc_now,
 )
-from .settings import SettingKeys, normalize_ticket_source_ids, settings
+from .settings import email_configuration_error, SettingKeys, normalize_ticket_source_ids, settings
 from .sms_service import sms_is_suppressed
 from .user_sync import extract_craftsman_display_name
 from .email_templates import commission_email_context, render_email_template, set_email_content
@@ -426,8 +426,8 @@ def execute_tenant_notification(item_id: int) -> None:
     if pending:
         smtp_host = settings.get(SettingKeys.SMTP_HOST).strip()
         smtp_sender = settings.get(SettingKeys.SMTP_SENDER).strip()
-        if not smtp_host or not smtp_sender:
-            raise RuntimeError("SMTP-Server oder Absenderadresse fehlen.")
+        if error := email_configuration_error(smtp_host, smtp_sender):
+            raise RuntimeError(error)
     for address in pending:
         message = EmailMessage()
         message["From"] = smtp_sender

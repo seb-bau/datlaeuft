@@ -1,11 +1,14 @@
 import importlib
+import importlib.util
 import sys
 import unittest
 from datetime import date
 from decimal import Decimal
+from email import policy
+from email.parser import BytesParser
 from hashlib import sha256
 from io import BytesIO
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import test_invoice_tenant_billing as fixtures
 from pypdf import PdfReader
@@ -298,3 +301,138 @@ class ExternalChargeTests(unittest.TestCase):
         self.client.post(f"/admin/invoices/{item.id}/delete")
         self.assertFalse(path.exists())
         self.assertEqual(self.models.ExternalCharge.query.count(), 0)
+
+    def dms_job(self, item, identity, status):
+        job = self.models.DmsDocument(
+            id=identity, document_type="external_charge", entity_type="invoice", entity_id=item.id,
+            filename="weiterbelastung.pdf", storage_name=f"{identity}.pdf", sha256="a" * 64,
+            context={}, status=status, available_at=self.models.utc_now(), created_at=self.models.utc_now(),
+        )
+        self.db.session.add(job)
+        return job
+
+    def test_invoice_users_can_delete_unnumbered_charges_in_every_status_and_remove_only_their_local_pdf(self):
+        counter = self.company.invoice_counter
+        other = self.ready_charge()
+        other_path = self.invoice_document.resolve_invoice_document_path(other.document_filename)
+        for status in ("draft", "finalized", "completed", "canceled"):
+            with self.subTest(status=status):
+                self.login(self.creator)
+                item = self.ready_charge()
+                item.status = "finalized" if status == "completed" else status
+                if status == "completed":
+                    item.completed_at = self.models.utc_now()
+                    item.completion_mode = "print"
+                self.db.session.commit()
+                identity = item.id
+                path = self.invoice_document.resolve_invoice_document_path(item.document_filename)
+                self.login(self.reviewer)
+                self.assertFalse(self.reviewer.is_admin)
+                page = self.client.get(f"/admin/invoices/recharges/{identity}")
+                self.assertEqual(page.status_code, 200)
+                self.assertIn("Weiterbelastung löschen".encode(), page.data)
+                response = self.client.post(f"/admin/invoices/{identity}/delete")
+                self.assertEqual(response.status_code, 302)
+                self.assertIsNone(self.db.session.get(self.models.Invoice, identity))
+                self.assertIsNone(self.db.session.get(self.models.ExternalCharge, identity))
+                self.assertFalse(path.exists())
+                self.assertTrue(other_path.is_file())
+                self.assertIsNotNone(self.db.session.get(self.models.Invoice, other.id))
+                self.assertEqual(self.company.invoice_counter, counter)
+                self.assertEqual(self.client.get(f"/admin/invoices/recharges/{identity}").status_code, 404)
+
+    def test_deletion_requires_invoice_permission_and_protects_pool_numbers_even_for_drafts(self):
+        item = self.ready_charge()
+        identity = item.id
+        self.creator.can_manage_invoices = False
+        self.db.session.commit()
+        self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 403)
+        self.assertIsNotNone(self.db.session.get(self.models.Invoice, identity))
+        self.login(self.reviewer)
+        item.invoice_number = "POOL-2026-001"
+        for status in ("draft", "finalized", "canceled"):
+            with self.subTest(status=status):
+                item.status = status
+                self.db.session.commit()
+                self.assertFalse(item.can_delete)
+                self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 302)
+                self.assertIsNotNone(self.db.session.get(self.models.Invoice, identity))
+                page = self.client.get(f"/admin/invoices/recharges/{identity}")
+                self.assertNotIn("Weiterbelastung löschen".encode(), page.data)
+
+    def test_deletion_discards_pending_mail_and_dms_jobs_and_keeps_archived_document_history(self):
+        item = self.ready_charge()
+        other = self.ready_charge()
+        notifications = [self.workflow.enqueue_notification(f"charge-delete-{state}", "invoice_delivery", payload={
+            "invoice_id": item.id, "document_filename": item.document_filename, "document_sha256": item.document_sha256,
+        }) for state in ("pending", "failed", "uncertain", "sent")]
+        for notification, state in zip(notifications, ("pending", "failed", "uncertain", "sent")):
+            notification.state = state
+        untouched = self.workflow.enqueue_notification("other-charge", "invoice_delivery", payload={"invoice_id": other.id})
+        pending = self.dms_job(item, "pending-document", "pending")
+        archived = self.dms_job(item, "archived-document", "archived")
+        archived.dms_document_id = "remote-archive-id"
+        other_job = self.dms_job(other, "other-document", "pending")
+        self.db.session.commit()
+        self.assertEqual(self.client.post(f"/admin/invoices/{item.id}/delete").status_code, 302)
+        self.assertEqual([notification.state for notification in notifications], ["discarded", "discarded", "discarded", "sent"])
+        self.assertEqual(untouched.state, "pending")
+        self.assertEqual(pending.status, "cancelled")
+        self.assertEqual(archived.status, "archived")
+        self.assertEqual(archived.dms_document_id, "remote-archive-id")
+        self.assertEqual(other_job.status, "pending")
+        for notification in notifications:
+            self.assertFalse(self.delivery.invoice_delivery_is_current(notification))
+
+    def test_deletion_waits_for_an_active_email_or_dms_worker_and_keeps_queued_jobs_unchanged(self):
+        for transport in ("mail", "dms"):
+            with self.subTest(transport=transport):
+                item = self.ready_charge()
+                identity = item.id
+                notification = self.workflow.enqueue_notification(f"active-{transport}", "invoice_delivery", payload={"invoice_id": identity})
+                notification.state = "sending" if transport == "mail" else "pending"
+                document = self.dms_job(item, f"active-{transport}-document", "processing" if transport == "dms" else "pending")
+                self.db.session.commit()
+                self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 302)
+                self.assertIsNotNone(self.db.session.get(self.models.Invoice, identity))
+                self.assertEqual(notification.state, "sending" if transport == "mail" else "pending")
+                self.assertEqual(document.status, "processing" if transport == "dms" else "pending")
+                notification.state, document.status = "sent", "archived"
+                self.db.session.commit()
+                self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 302)
+                self.assertIsNone(self.db.session.get(self.models.Invoice, identity))
+
+    def test_mailgun_worker_sends_charge_pdf_and_caseworker_copy_without_smtp_and_obeys_debug_completion(self):
+        specification = importlib.util.spec_from_file_location(self.package_name + ".mailgun_integration", self.root / "app/mail_service.py")
+        mail = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(mail)
+        for definition, value in (
+            (self.settings.SettingKeys.SMTP_HOST, ""),
+            (self.settings.SettingKeys.MAIL_PROVIDER, "mailgun"),
+            (self.settings.SettingKeys.MAILGUN_DOMAIN, "mg.example.invalid"),
+            (self.settings.SettingKeys.MAILGUN_API_KEY, "test-domain-key"),
+        ):
+            self.settings.settings.set(definition, value)
+        self.db.session.commit()
+        for debug in (False, True):
+            with self.subTest(debug=debug):
+                self.settings.settings.set(self.settings.SettingKeys.SMTP_DEBUG_RECIPIENT, "debug@example.invalid" if debug else "")
+                self.db.session.commit()
+                item = self.ready_charge()
+                with patch.object(self.letters, "tenant_letter_payment", return_value=self.payment()):
+                    self.client.post(f"/admin/invoices/{item.id}/tenant-charge", data=self.letter_form())
+                    response = self.queue(item, complete_invoice=True)
+                self.assertEqual(response.status_code, 202, response.data)
+                response = Mock(status_code=200)
+                response.json.return_value = {"id": "<queued@example.invalid>"}
+                with patch.object(self.workflow, "send_email", mail.send_email), patch.object(mail.requests, "post", return_value=response) as http, patch.object(mail.smtplib, "SMTP") as smtp:
+                    self.assertEqual(self.workflow.process_workflow_notification_batch(limit=1), 1)
+                smtp.assert_not_called()
+                http.assert_called_once()
+                expected = ["debug@example.invalid"] if debug else ["office@example.invalid", self.creator.email]
+                self.assertEqual(http.call_args.kwargs["data"], [("to", address) for address in expected])
+                message = BytesParser(policy=policy.default).parsebytes(http.call_args.kwargs["files"]["message"][1])
+                content = next(message.iter_attachments()).get_payload(decode=True)
+                self.assertIn("FREMDRECHNUNG", PdfReader(BytesIO(content)).pages[-1].extract_text())
+                self.db.session.refresh(item)
+                self.assertEqual(item.completed_at is None, debug)

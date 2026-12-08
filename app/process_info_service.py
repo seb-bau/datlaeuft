@@ -26,7 +26,7 @@ from .models import (
     User,
     utc_now,
 )
-from .settings import SettingKeys, settings
+from .settings import SettingKeys, email_configuration_error, settings
 from .wowiport import WowiportService
 from email.utils import parseaddr
 
@@ -1387,10 +1387,8 @@ def send_commission_status_email(
         SettingKeys.SMTP_SENDER
     ).strip()
 
-    if not smtp_host or not smtp_sender:
-        raise RuntimeError(
-            "SMTP-Server oder Absenderadresse fehlen."
-        )
+    if error := email_configuration_error(smtp_host, smtp_sender):
+        raise RuntimeError(error)
 
     template_key = {
         "Auftrag abgelehnt": "commission_rejected",
@@ -1426,11 +1424,8 @@ def _send_process_info_email(
         SettingKeys.SMTP_SENDER
     ).strip()
 
-    if not smtp_host or not smtp_sender:
-        raise RuntimeError(
-            "SMTP-Server oder "
-            "Absenderadresse fehlen."
-        )
+    if error := email_configuration_error(smtp_host, smtp_sender):
+        raise RuntimeError(error)
 
     references = [
         (

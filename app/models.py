@@ -4493,6 +4493,10 @@ class Invoice(db.Model):
         return self.invoice_kind == InvoiceKind.EXTERNAL_CHARGE.value
 
     @property
+    def can_delete(self) -> bool:
+        return not self.invoice_number
+
+    @property
     def reference_number(self) -> str | None:
         return self.external_charge.invoice_number if self.is_external_charge and self.external_charge else self.invoice_number
 
