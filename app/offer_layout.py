@@ -5,6 +5,7 @@ from .document_layout import compile_document_layout, document_layout_values, re
 
 DEFAULT_OFFER_LAYOUT = (Path(__file__).parent / "templates" / "admin" / "offer_pdf.html").read_text(encoding="utf-8")
 OFFER_LAYOUT_FIELDS = {
+    "seller_phone": "Persönliche Durchwahl der Sachbearbeitung oder Telefonnummer des Buchwerks",
     "document_title": "Angebot",
     "offer_number": "Angebotsnummer oder Entwurfskennung",
     "offer_date_formatted": "Angebotsdatum",
@@ -37,6 +38,7 @@ def render_offer_html(context, layout):
 
 def example_offer_layout_context() -> dict:
     return {
+        "seller_phone": "02306 202-123",
         "document_title": "Angebot", "offer_number": "AN-BEISPIEL-001", "offer_date_formatted": "17.11.2026",
         "valid_until_formatted": "17.12.2026", "recipient_name": "Max Mustermann",
         "recipient_address": ["Max Mustermann", "Musterstraße 12", "12345 Musterstadt"],

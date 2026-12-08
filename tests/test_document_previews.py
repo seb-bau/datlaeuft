@@ -239,6 +239,35 @@ class DocumentPreviewTests(unittest.TestCase):
         self.assertEqual(position.display_article_number, "")
 
 
+    def test_invoice_and_offer_pdf_use_personal_phone_and_fall_back_to_company_phone(self):
+        self.company.seller_phone = "02306 202-0"
+        self.creator.phone = "02306 202-123"
+        self.db.session.commit()
+        for kind in ("invoice", "offer"):
+            item = self.draft(kind)
+            item.seller_phone = self.company.seller_phone
+            for phone, expected in (("02306 202-123", "02306 202-123"), (None, "02306 202-0"), ("   ", "02306 202-0")):
+                with self.subTest(kind=kind, phone=phone):
+                    self.creator.phone = phone
+                    self.db.session.commit()
+                    response = self.client.post(f"/admin/{kind}s/{item.id}/preview", data=self.draft_form())
+                    self.assertIn(expected, self.pdf_text(response))
+                    self.assertEqual(item.seller_phone, "02306 202-0")
+            self.creator.phone = "02306 202-123"
+
+    def test_invoice_phone_follows_the_responsible_user_and_falls_back_when_their_phone_is_missing(self):
+        item = self.draft("invoice")
+        item.responsible_user = self.reviewer
+        item.seller_phone = "02306 202-0"
+        self.creator.phone = "02306 202-123"
+        for phone, expected in (("02306 202-456", "02306 202-456"), (None, "02306 202-0")):
+            with self.subTest(phone=phone):
+                self.reviewer.phone = phone
+                self.db.session.commit()
+                context = self.document_previews.invoice_preview_context(item)
+                self.assertEqual(context["seller_phone"], expected)
+
+
 class ArticleNumberMigrationTests(unittest.TestCase):
     def test_upgrade_preserves_existing_codes_and_accepts_empty_numbers(self):
         engine = sa.create_engine("sqlite://")

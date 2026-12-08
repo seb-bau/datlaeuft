@@ -310,3 +310,9 @@ Es gibt keinen automatischen Wechsel von Mailgun auf SMTP. Bei einem unklaren Ve
 Benutzer mit der Berechtigung „Rechnungen bearbeiten“ können Weiterbelastungen über „Weiterbelastung löschen“ auch nach Freigabe, Versand oder Rücknahme entfernen. Maßgeblich ist die interne Rechnungsnummer: Sobald ein Vorgang eine Nummer aus dem Rechnungsnummern-Pool hat, ist das Löschen gesperrt, auch bei einem Entwurf. Die Nummer der Fremdrechnung steht separat und verhindert das Löschen einer Weiterbelastung nicht.
 
 Beim Löschen werden die lokalen Daten und zugehörigen lokalen Rechnungs-/Anhangsdateien entfernt. Vorgemerkte E-Mails werden verworfen und noch offene DMS-Aufträge abgebrochen. Während ein Worker gerade versendet oder an das DMS übergibt, muss dessen Abschluss abgewartet werden. Bereits archivierte DMS-Dokumente, ursprüngliche Fremdrechnungen im DMS und das Löschprotokoll bleiben erhalten. Andere Weiterbelastungen derselben Fremdrechnung bleiben bestehen.
+
+# Persönliche Durchwahl in Rechnungen und Angeboten
+
+Neue Rechnungen und Stornorechnungen verwenden die persönliche Telefonnummer der zuständigen Sachbearbeitung; ohne Zuständigkeit wird die erstellende Person verwendet. Angebote verwenden die persönliche Telefonnummer der erstellenden Person. Fehlt bei der maßgeblichen Person eine Durchwahl oder enthält sie nur Leerzeichen, gilt weiterhin die im Dokument hinterlegte Buchwerksnummer beziehungsweise die Telefonnummer des Buchwerks.
+
+Die Nummer erscheint in den Standard-PDF-Layouts unter „Telefon“ und in der Vorschau. Rechnungen verwenden dieselbe Nummer auch in den ZUGFeRD-/E-Rechnungsdaten (BT-42). Individuelle Rechnungs- und Angebotslayouts können die Nummer über `{{ seller_phone }}` ausgeben. Bereits erzeugte, festgeschriebene PDFs werden nicht nachträglich geändert. Es ist keine neue Datenbankmigration nötig; die persönliche Telefonnummer muss im Benutzerkonto hinterlegt beziehungsweise aus Wowiport synchronisiert sein.

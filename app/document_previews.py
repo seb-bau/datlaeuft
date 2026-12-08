@@ -18,6 +18,7 @@ def address_lines(item, prefix="recipient") -> list[str]:
 
 
 def invoice_preview_context(invoice) -> dict:
+    from .document_contact import document_contact_phone
     from .invoice_document import _company_value, _format_date, _format_money, _prepare_positions, _prepare_vat_rows
     from .models import InvoiceKind
 
@@ -32,6 +33,7 @@ def invoice_preview_context(invoice) -> dict:
     is_cancellation = invoice.invoice_kind == InvoiceKind.CANCELLATION.value
     original = invoice.original_invoice if is_cancellation else None
     context = {
+        "seller_phone": document_contact_phone(invoice, _company_value(invoice, ("seller_phone",), ("invoice_phone", "seller_phone"), default="")),
         "document_title": "Stornorechnung" if is_cancellation else "Rechnung",
         "invoice_number": number, "invoice_date_formatted": _format_date(invoice.invoice_date),
         "due_date_formatted": due, "service_date_formatted": service_from if service_from == service_to else " bis ".join(value for value in (service_from, service_to) if value),
