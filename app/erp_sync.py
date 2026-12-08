@@ -275,10 +275,13 @@ def process_outbox_batch(limit: int) -> int:
 
 def claim_outbox_operation() -> int | None:
     previous = ErpOutboxOperation.__table__.alias()
-    status_update_in_progress = db.select(previous.c.id).where(
+    earlier_status_pending = db.select(previous.c.id).where(
         previous.c.commission_id == ErpOutboxOperation.commission_id,
         previous.c.id < ErpOutboxOperation.id,
-        previous.c.state == ErpOutboxState.PROCESSING.value,
+        (previous.c.state == ErpOutboxState.PROCESSING.value) | (
+            (ErpOutboxOperation.operation_type != ErpOperationType.CANCEL_COMMISSION_FROM_OFFICE.value)
+            & previous.c.state.in_((ErpOutboxState.PENDING.value, ErpOutboxState.FAILED.value))
+        ),
         previous.c.operation_type.in_(ERP_OPERATION_STATUS),
     ).exists()
     operation = ErpOutboxOperation.query.filter(
@@ -290,8 +293,8 @@ def claim_outbox_operation() -> int | None:
         ),
         ErpOutboxOperation.available_at <= utc_now(),
         ErpOutboxOperation.commission.has(Commission.approval_state != "pending"),
-        (ErpOutboxOperation.operation_type != ErpOperationType.CANCEL_COMMISSION_FROM_OFFICE.value)
-        | ~status_update_in_progress,
+        ~ErpOutboxOperation.operation_type.in_(ERP_OPERATION_STATUS)
+        | ~earlier_status_pending,
     ).order_by(
         ErpOutboxOperation.available_at.asc(),
         ErpOutboxOperation.id.asc(),
@@ -424,10 +427,21 @@ def execute_outbox_operation(
 
     elif operation.operation_type == ErpOperationType.ACCEPT_COMMISSION.value:
         require_erp_id(commission)
-        service.mark_commission_accepted(commission.erp_id)
-        commission.status_id = 7
-        commission.status_code = "Accepted"
-        if not commission.needs_completion_review and commission.rejected_at is None and commission.review_resolved_at is None:
+        if commission.status_id not in (9, 10, 11):
+            service.mark_commission_accepted(commission.erp_id)
+        db.session.refresh(commission, with_for_update=True)
+        previous_local_status = commission.local_status
+        if commission.status_id not in (9, 10, 11):
+            commission.status_id = 7
+            commission.status_code = "Accepted"
+        if (
+            commission.status_id not in (9, 10, 11) and commission.local_status in {
+                CommissionLocalStatus.WAITING_FOR_ACCEPTANCE.value,
+                CommissionLocalStatus.OPEN.value,
+                CommissionLocalStatus.IN_PROGRESS.value,
+            }
+            and commission.rejected_at is None and commission.review_resolved_at is None
+        ):
             commission.local_status = CommissionLocalStatus.IN_PROGRESS.value
 
     elif operation.operation_type == ErpOperationType.CANCEL_COMMISSION.value:
@@ -594,9 +608,24 @@ def finish_outbox_operation(operation_id: int) -> None:
     operation.locked_at = None
     operation.last_error = None
     commission = operation.commission
+    db.session.flush()
+    db.session.refresh(commission, with_for_update=True)
     if not commission.has_pending_cancellation or operation.operation_type == ErpOperationType.CANCEL_COMMISSION_FROM_OFFICE.value:
-        commission.erp_sync_state = CommissionSyncState.SYNCED.value
-        commission.erp_sync_message = None
+        remaining_query = ErpOutboxOperation.query.filter(
+            ErpOutboxOperation.commission_id == commission.id,
+            ErpOutboxOperation.id != operation.id,
+            ErpOutboxOperation.operation_type.in_(ERP_OPERATION_STATUS),
+            ErpOutboxOperation.state.in_((ErpOutboxState.PENDING.value, ErpOutboxState.PROCESSING.value, ErpOutboxState.FAILED.value)),
+        )
+        if commission.local_status == CommissionLocalStatus.CANCELED.value and commission.status_id == 10:
+            remaining_query = remaining_query.filter(ErpOutboxOperation.operation_type == ErpOperationType.CANCEL_COMMISSION_FROM_OFFICE.value)
+        remaining = remaining_query.order_by((ErpOutboxOperation.state == ErpOutboxState.FAILED.value).desc(), ErpOutboxOperation.id).with_for_update().first()
+        commission.erp_sync_state = (
+            CommissionSyncState.SYNCED.value if remaining is None else
+            CommissionSyncState.FAILED.value if remaining.state == ErpOutboxState.FAILED.value else
+            CommissionSyncState.PENDING.value
+        )
+        commission.erp_sync_message = remaining.last_error if remaining is not None and remaining.state == ErpOutboxState.FAILED.value else None
 
     audit(
         "erp.outbox.succeeded",

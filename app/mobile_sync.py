@@ -13,6 +13,7 @@ from werkzeug.exceptions import HTTPException
 from .extensions import db
 from .models import Commission, CommissionLocalStatus, ErpOutboxOperation, MobileSyncOperation, MobileSyncDelivery, ProcessInfo, utc_now
 from .mobile_transaction import current_mobile_transaction
+from .mobile_sync_conflicts import resolve_mobile_sync_conflict, store_mobile_sync_conflict
 
 
 mobile_sync_bp = Blueprint("mobile_sync", __name__, url_prefix="/api/mobile")
@@ -226,7 +227,9 @@ def offline_operation():
             return None
         if row.request_sha256 != signature:
             return jsonify(message="Diese Vorgangs-ID wurde für andere Daten verwendet.", code="operation_reused"), 409
-        return jsonify(row.response_payload)
+        response = jsonify(row.response_payload)
+        resolve_mobile_sync_conflict(user_id, operation_id)
+        return response
 
     existing = receipt()
     if existing is not None:
@@ -281,6 +284,7 @@ def offline_operation():
                 return current
             current_value = normalized_value(base["path"], current.get_json(), base.get("target_id"))
             expected_value = base.get("value")
+            comparison_predecessor = None
             allow_own_completion = (
                 method == "POST"
                 and path == parent + "/time"
@@ -295,10 +299,16 @@ def offline_operation():
                 key = base["path"] + (f"#{base['target_id']}" if base.get("target_id") is not None else "")
                 if key in predecessor.response_payload.get("baselines", {}):
                     expected_value = predecessor.response_payload["baselines"][key]
+                    comparison_predecessor = predecessor_id
                     baseline_matches = matches_baseline(
                         current_value, expected_value, status_change, allow_own_completion=allow_own_completion,
                     )
             if not baseline_matches:
+                store_mobile_sync_conflict(
+                    user_id, operation_id, commission_id, method, path, base["path"],
+                    expected_value, current_value, body, predecessor_id=comparison_predecessor,
+                    submitted_base=base.get("value"),
+                )
                 return jsonify(message="Der Serverstand wurde zwischenzeitlich geändert.", code="conflict", current=current_value, local=operation.get("body"), base=expected_value), 409
         elif not settled and parent and not path.endswith(("/infos", "/infos/read")) and not (method == "POST" and path.endswith(("/time", "/materials", "/photos"))):
             return jsonify(message="Der Vergleichsstand fehlt.", code="missing_base"), 409
@@ -352,6 +362,7 @@ def offline_operation():
         receipt_row.response_payload = result
         db.session.commit()
         succeeded = True
+        resolve_mobile_sync_conflict(user_id, operation_id)
         return jsonify(result)
     except HTTPException as error:
         db.session.rollback()

@@ -13,7 +13,7 @@ from threading import Event
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
-from flask import Flask, abort, jsonify, request
+from flask import Flask, abort, jsonify, request, url_for
 from flask_jwt_extended import JWTManager, create_access_token, get_jwt_identity
 from flask_sqlalchemy import SQLAlchemy
 from jinja2 import Environment, FileSystemLoader
@@ -66,6 +66,8 @@ class MobileSynchronizationTests(unittest.TestCase):
         cls.transactions = importlib.import_module(cls.package_name + ".mobile_transaction")
         cls.sync = importlib.import_module(cls.package_name + ".mobile_sync")
         cls.app.register_blueprint(cls.sync.mobile_sync_bp)
+        cls.app.add_url_rule("/admin/sync-health", endpoint="admin.sync_health", view_func=lambda: "")
+        cls.app.add_url_rule("/admin/commissions/<int:commission_id>", endpoint="admin.commission_detail", view_func=lambda commission_id: "")
 
         @cls.app.get("/api/commissions/<int:commission_id>")
         def detail(commission_id):
@@ -162,7 +164,7 @@ class MobileSynchronizationTests(unittest.TestCase):
 
         cls.tables = [model.__table__ for model in (
             cls.models.User, cls.models.Commission, cls.models.TimeEntry,
-            cls.models.MobileSyncOperation, cls.models.MobileSyncDelivery, cls.models.MobileSyncReport,
+            cls.models.MobileSyncOperation, cls.models.MobileSyncDelivery, cls.models.MobileSyncReport, cls.models.MobileSyncConflict,
             cls.models.ErpOutboxOperation, cls.models.ProcessInfo,
         )]
 
@@ -366,6 +368,104 @@ class MobileSynchronizationTests(unittest.TestCase):
         self.assertEqual(response.status_code, 409)
         self.assertEqual(response.json["code"], "conflict")
         self.assertEqual(self.models.TimeEntry.query.count(), 0)
+
+    def test_conflict_snapshots_survive_rollback_render_safely_and_resolve_on_success(self):
+        commission = self.db.session.get(self.models.Commission, 10)
+        commission.local_status = "done"
+        self.db.session.commit()
+        operation = self.operation(body={"minutes": 60, "note": "<script>alert(1)</script>" + "x" * 5000, "secret_field": "discard-this"})
+        operation["base"]["value"]["assigned_user"]["display_name"] = "<script>alert(2)</script>"
+        for _ in range(2):
+            response = self.post(operation)
+            self.assertEqual((response.status_code, response.json["code"]), (409, "conflict"))
+        model = self.models.MobileSyncConflict
+        row = self.db.session.get(model, (1, operation["id"]))
+        self.assertEqual((model.query.count(), row.attempts), (1, 2))
+        self.assertEqual(row.details["base"]["local_status"], "waiting_for_acceptance")
+        self.assertEqual(row.details["current"]["local_status"], "done")
+        self.assertTrue(row.details["truncated"])
+        self.assertLessEqual(len(row.details["local"]["note"]), 1001)
+        self.assertNotIn("secret_field", row.details["local"])
+        self.assertIsNone(self.db.session.get(model, (2, operation["id"])))
+        self.assertEqual(self.models.MobileSyncOperation.query.count(), 0)
+        self.assertEqual(self.models.TimeEntry.query.count(), 0)
+        conflicts = importlib.import_module(self.package_name + ".mobile_sync_conflicts")
+        with self.app.test_request_context("/admin/sync-health?conflict_state=unconfirmed"):
+            context = conflicts.mobile_sync_conflict_context()
+            environment = Environment(loader=FileSystemLoader(Path(__file__).resolve().parents[1] / "app/templates"), autoescape=True)
+            page = environment.get_template("admin/_mobile_sync_conflicts.html").render(mobile_sync_conflicts=context, url_for=url_for)
+            self.assertEqual(context["pagination"].total, 1)
+            self.assertIn("Wartet auf Annahme", page)
+            self.assertIn("Erledigt", page)
+            self.assertIn("Erfolg nicht bestätigt", page)
+            self.assertIn(operation["id"], page)
+            self.assertNotIn("<script>", page)
+            self.assertIn("table-warning", page)
+        operation["base"]["value"] = self.sync.normalized_value("/api/commissions/10", self.client.get("/api/commissions/10", headers=self.headers).json)
+        self.assertEqual(self.post(operation).status_code, 200)
+        self.assertEqual(self.post(operation).status_code, 200)
+        self.db.session.expire_all()
+        row = self.db.session.get(model, (1, operation["id"]))
+        self.assertIsNotNone(row.resolved_at)
+        self.assertEqual(row.details["base"]["local_status"], "waiting_for_acceptance")
+        self.assertEqual(self.models.TimeEntry.query.count(), 1)
+        row.resolved_at = None
+        self.db.session.commit()
+        with self.app.test_request_context("/admin/sync-health?conflict_state=resolved"):
+            context = conflicts.mobile_sync_conflict_context()
+            self.assertEqual(context["pagination"].total, 1)
+            self.assertTrue(context["items"][0]["confirmed"])
+        with self.app.test_request_context("/admin/sync-health?conflict_state=unconfirmed"):
+            self.assertEqual(conflicts.mobile_sync_conflict_context()["pagination"].total, 0)
+        last_seen = conflicts.ensure_utc(row.last_seen_at)
+        with patch.object(conflicts, "utc_now", side_effect=[last_seen - timedelta(seconds=1), self.sync.utc_now()]):
+            conflicts.store_mobile_sync_conflict(
+                1, operation["id"], 10, "POST", operation["path"], "/api/commissions/10",
+                {"local_status": "open"}, row.details["current"], operation["body"],
+            )
+        row = self.db.session.get(model, (1, operation["id"]))
+        self.assertIsNotNone(row.resolved_at)
+        self.assertEqual(row.details["base"]["local_status"], "waiting_for_acceptance")
+        self.assertEqual(conflicts.ensure_utc(row.last_seen_at), last_seen)
+        commission = self.db.session.get(self.models.Commission, 10)
+        commission.local_status = "in_progress"
+        self.db.session.commit()
+        next_operation = self.operation(predecessor_id=operation["id"])
+        next_operation["base"]["value"]["local_status"] = "waiting_for_acceptance"
+        self.assertEqual(self.post(next_operation).status_code, 409)
+        next_row = self.db.session.get(model, (1, next_operation["id"]))
+        self.assertEqual(next_row.details["predecessor_id"], operation["id"])
+        self.assertEqual(next_row.details["submitted_base"]["local_status"], "waiting_for_acceptance")
+        self.assertEqual(next_row.details["base"]["local_status"], "done")
+
+    def test_conflict_migration_preserves_existing_orders_and_roundtrips(self):
+        from alembic.migration import MigrationContext
+        from alembic.operations import Operations
+
+        path = Path(__file__).resolve().parents[1] / "migrations/versions/1f7c9a2d4b68_mobile_sync_conflicts.py"
+        spec = importlib.util.spec_from_file_location("mobile_sync_conflict_migration", path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        self.assertEqual(migration.down_revision, "e06ab8c2d435")
+        self.db.session.rollback()
+        table = self.models.MobileSyncConflict.__table__
+        with self.db.engine.begin() as connection:
+            original = connection.execute(text("SELECT id, erp_id, local_status FROM commission ORDER BY id")).all()
+            table.drop(connection)
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+                connection.execute(table.insert(), {
+                    "user_id": 1, "operation_id": str(uuid4()), "commission_id": 10,
+                    "method": "POST", "path": "/api/commissions/10/complete", "base_path": "/api/commissions/10",
+                    "details": {"base": {"local_status": "in_progress"}, "current": {"local_status": "done"}},
+                    "first_seen_at": self.sync.utc_now(), "last_seen_at": self.sync.utc_now(), "attempts": 1,
+                })
+                self.assertEqual(connection.execute(table.select()).one().details["current"]["local_status"], "done")
+                self.assertEqual(connection.execute(text("SELECT id, erp_id, local_status FROM commission ORDER BY id")).all(), original)
+                migration.downgrade()
+                migration.upgrade()
+            self.assertEqual(connection.execute(table.select()).all(), [])
+            self.assertEqual(connection.execute(text("SELECT id, erp_id, local_status FROM commission ORDER BY id")).all(), original)
 
     def test_own_previous_change_can_be_followed_by_booking(self):
         start = self.operation(path="/api/commissions/10/start", body={})
