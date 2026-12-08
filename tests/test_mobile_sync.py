@@ -161,10 +161,11 @@ class MobileSynchronizationTests(unittest.TestCase):
             return jsonify(total=0, by_commission={})
 
         cls.tables = [model.__table__ for model in (
-            cls.models.User, cls.models.ExternalCraftsman, cls.models.Commission, cls.models.TimeEntry, cls.models.AuditLog,
+            cls.models.User, cls.models.Commission, cls.models.TimeEntry,
             cls.models.MobileSyncOperation, cls.models.MobileSyncDelivery, cls.models.MobileSyncReport,
             cls.models.ErpOutboxOperation, cls.models.ProcessInfo,
         )]
+        cls.tables.extend([cls.models.ExternalCraftsman.__table__, cls.models.AuditLog.__table__])
 
     def setUp(self):
         self.context = self.app.app_context()
