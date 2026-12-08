@@ -4,7 +4,7 @@ import sys
 import types
 import unittest
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import Mock, patch
 
@@ -532,6 +532,50 @@ class CommissionDateTests(unittest.TestCase):
         service.mark_commission_canceled.assert_called_once_with(commission.erp_id)
         self.assertTrue(commission.requires_office_review)
         self.assertEqual(commission.display_local_status, "rejected")
+
+    def test_late_acceptance_preserves_completion_until_the_ordered_erp_steps_finish(self):
+        commission = self.commission(
+            local_status="done", status_id=12, status_code="WaitForCraftsmanFeedback",
+            completion_successful=True, completion_submitted_at=self.now, completed_at=self.now,
+            completion_reason="Erledigt", status_changed_at=self.now,
+        )
+        accepted = self.outbox.enqueue_erp_operation(commission, self.models.ErpOperationType.ACCEPT_COMMISSION, "accept-before-complete")
+        completed = self.outbox.enqueue_erp_operation(commission, self.models.ErpOperationType.COMPLETE_COMMISSION, "complete-after-accept")
+        self.db.session.commit()
+        self.assertEqual(self.outbox.claim_outbox_operation(), accepted.id)
+        self.assertIsNone(self.outbox.claim_outbox_operation())
+        service = Mock()
+        self.outbox.execute_outbox_operation(accepted.id, service)
+        self.outbox.finish_outbox_operation(accepted.id)
+        self.assertEqual(commission.local_status, "done")
+        self.assertEqual(commission.completion_reason, "Erledigt")
+        self.assertEqual(commission.completed_at.replace(tzinfo=timezone.utc), self.now)
+        self.assert_status_date(commission, self.now)
+        self.assertEqual(commission.erp_sync_state, "pending")
+        self.synchronize(CommissionStatus={"Id": 7, "Code": "Accepted"})
+        self.assertEqual(commission.local_status, "done")
+        self.assertEqual(self.outbox.claim_outbox_operation(), completed.id)
+        self.outbox.execute_outbox_operation(completed.id, service)
+        self.outbox.finish_outbox_operation(completed.id)
+        self.assertEqual((commission.local_status, commission.status_id, commission.erp_sync_state), ("done", 9, "synced"))
+        late = self.outbox.enqueue_erp_operation(commission, self.models.ErpOperationType.ACCEPT_COMMISSION, "obsolete-accept")
+        self.db.session.commit()
+        self.outbox.execute_outbox_operation(late.id, service)
+        self.outbox.finish_outbox_operation(late.id)
+        self.assertEqual((commission.local_status, commission.status_id), ("done", 9))
+        service.mark_commission_accepted.assert_called_once_with(commission.erp_id)
+        service.mark_commission_done.assert_called_once_with(commission.erp_id)
+        other = self.commission(erp_id=200)
+        stale = self.outbox.enqueue_erp_operation(other, self.models.ErpOperationType.ACCEPT_COMMISSION, "failed-obsolete-accept")
+        stale.state = "failed"
+        stale.available_at = self.outbox.utc_now() + timedelta(hours=1)
+        self.workflow.cancel_commission(other, user=self.user)
+        self.db.session.commit()
+        cancellation = self.models.ErpOutboxOperation.query.filter_by(commission_id=other.id, operation_type="cancel_commission_from_office").one()
+        self.assertEqual(self.outbox.claim_outbox_operation(), cancellation.id)
+        self.outbox.execute_outbox_operation(cancellation.id, service)
+        self.outbox.finish_outbox_operation(cancellation.id)
+        self.assertEqual((other.local_status, other.erp_sync_state), ("canceled", "synced"))
 
     def test_office_cancellation_sends_the_real_erp_status_and_preserves_the_local_history(self):
         commission = self.commission(

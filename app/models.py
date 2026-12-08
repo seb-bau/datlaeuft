@@ -7903,6 +7903,25 @@ class MobileSyncOperation(db.Model):
     created_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False)
 
 
+class MobileSyncConflict(db.Model):
+    __tablename__ = "mobile_sync_conflict"
+    __table_args__ = (db.Index("ix_mobile_sync_conflict_last_seen", "last_seen_at"),)
+
+    user_id: Mapped[int] = mapped_column(db.ForeignKey("user_account.id", ondelete="CASCADE"), primary_key=True)
+    operation_id: Mapped[str] = mapped_column(db.String(36), primary_key=True)
+    commission_id: Mapped[int | None] = mapped_column(db.ForeignKey("commission.id", ondelete="SET NULL"))
+    method: Mapped[str] = mapped_column(db.String(6), nullable=False)
+    path: Mapped[str] = mapped_column(db.String(512), nullable=False)
+    base_path: Mapped[str] = mapped_column(db.String(512), nullable=False)
+    details: Mapped[dict] = mapped_column(db.JSON, nullable=False)
+    first_seen_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+    last_seen_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, nullable=False)
+    attempts: Mapped[int] = mapped_column(db.Integer, default=1, nullable=False)
+    resolved_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
+    user: Mapped[User] = relationship()
+    commission: Mapped[Commission | None] = relationship()
+
+
 class MobileSyncReport(db.Model):
     __tablename__ = "mobile_sync_report"
 

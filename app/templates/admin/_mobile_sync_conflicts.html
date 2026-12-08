@@ -1,0 +1,66 @@
+<section class="card shadow-sm mb-4" id="mobile-sync-conflicts">
+  <h2 class="card-header h6 mb-0">Serverseitig erfasste Auftragskonflikte</h2>
+  <div class="card-body">
+    <p class="small text-muted">Gespeichert werden die Vergleichswerte zum Zeitpunkt der letzten Ablehnung. „Erfolg nicht bestätigt“ bedeutet, dass für diese Vorgangs-ID keine erfolgreiche Übertragung gespeichert ist. Daraus lässt sich nicht ablesen, ob der Vorgang noch in der App wartet.</p>
+    <div class="d-flex flex-wrap gap-2 mb-3">
+      {% for value, label in mobile_sync_conflicts.choices.items() %}
+      <a class="btn btn-sm btn-{{ 'primary' if value == mobile_sync_conflicts.state else 'outline-primary' }}" href="{{ mobile_sync_conflicts.page_url(1, value) }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+    {% for item in mobile_sync_conflicts['items'] %}
+    {% set conflict = item.row %}
+    <div class="{% if not loop.first %}mt-4 pt-3 border-top{% endif %}">
+      <div class="d-flex flex-wrap justify-content-between gap-2">
+        <h3 class="h6 mb-1">
+          {{ item.user_name }} ·
+          {% if conflict.commission %}
+          <a href="{{ url_for('admin.commission_detail', commission_id=conflict.commission_id) }}">Auftrag {{ conflict.commission.erp_idnum or conflict.commission_id }}</a>
+          <span class="small text-muted">(Auftrags-ID {{ conflict.commission_id }})</span>
+          {% else %}Auftrag nicht mehr verfügbar{% endif %}
+        </h3>
+        <span class="badge text-bg-{{ 'success' if item.confirmed else 'secondary' }} align-self-start">{{ 'Erfolgreich bestätigt' if item.confirmed else 'Erfolg nicht bestätigt' }}</span>
+      </div>
+      <div class="small text-muted">Erstmals erfasst: {{ item.first_seen }} · Zuletzt abgelehnt: {{ item.last_seen }} · Ablehnungen: {{ conflict.attempts }}{% if item.confirmed %} · Bestätigt: {{ item.resolved_at }}{% endif %}</div>
+      <div class="small my-2"><code>{{ conflict.method }} {{ conflict.path }}</code> · HTTP 409 · Vorgangs-ID <code>{{ conflict.operation_id }}</code></div>
+      <details>
+        <summary>Vergleichswerte anzeigen</summary>
+        <div class="small text-muted mt-2">Verglichener Datenbereich: <code>{{ conflict.base_path }}</code>. Abweichende Zeilen sind markiert.</div>
+        <div class="small text-muted">Quelle des Vergleichsstands: {{ 'Bestätigte Vorgängeroperation' if conflict.details.predecessor_id else 'App' }}{% if conflict.details.predecessor_id %} · Vorgangs-ID <code>{{ conflict.details.predecessor_id }}</code>{% endif %}</div>
+        {% if conflict.details.truncated %}<p class="small text-warning mt-2">Die Vergleichswerte wurden für die Diagnose gekürzt. Weitere Abweichungen können dadurch fehlen.</p>{% endif %}
+        <div class="table-responsive mt-2">
+          <table class="table table-sm table-bordered align-middle">
+            <thead><tr><th>Feld</th><th>Verwendeter Vergleichsstand</th><th>Serverstand bei Ablehnung</th></tr></thead>
+            <tbody>
+              {% for value in item.comparison %}
+              <tr class="{{ 'table-warning' if value.changed else '' }}">
+                <th scope="row">{{ value.field }}</th>
+                <td><pre class="small text-break text-wrap mb-0">{{ value.base }}</pre></td>
+                <td><pre class="small text-break text-wrap mb-0">{{ value.current }}</pre></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% if conflict.details.local %}
+        <div class="small fw-semibold">Übermittelte Änderung</div>
+        <pre class="small text-break text-wrap">{{ conflict.details.local|tojson(indent=2) }}</pre>
+        {% endif %}
+        {% if conflict.details.predecessor_id %}
+        <details class="small"><summary>Ursprünglicher Vergleichsstand der App</summary><pre class="text-break text-wrap">{{ conflict.details.submitted_base|tojson(indent=2) }}</pre></details>
+        {% endif %}
+      </details>
+    </div>
+    {% else %}
+    <div class="text-muted">Keine Auftragskonflikte für diese Auswahl gespeichert.</div>
+    {% endfor %}
+    {% if mobile_sync_conflicts.pagination.total %}
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mt-3">
+      <span class="small text-muted">Seite {{ mobile_sync_conflicts.pagination.page }} von {{ mobile_sync_conflicts.pagination.pages }} · {{ mobile_sync_conflicts.pagination.total }} Konflikte</span>
+      <div class="d-flex gap-2">
+        {% if mobile_sync_conflicts.pagination.has_prev %}<a class="btn btn-sm btn-outline-secondary" href="{{ mobile_sync_conflicts.page_url(mobile_sync_conflicts.pagination.prev_num) }}">Zurück</a>{% endif %}
+        {% if mobile_sync_conflicts.pagination.has_next %}<a class="btn btn-sm btn-outline-secondary" href="{{ mobile_sync_conflicts.page_url(mobile_sync_conflicts.pagination.next_num) }}">Weiter</a>{% endif %}
+      </div>
+    </div>
+    {% endif %}
+  </div>
+</section>

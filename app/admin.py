@@ -985,6 +985,7 @@ def mobile_sync_report_groups():
 @admin_required
 def sync_health() -> Any:
     from .health import full_snapshot
+    from .mobile_sync_conflicts import mobile_sync_conflict_context
     outbox_items = (
         ErpOutboxOperation.query
         .filter(
@@ -1050,6 +1051,7 @@ def sync_health() -> Any:
         tenant_sync=tenant_notification_sync_context(),
         ticket_ai_sync=ticket_ai_sync_context(),
         mobile_sync_users=mobile_sync_report_groups(),
+        mobile_sync_conflicts=mobile_sync_conflict_context(),
         health=full_snapshot(),
     )
 
