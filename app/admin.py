@@ -9384,6 +9384,7 @@ def commission_detail(
     history_titles = {
         "commission.cancel": "Auftragsstorno im Web veranlasst",
         "commission.reject": "Auftrag vom Handwerker abgelehnt",
+        "commission.reject.superseded": "Verspätete Ablehnung nach Stornierung als überholt gespeichert",
         "commission.review.acknowledged": "Prüfauftrag zur Kenntnis genommen",
         "commission.review.reissued": "Auftrag neu erteilt",
         "commission.duplicate": "Auftrag dupliziert",

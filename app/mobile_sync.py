@@ -10,6 +10,7 @@ from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError
 from werkzeug.exceptions import HTTPException
 
+from .audit import audit
 from .extensions import db
 from .models import Commission, CommissionLocalStatus, ErpOutboxOperation, MobileSyncOperation, MobileSyncDelivery, ProcessInfo, utc_now
 from .mobile_transaction import current_mobile_transaction
@@ -249,6 +250,7 @@ def offline_operation():
         parent = f"/api/commissions/{match.group(1)}" if match else None
         status_change = bool(parent and method == "POST" and path in {parent + "/start", parent + "/reject", parent + "/complete"})
         settled = False
+        superseded = False
         if match:
             commission_id = int(match.group(1))
             reading_infos = method == "POST" and path == parent + "/infos/read"
@@ -259,15 +261,17 @@ def offline_operation():
             ):
                 return jsonify(message="Der Auftrag ist nicht mehr verfügbar. Lokale Änderungen bleiben zur Prüfung erhalten.", code="commission_unavailable"), 404
             commission = viewable_commission(commission_id, user)
-            if commission.local_status == CommissionLocalStatus.CANCELED.value and not reading_infos:
+            superseded = method == "POST" and path == parent + "/reject" and commission.local_status == CommissionLocalStatus.CANCELED.value
+            acknowledging = reading_infos or superseded
+            if commission.local_status == CommissionLocalStatus.CANCELED.value and not acknowledging:
                 return jsonify(message="Der Auftrag wurde storniert. Lokale Änderungen bleiben zur Prüfung erhalten.", code="commission_closed"), 409
-            if not reading_infos and (commission.rejected_at is not None or commission.review_resolved_at is not None):
+            if not acknowledging and (commission.rejected_at is not None or commission.review_resolved_at is not None):
                 return jsonify(message="Der Auftrag wurde abgelehnt oder abschließend geprüft.", code="commission_closed"), 409
-            if not reading_infos and commission.approval_state == "pending" and not re.search(r"/photos(?:/\d+)?$", path):
+            if not acknowledging and commission.approval_state == "pending" and not re.search(r"/photos(?:/\d+)?$", path):
                 return jsonify(message="Der Auftrag wartet auf die Freigabe.", code="awaiting_approval"), 503
-            if not reading_infos and not commission.is_actionable and not re.search(r"/photos(?:/\d+)?$", path):
+            if not acknowledging and not commission.is_actionable and not re.search(r"/photos(?:/\d+)?$", path):
                 return jsonify(message="Der Auftrag wartet noch auf die Wowiport-Bestätigung.", code="awaiting_erp"), 503
-            settled = status_change and already_applied_status(commission, path.rsplit("/", 1)[-1], body) and can_edit_commission(commission, user)
+            settled = superseded or (status_change and already_applied_status(commission, path.rsplit("/", 1)[-1], body) and can_edit_commission(commission, user))
         predecessor = db.session.get(MobileSyncOperation, (user_id, predecessor_id)) if predecessor_id and predecessor_id != operation_id else None
         if not settled and predecessor_id and predecessor is None:
             return jsonify(message="Ein vorheriger Vorgang steht noch aus.", code="dependency_pending"), 409
@@ -316,6 +320,15 @@ def offline_operation():
             duplicate = matching_booking(user_id, path, fingerprint, device_id, set(known_ids))
             if duplicate is not None:
                 return jsonify(message="Eine gleichartige Buchung ist bereits auf dem Server vorhanden. Prüfe sie, bevor du erneut buchst.", code="duplicate_booking", booking_id=duplicate), 409
+        if superseded:
+            reason = str(body.get("reason") or "").strip()
+            if not reason:
+                return jsonify(message="Bitte einen Grund für die Ablehnung angeben."), 400
+            audit(
+                "commission.reject.superseded", "commission", commission_id,
+                {"reason": reason, "operation_id": operation_id, "local_status": commission.local_status},
+                actor_user_id=user_id,
+            )
         response = dispatch(parent) if settled else dispatch(path, method, body=raw_body, content_type=content_type)
         payload = response.get_json(silent=True)
         if response.status_code >= 400:
@@ -353,7 +366,9 @@ def offline_operation():
                 if day.status_code < 400:
                     time_days[str(service_date)] = day.get_json()
         result = {"id": operation_id, "payload": payload, "status": response.status_code, "baselines": baselines, "my_time": time_days, "references": transaction.get("references", {})}
-        if settled:
+        if superseded:
+            result.update(superseded=True, message="Der Auftrag wurde bereits storniert. Die Ablehnung wurde als überholt in der Historie gespeichert.")
+        elif settled:
             result["already_applied"] = True
         if fingerprint:
             result.update(booking_fingerprint=fingerprint, booking_device=device_id)

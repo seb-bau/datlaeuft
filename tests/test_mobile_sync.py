@@ -167,6 +167,7 @@ class MobileSynchronizationTests(unittest.TestCase):
             cls.models.MobileSyncOperation, cls.models.MobileSyncDelivery, cls.models.MobileSyncReport, cls.models.MobileSyncConflict,
             cls.models.ErpOutboxOperation, cls.models.ProcessInfo,
         )]
+        cls.tables.extend([cls.models.ExternalCraftsman.__table__, cls.models.AuditLog.__table__])
 
     def setUp(self):
         self.context = self.app.app_context()
@@ -528,6 +529,52 @@ class MobileSynchronizationTests(unittest.TestCase):
         self.assertEqual(commission.raw_payload, {"read": [{"id": "info", "version": 1}]})
         booking = self.post(self.operation())
         self.assertEqual((booking.status_code, booking.json["code"]), (409, "commission_closed"))
+
+    def test_late_rejection_is_acknowledged_only_after_its_reason_is_preserved(self):
+        commission = self.db.session.get(self.models.Commission, 10)
+        commission.local_status = "canceled"
+        commission.status_id = 10
+        commission.erp_sync_state = "synced"
+        commission.completion_reason = "Stornierung aus dem Büro"
+        commission.review_resolved_at = self.sync.utc_now()
+        self.db.session.commit()
+        operation = self.operation(path="/api/commissions/10/reject", body={"reason": "  Nicht zuständig.  "}, predecessor_id=str(uuid4()))
+        other_headers = {"Authorization": "Bearer " + create_access_token(identity="2")}
+        self.assertEqual(self.client.post("/api/mobile/offline-operations", json=operation, headers=other_headers).status_code, 403)
+        blank = {**operation, "body": {"reason": " "}}
+        self.assertEqual(self.post(blank).status_code, 400)
+        original_audit = self.sync.audit
+
+        def interrupted_audit(*args, **kwargs):
+            original_audit(*args, **kwargs)
+            raise RuntimeError("Speicherung unterbrochen")
+
+        with patch.object(self.sync, "audit", side_effect=interrupted_audit), self.assertLogs(self.app.logger, level="ERROR"):
+            self.assertEqual(self.post(operation).status_code, 503)
+        self.assertEqual(self.models.AuditLog.query.count(), 0)
+        self.assertEqual(self.models.MobileSyncOperation.query.count(), 0)
+        response = self.post(operation)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertTrue(response.json["superseded"])
+        self.assertNotIn("already_applied", response.json)
+        self.assertEqual(response.json["payload"]["item"]["local_status"], "canceled")
+        self.assertEqual(self.post(operation).json, response.json)
+        entry = self.models.AuditLog.query.one()
+        self.assertEqual((entry.action, entry.entity_type, entry.entity_id, entry.actor_user_id), ("commission.reject.superseded", "commission", "10", 1))
+        self.assertEqual(entry.metadata_json, {"reason": "Nicht zuständig.", "operation_id": operation["id"], "local_status": "canceled"})
+        self.assertEqual(self.models.MobileSyncOperation.query.count(), 1)
+        self.assertEqual(self.models.ErpOutboxOperation.query.count(), 0)
+        self.assertEqual(self.models.MobileSyncDelivery.query.count(), 0)
+        self.db.session.refresh(commission)
+        self.assertEqual((commission.local_status, commission.status_id, commission.erp_sync_state, commission.completion_reason), ("canceled", 10, "synced", "Stornierung aus dem Büro"))
+        self.assertEqual(self.post({**operation, "body": {"reason": "Anderer Grund"}}).status_code, 409)
+        booking = self.post(self.operation())
+        self.assertEqual((booking.status_code, booking.json["code"]), (409, "commission_closed"))
+        commission.local_status = "completion_review"
+        self.db.session.commit()
+        reviewed = self.post({**operation, "id": str(uuid4())})
+        self.assertEqual((reviewed.status_code, reviewed.json["code"]), (409, "commission_closed"))
+        self.assertEqual(self.models.AuditLog.query.count(), 1)
         self.assertEqual(self.models.TimeEntry.query.count(), 0)
 
     def test_delivery_is_atomic_and_not_created_again_on_retry(self):
