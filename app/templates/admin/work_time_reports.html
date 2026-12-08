@@ -70,6 +70,25 @@
   {% endif %}
 </div>
 
+{% if show_overview %}
+<div class="card shadow-sm"><div class="card-body table-responsive">
+  <table class="table table-striped align-middle datatable">
+    <thead><tr><th>Handwerker</th><th>SOLL</th><th>Erfasst</th><th>Differenz</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for row in rows %}
+      <tr>
+        <td><a href="{{ url_for('admin.work_time_reports', user_id=row.user.id, period=period, anchor=anchor_date.isoformat()) }}">{{ row.user.display_name }}</a></td>
+        <td data-order="{{ row.expected_minutes if row.expected_minutes is not none else -1 }}">{{ duration(row.expected_minutes) }}</td>
+        <td data-order="{{ row.recorded_minutes }}">{{ duration(row.recorded_minutes) }}</td>
+        <td data-order="{{ row.difference_minutes if row.difference_minutes is not none else -999999 }}">{% if row.difference_minutes is not none %}{{ '+' if row.difference_minutes >= 0 else '−' }} {{ duration(row.difference_minutes) }}{% else %}–{% endif %}</td>
+        <td>{{ {'not_evaluated': 'Noch nicht bewertet', 'complete': 'SOLL erfüllt', 'missing_profile': 'Profil unvollständig', 'incomplete': 'Stunden fehlen'}.get(row.status, 'Stunden fehlen') }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div></div>
+{% else %}
+<a class="btn btn-outline-secondary mb-3" href="{{ url_for('admin.work_time_reports', period=period, anchor=anchor_date.isoformat()) }}">Zur Übersicht aller Handwerker</a>
 {% for row in rows %}
 <div class="card shadow-sm mb-4">
   <div class="card-header d-flex justify-content-between align-items-center">
@@ -245,16 +264,17 @@
     <h2 class="h5 mb-3">Erfasste Zeiten</h2>
 
     <div class="table-responsive">
-      <table class="table table-sm align-middle mb-0">
+      <table class="table table-sm align-middle mb-0 datatable">
         <thead>
           <tr>
             <th>Tag</th>
             <th>Art</th>
             <th>Leistungsposition</th>
             <th>Auftrag oder Prüfung</th>
+            <th>Adresse</th>
             <th>Dauer</th>
             <th>Hinweis</th>
-            <th>Aktionen</th>
+            <th data-filter="false">Aktionen</th>
           </tr>
         </thead>
         <tbody>
@@ -287,7 +307,7 @@
                 {{ entry.task_template.code }}
               </div>
               {% elif entry.safety_inspection_job_id %}
-              <span class="text-muted">Zeitpauschale</span>
+              <span class="text-muted">{{ 'Tatsächliche Prüfzeit' if entry.safety_inspection_job.duration_minutes is not none else 'Zeitpauschale' }}</span>
               {% else %}
               <span class="text-muted">
                 Ohne Leistungsposition
@@ -325,6 +345,7 @@
               {% endif %}
             </td>
 
+            <td>{{ entry.commission.apartment_address if entry.commission else (entry.safety_inspection_job.object_address if entry.safety_inspection_job else '–') }}</td>
             <td class="text-nowrap">
               {{ duration(entry.minutes) }}
             </td>
@@ -375,7 +396,7 @@
           {% else %}
           <tr>
             <td
-              colspan="7"
+              colspan="8"
               class="text-center text-muted py-4"
             >
               In diesem Zeitraum wurden keine Zeiten erfasst.
@@ -392,4 +413,5 @@
   Keine Handwerker für die Auswertung gefunden.
 </div>
 {% endfor %}
+{% endif %}
 {% endblock %}

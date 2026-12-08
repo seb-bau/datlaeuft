@@ -249,6 +249,7 @@ class InvoiceDeliveryTests(unittest.TestCase):
         message = self.mail.call_args.args[0]
         self.assertEqual(str(message["From"]), "Testbetrieb <app@example.invalid>")
         self.assertEqual(str(message["To"]), "office@example.invalid")
+        self.assertEqual(str(message["Cc"]), self.creator.email)
         self.assertEqual(str(message["Subject"]), preview.json["subject"])
         self.assertIn("11,90 EUR", message.get_body(preferencelist=("plain",)).get_content())
         self.assertEqual(list(message.iter_attachments())[0].get_content(), self.delivery.final_invoice_pdf(invoice))
@@ -593,7 +594,29 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.workflow.process_workflow_notification_batch()
         self.assertEqual(self.mail.call_count, 2)
         self.assertEqual({str(call.args[0]["To"]) for call in self.mail.call_args_list}, {"first@example.invalid", "second@example.invalid"})
+        self.assertEqual({str(call.args[0]["Cc"]) for call in self.mail.call_args_list}, {self.creator.email})
         self.assertEqual(invoice.completion_mode, "print")
+
+    def test_email_copy_is_fixed_to_the_actor_and_deduplicated_with_the_recipient(self):
+        invoice = self.rendered_invoice()
+        self.reviewer.can_manage_invoices = True
+        self.db.session.commit()
+        self.login(self.reviewer)
+        response = self.queue(invoice, recipient="office@example.invalid")
+        self.assertEqual(response.status_code, 202, response.data)
+        queued = self.db.session.get(self.models.WorkflowNotification, response.json["id"])
+        self.assertEqual(queued.payload["cc"], self.reviewer.email)
+        original_email = self.reviewer.email
+        self.reviewer.email = "changed@example.invalid"
+        self.db.session.commit()
+        self.login(self.creator)
+        self.workflow.process_workflow_notification_batch()
+        self.assertEqual(str(self.mail.call_args.args[0]["Cc"]), original_email)
+        self.mail.reset_mock()
+        response = self.queue(invoice, recipient=self.creator.email)
+        self.assertEqual(response.status_code, 202, response.data)
+        self.workflow.process_workflow_notification_batch()
+        self.assertIsNone(self.mail.call_args.args[0]["Cc"])
 
     def test_duplex_sections_start_on_front_pages_for_odd_and_even_lengths(self):
         plain = self.draft("invoice")

@@ -57,6 +57,18 @@
           Filtern
         </button>
       </div>
+      <div class="col-md-6">
+        <label class="form-label" for="reviewAddress">Adresse</label>
+        <input class="form-control" id="reviewAddress" name="address" value="{{ address_filter }}" placeholder="Auftrags- oder Prüfadresse">
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="reviewAddressSort">Nach Adresse sortieren</label>
+        <select class="form-select" id="reviewAddressSort" name="address_sort">
+          <option value="">Neueste zuerst</option>
+          <option value="asc" {% if address_sort == 'asc' %}selected{% endif %}>Adresse aufsteigend</option>
+          <option value="desc" {% if address_sort == 'desc' %}selected{% endif %}>Adresse absteigend</option>
+        </select>
+      </div>
     </form>
   </div>
 </div>
@@ -68,6 +80,7 @@
         <thead>
           <tr>
             <th>Auftrag</th>
+            <th>Adresse</th>
             <th>Leistungsposition</th>
             <th>Zeit</th>
             <th>Material</th>
@@ -105,6 +118,7 @@
               </a>
             </td>
 
+            <td>{{ row.commission.apartment_address or '–' }}</td>
             <td>
               {% if row.task_template %}
                 <strong>
@@ -205,6 +219,8 @@
                     name="q"
                     value="{{ search_text }}"
                   >
+                  <input type="hidden" name="address" value="{{ address_filter }}">
+                  <input type="hidden" name="address_sort" value="{{ address_sort }}">
                   <button
                     class="btn btn-sm btn-success"
                     type="submit"
@@ -237,6 +253,8 @@
                     name="q"
                     value="{{ search_text }}"
                   >
+                  <input type="hidden" name="address" value="{{ address_filter }}">
+                  <input type="hidden" name="address_sort" value="{{ address_sort }}">
                   <button
                     class="btn btn-sm btn-outline-danger"
                     type="submit"
@@ -251,7 +269,7 @@
           {% else %}
           <tr>
             <td
-              colspan="6"
+              colspan="7"
               class="text-center text-muted"
             >
               Keine passenden Prüfungen vorhanden.
@@ -273,7 +291,8 @@
             <th>Tag</th>
             <th>Bearbeiter</th>
             <th>Prüfung</th>
-            <th>Zeitpauschale</th>
+            <th>Adresse</th>
+            <th>Prüfzeit</th>
             <th>Protokoll</th>
           </tr>
         </thead>
@@ -283,12 +302,13 @@
             <td class="text-nowrap">{{ entry.service_date.strftime('%d.%m.%Y') }}</td>
             <td>{{ entry.user.display_name }}</td>
             <td>{{ inspection_link(entry) }}</td>
-            <td class="text-nowrap">{{ entry.minutes }} Min.</td>
+            <td>{{ entry.safety_inspection_job.object_address or '–' }}</td>
+            <td class="text-nowrap">{{ entry.minutes }} Min.<div class="small text-muted">{{ 'Tatsächliche Prüfzeit' if entry.safety_inspection_job.duration_minutes is not none else 'Zeitpauschale' }}</div></td>
             <td>{{ protocol_link(entry) }}</td>
           </tr>
           {% else %}
           <tr>
-            <td colspan="5" class="text-muted text-center py-3">Keine Prüfzeiten gefunden.</td>
+            <td colspan="6" class="text-muted text-center py-3">Keine Prüfzeiten gefunden.</td>
           </tr>
           {% endfor %}
         </tbody>
@@ -299,13 +319,13 @@
       {% if inspection_times.has_prev %}
       <a
         class="btn btn-sm btn-outline-secondary"
-        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, inspection_page=inspection_times.prev_num, _anchor='inspection-times') }}"
+        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, address=address_filter, address_sort=address_sort, inspection_page=inspection_times.prev_num, _anchor='inspection-times') }}"
       >Zurück</a>
       {% endif %}
       {% if inspection_times.has_next %}
       <a
         class="btn btn-sm btn-outline-secondary"
-        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, inspection_page=inspection_times.next_num, _anchor='inspection-times') }}"
+        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, address=address_filter, address_sort=address_sort, inspection_page=inspection_times.next_num, _anchor='inspection-times') }}"
       >Weiter</a>
       {% endif %}
     </nav>

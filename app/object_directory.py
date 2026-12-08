@@ -129,7 +129,7 @@ def sync_object_directory() -> dict[str, int]:
             )
     official_rows = service.read_all_rows(
         "CommercialInventory/ResponsibleOfficial",
-        {"showNullValues": "true"},
+        {"showNullValues": "true", "includeMainCommunication": "true", "includePersonCommunications": "true"},
     )
     _require_rows(official_rows, "Sachbearbeiter")
 
@@ -1093,10 +1093,12 @@ def sync_responsible_official_directory(
     *,
     rows: list[dict[str, Any]] | None = None,
 ) -> int:
+    from .user_sync import sync_responsible_official_contact
+
     if rows is None:
         rows = service.read_all_rows(
             "CommercialInventory/ResponsibleOfficial",
-            {"showNullValues": "true"},
+            {"showNullValues": "true", "includeMainCommunication": "true", "includePersonCommunications": "true"},
         )
     _require_rows(rows, "Sachbearbeiter")
     records = {}
@@ -1123,6 +1125,7 @@ def sync_responsible_official_directory(
         item.name = name[:500] if name else None
         item.active = True
         item.synced_at = synced_at
+        sync_responsible_official_contact(row)
 
     _deactivate_missing(WowiResponsibleOfficial, set(records), synced_at)
     current_app.logger.info("responsible_official_directory_synced count=%s", len(records))

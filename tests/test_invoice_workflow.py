@@ -175,6 +175,8 @@ class InvoiceWorkflowTests(unittest.TestCase):
         self.assertEqual(self.mail.call_args.args[0]["To"], self.creator.email)
 
     def test_finalized_assignments_and_letters_leave_original_document_unchanged(self):
+        self.reviewer.phone = "02306 202-987"
+        self.db.session.commit()
         invoice = self.rendered_invoice(with_attachments=True)
         original = self.delivery.final_invoice_pdf(invoice)
         digest = invoice.document_sha256
@@ -196,9 +198,9 @@ class InvoiceWorkflowTests(unittest.TestCase):
         first = reader.pages[0].extract_text()
         self.assertIn(invoice.invoice_number, first)
         self.assertIn("11,90 EUR", first)
-        self.assertIn(self.creator.display_name, first)
-        self.assertIn(self.creator.phone, first)
-        self.assertIn(self.creator.email, first)
+        self.assertIn(self.reviewer.display_name, first)
+        self.assertIn(self.reviewer.phone, first)
+        self.assertIn(self.reviewer.email, first)
         self.assertEqual(reader.pages[1].extract_text(), "")
         self.assertEqual(reader.pages[3].extract_text(), "")
         self.assertIn("ANHANG A 1", reader.pages[4].extract_text())

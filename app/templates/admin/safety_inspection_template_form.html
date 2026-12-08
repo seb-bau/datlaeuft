@@ -89,6 +89,20 @@
     {% endif %}
   </div>
 </div>
+<form method="post" action="{{ url_for('safety_inspection_admin.template_category', template_id=item.id) }}" class="card shadow-sm mb-3">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="version_id" value="{{ version.id }}">
+  <div class="card-body">
+    <label class="form-label" for="inspectionCategory">Kategorie</label>
+    <div class="d-flex gap-2">
+      <select class="form-select" name="category_id" id="inspectionCategory" required>
+        {% for category in categories %}<option value="{{ category.id }}" {% if item.category_id == category.id %}selected{% endif %}>{{ category.name }}</option>{% endfor %}
+      </select>
+      <button class="btn btn-outline-primary text-nowrap" type="submit">Kategorie speichern</button>
+    </div>
+    <a href="{{ url_for('safety_inspection_admin.categories') }}">Kategorien verwalten</a>
+  </div>
+</form>
 <form
   method="post"
   action="{{ url_for('safety_inspection_admin.template_time_allowance', template_id=item.id) }}"
@@ -97,6 +111,11 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <input type="hidden" name="version_id" value="{{ version.id }}">
   <div class="card-body">
+    <div class="form-check mb-3">
+      <input class="form-check-input" type="checkbox" name="requires_duration" id="requiresDuration" {% if item.requires_duration %}checked{% endif %}>
+      <label class="form-check-label" for="requiresDuration">Tatsächliche Prüfzeit beim Abschluss erfassen</label>
+      <div class="form-text">Der Prüfer muss die benötigten Minuten eingeben. Dieser Wert ersetzt die Zeitpauschale.</div>
+    </div>
     <div class="row g-2 align-items-end">
       <div class="col-sm-5 col-lg-3">
         <label class="form-label" for="timeAllowanceMinutes">Zeitpauschale (Minuten)</label>
@@ -112,10 +131,10 @@
         >
       </div>
       <div class="col-auto">
-        <button class="btn btn-outline-primary" type="submit">Zeitpauschale speichern</button>
+        <button class="btn btn-outline-primary" type="submit">Zeiterfassung speichern</button>
       </div>
     </div>
-    <div class="form-text">Gilt für alle Versionen dieses Prüfdetailplans. Leer oder 0 deaktiviert die automatische Zeitbuchung.</div>
+    <div class="form-text">Gilt für alle Versionen dieses Prüfdetailplans. Ohne tatsächliche Prüfzeit wird die Pauschale gebucht; leer oder 0 deaktiviert dann die Zeitbuchung.</div>
   </div>
 </form>
 

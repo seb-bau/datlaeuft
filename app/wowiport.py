@@ -1137,6 +1137,7 @@ class WowiportService:
             {
                 "responsibleOfficialId": official_erp_id,
                 "includeMainCommunication": "true",
+                "includePersonCommunications": "true",
                 "showNullValues": "true",
             },
             paginate=False,

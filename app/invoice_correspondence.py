@@ -58,7 +58,7 @@ def cover_letter_context(invoice, title, text, *, preview=None):
                   **invoice_payment_context(invoice)}
     else:
         values = invoice_preview_context(invoice)
-    creator = invoice.created_by
+    creator = invoice.responsible_user or invoice.created_by
     contact = {
         "name": creator.display_name if creator else "",
         "email": creator.email if creator else invoice.seller_email or invoice.company_code.seller_email or "",

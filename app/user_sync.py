@@ -184,6 +184,7 @@ def sync_users_from_wowiport(
             user.display_name,
             user.first_name,
             user.last_name,
+            user.phone,
             user.craftsman_erp_id,
             user.person_erp_id,
             user.creditor_erp_id,
@@ -202,6 +203,9 @@ def sync_users_from_wowiport(
             "Person",
             "person",
         )
+        phone = extract_craftsman_phone(row)
+        if phone:
+            user.phone = phone
 
         if not identity_managed_by_entra:
             user.email = email
@@ -290,6 +294,7 @@ def sync_users_from_wowiport(
             user.display_name,
             user.first_name,
             user.last_name,
+            user.phone,
             user.craftsman_erp_id,
             user.person_erp_id,
             user.creditor_erp_id,
@@ -351,6 +356,55 @@ def extract_craftsman_erp_id(
             "id_",
         )
     )
+
+
+def extract_craftsman_phone(row: Any) -> str | None:
+    person = _value(row, "Person", "person")
+    preferred = _value(person, "FirstLandlinePhoneCommunication", "first_landline_phone_communication")
+    communications = list(_as_list(_value(person, "Communications", "communications")))
+    main = _value(row, "MainCommunication", "main_communication")
+    if main is not None:
+        communications.append(main)
+    for accessibility in _craftsman_accessibilities(row):
+        communication = _value(accessibility, "Communication", "communication")
+        if communication is not None:
+            communications.append(communication)
+    candidates = [preferred] if preferred is not None else []
+    for type_id in (1, 3):
+        candidates.extend(communication for communication in communications if _as_int(
+            _value(_value(communication, "CommunicationType", "communication_type"), "Id", "id", "id_")
+            or _value(communication, "CommunicationTypeId", "communication_type_id")
+        ) == type_id)
+        if type_id == 1:
+            mobile = _value(person, "FirstMobilePhoneCommunication", "first_mobile_phone_communication")
+            if mobile is not None:
+                candidates.append(mobile)
+    for communication in candidates:
+        phone = _text_or_none(_value(communication, "Content", "content", "Value", "value"))
+        if phone and len(phone) <= 80 and re.fullmatch(r"[+\d\s()/.-]+", phone) and any(character.isdigit() for character in phone):
+            return phone
+    return None
+
+
+def sync_responsible_official_contact(row: Any) -> None:
+    phone = extract_craftsman_phone(row)
+    if not phone:
+        return
+    email = extract_craftsman_email(row)
+    person = _value(row, "Person", "person")
+    person_id = _as_int(_value(person, "Id", "id", "id_") or _value(row, "PersonId", "person_id"))
+    query = User.query.filter(User.exclude_from_wowiport_sync.is_(False))
+    users = []
+    if person_id:
+        users = query.filter(db.or_(User.person_erp_id == person_id, User.jurisdiction_person_mappings.any(
+            UserJurisdictionPersonMapping.jurisdiction_person_erp_id == person_id
+        ))).all()
+    if not users and email:
+        users = query.filter(db.func.lower(User.email) == email.casefold()).all()
+    elif len(users) > 1 and email:
+        users = [user for user in users if user.email.casefold() == email.casefold()]
+    if len(users) == 1:
+        users[0].phone = phone
 
 
 def extract_craftsman_email(

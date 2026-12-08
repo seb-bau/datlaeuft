@@ -15,6 +15,19 @@
   >
 
   <div class="card-body">
+    <div class="mb-3">
+      <label class="form-label" for="inspectionCategory">Kategorie</label>
+      <select class="form-select" name="category_id" id="inspectionCategory" required>
+        <option value="">Bitte auswählen</option>
+        {% for category in categories %}<option value="{{ category.id }}" {% if request.form.get('category_id') == category.id|string %}selected{% endif %}>{{ category.name }}</option>{% endfor %}
+      </select>
+      <a href="{{ url_for('safety_inspection_admin.categories') }}">Kategorien verwalten</a>
+    </div>
+    <div class="form-check mb-3">
+      <input class="form-check-input" type="checkbox" name="requires_duration" id="requiresDuration" {% if 'requires_duration' in request.form %}checked{% endif %}>
+      <label class="form-check-label" for="requiresDuration">Tatsächliche Prüfzeit beim Abschluss erfassen</label>
+      <div class="form-text">Der Prüfer muss die benötigten Minuten eingeben. Dieser Wert ersetzt die Zeitpauschale.</div>
+    </div>
     <div class="row g-3"><div class="col-12"><label class="form-label" for="templateUsage">Verwendung</label><select class="form-select" name="usage" id="templateUsage"><option value="plan">Vollständiger Detailplan</option><option value="component" {% if request.form.get('usage', item.usage if item is defined else 'plan') == 'component' %}selected{% endif %}>Wiederverwendbarer Prüfbaustein</option></select></div>
       <div class="col-md-6">
         <label class="form-label">

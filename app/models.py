@@ -5478,6 +5478,22 @@ class PlaygroundEquipment(db.Model):
     equipment_type: Mapped["PlaygroundEquipmentType"] = relationship()
 
 
+class SafetyInspectionCategory(db.Model):
+    __tablename__ = "safety_inspection_category"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    name: Mapped[str] = mapped_column(db.String(120), nullable=False, unique=True)
+    templates: Mapped[list["SafetyInspectionTemplate"]] = relationship(back_populates="category")
+
+
+def default_inspection_category_id(context):
+    table = SafetyInspectionCategory.__table__
+    category_id = context.connection.execute(db.select(table.c.id).where(table.c.name == "Allgemein")).scalar_one_or_none()
+    if category_id is None:
+        category_id = context.connection.execute(table.insert().values(name="Allgemein")).inserted_primary_key[0]
+    return category_id
+
+
 class SafetyInspectionTemplate(db.Model):
     __tablename__ = "safety_inspection_template"
     __table_args__ = (
@@ -5499,6 +5515,12 @@ class SafetyInspectionTemplate(db.Model):
         mapped_column(db.Text)
     )
     usage: Mapped[str] = mapped_column(db.String(20), default="plan", server_default="plan", nullable=False)
+    category_id: Mapped[int] = mapped_column(
+        db.ForeignKey("safety_inspection_category.id", ondelete="RESTRICT"),
+        nullable=False, index=True, default=default_inspection_category_id,
+    )
+    category: Mapped[SafetyInspectionCategory] = relationship(back_populates="templates")
+    requires_duration: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=False, server_default=false())
     time_allowance_minutes: Mapped[int | None] = mapped_column(db.Integer)
     used_for_jobs: Mapped[bool] = mapped_column(
         db.Boolean,
@@ -6169,6 +6191,7 @@ class SafetyInspectionGroupTarget(db.Model):
 class SafetyInspectionJob(db.Model):
     __tablename__ = "safety_inspection_job"
     __table_args__ = (
+        db.CheckConstraint("duration_minutes BETWEEN 1 AND 1440", name="ck_safety_inspection_duration"),
         UniqueConstraint("group_id", "playground_id", "period_start", "scope_key", name="uq_playground_job_scope"),
         UniqueConstraint(
             "group_id",
@@ -6188,6 +6211,7 @@ class SafetyInspectionJob(db.Model):
     scope_version: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
     scope_locked_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
     scope_data: Mapped[dict | None] = mapped_column(db.JSON)
+    duration_minutes: Mapped[int | None] = mapped_column(db.Integer)
     playground: Mapped["Playground | None"] = relationship()
     parent_job: Mapped["SafetyInspectionJob | None"] = relationship(remote_side="SafetyInspectionJob.id", foreign_keys=[parent_job_id], back_populates="supplements")
     supplements: Mapped[list["SafetyInspectionJob"]] = relationship(foreign_keys=[parent_job_id], back_populates="parent_job")

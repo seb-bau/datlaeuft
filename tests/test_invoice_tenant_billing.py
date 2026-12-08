@@ -394,6 +394,7 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.workflow.process_workflow_notification_batch()
         self.assertEqual(self.mail.call_count, 2)
         for call in self.mail.call_args_list:
+            self.assertEqual(str(call.args[0]["Cc"]), self.reviewer.email)
             reader = PdfReader(BytesIO(next(call.args[0].iter_attachments()).get_payload(decode=True)))
             self.assertEqual(len(reader.pages), 3)
             self.assertIn("Anlass der Mieterbelastung", reader.pages[0].extract_text())
@@ -1070,6 +1071,26 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertEqual(closing_value(), "Mit freundlichen Grüßen\nTestgenossenschaft eG")
         self.assertEqual(self.client.post(url, data={**data, "revision": 2, "closing": ""}).location, url)
         self.assertEqual(closing_value(), "")
+
+    def test_tenant_letter_uses_the_saved_caseworkers_extension_instead_of_the_company_phone(self):
+        self.creator.phone = "02306 202-123"
+        self.company.seller_phone = "02306 202-0"
+        self.db.session.commit()
+        invoice = self.finalized_delivery_invoice()
+        letter = dict(invoice.tenant_charge_letter)
+        self.assertEqual(letter["caseworker_user_id"], self.creator.id)
+        self.assertEqual(letter["caseworker_phone"], self.creator.phone)
+        module = importlib.import_module(self.package_name + ".tenant_charge_letter")
+        context = module.tenant_letter_context(invoice, self.company, letter)
+        self.assertEqual(context["caseworker_phone"], self.creator.phone)
+        self.assertEqual(context["caseworker_email"], self.creator.email)
+        self.reviewer.phone = "02306 202-987"
+        invoice.responsible_user = self.reviewer
+        self.db.session.commit()
+        self.assertEqual(module.tenant_letter_context(invoice, self.company, letter)["caseworker_phone"], "02306 202-123")
+        for field in ("caseworker_user_id", "caseworker_phone", "caseworker_email"):
+            letter.pop(field)
+        self.assertEqual(module.tenant_letter_context(invoice, self.company, letter)["caseworker_phone"], self.reviewer.phone)
 
     def test_letter_without_mandate_uses_the_contract_iban(self):
         invoice = self.create_invoice()

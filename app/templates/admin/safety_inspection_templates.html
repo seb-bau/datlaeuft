@@ -6,6 +6,7 @@
     Prüfdetailpläne
   </h1>
 
+  <a class="btn btn-outline-secondary" href="{{ url_for('safety_inspection_admin.categories') }}">Kategorien verwalten</a>
   <a
     class="btn btn-primary"
     href="{{ url_for(
@@ -22,8 +23,9 @@
       <thead>
         <tr>
           <th>Bezeichnung</th>
+          <th>Kategorie</th>
           <th>Rechtsgrundlage</th>
-          <th>Zeitpauschale</th>
+          <th>Zeiterfassung</th>
           <th>Versionen</th>
           <th>Aktueller Stand</th>
           <th>Aktiv</th>
@@ -64,12 +66,13 @@
             {% endif %}
           </td>
 
+          <td>{{ item.category.name }}</td>
           <td>
             {{ item.legal_reference or "–" }}
           </td>
 
           <td data-order="{{ item.time_allowance_minutes or 0 }}">
-            {{ (item.time_allowance_minutes ~ " Min.") if item.time_allowance_minutes else "–" }}
+            {{ "Tatsächliche Prüfzeit" if item.requires_duration else ((item.time_allowance_minutes ~ " Min.") if item.time_allowance_minutes else "–") }}
           </td>
 
           <td>

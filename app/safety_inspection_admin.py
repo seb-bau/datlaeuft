@@ -43,6 +43,7 @@ from .models import (
     SafetyInspectionSchedule,
     SafetyInspectionScheduleFrequency,
     SafetyInspectionTemplate,
+    SafetyInspectionCategory,
     SafetyInspectionTemplateItem,
     SafetyInspectionTemplateVersion,
     SafetyInspectionTemplateVersionStatus,
@@ -290,6 +291,8 @@ def template_new() -> Any:
                 )
             )
             template.usage = request.form.get("usage", "plan")
+            template.category = _selected_category()
+            template.requires_duration = "requires_duration" in request.form
             if template.usage not in {"plan", "component"}:
                 raise ValueError("Die Verwendung des Detailplans ist ungültig.")
             db.session.commit()
@@ -318,8 +321,72 @@ def template_new() -> Any:
             )
 
     return render_template(
-        "admin/safety_inspection_template_new.html"
+        "admin/safety_inspection_template_new.html",
+        categories=_category_choices(),
     )
+
+
+def _category_choices():
+    if not SafetyInspectionCategory.query.first():
+        db.session.add_all([SafetyInspectionCategory(name="Allgemein"), SafetyInspectionCategory(name="Spielplatz")])
+        db.session.commit()
+    return SafetyInspectionCategory.query.order_by(SafetyInspectionCategory.name.asc()).all()
+
+
+def _selected_category():
+    category_id = request.form.get("category_id", type=int)
+    category = db.session.get(SafetyInspectionCategory, category_id) if category_id else None
+    if category is None:
+        raise ValueError("Bitte eine gültige Kategorie für den Prüfdetailplan auswählen.")
+    return category
+
+
+@safety_inspection_admin_bp.route("/admin/safety-inspections/categories", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def categories() -> Any:
+    if request.method == "POST":
+        try:
+            name = request.form.get("name", "").strip()
+            if not name or len(name) > 120:
+                raise ValueError("Bitte einen Kategorienamen mit höchstens 120 Zeichen eingeben.")
+            category_id = request.form.get("category_id", type=int)
+            category = db.get_or_404(SafetyInspectionCategory, category_id) if category_id else SafetyInspectionCategory()
+            if SafetyInspectionCategory.query.filter(
+                db.func.lower(SafetyInspectionCategory.name) == name.lower(),
+                SafetyInspectionCategory.id != category_id if category_id else db.true(),
+            ).first():
+                raise ValueError("Eine Kategorie mit diesem Namen ist bereits vorhanden.")
+            category.name = name
+            db.session.add(category)
+            db.session.flush()
+            audit("safety_inspection.category_saved", "safety_inspection_category", category.id, {"name": name})
+            db.session.commit()
+            flash("Die Kategorie wurde gespeichert.", "success")
+            return redirect(url_for("safety_inspection_admin.categories"))
+        except (ValueError, IntegrityError) as exc:
+            db.session.rollback()
+            flash(_write_error(exc), "danger")
+    return render_template("admin/safety_inspection_categories.html", categories=_category_choices())
+
+
+@safety_inspection_admin_bp.post("/admin/safety-inspections/templates/<int:template_id>/category")
+@login_required
+@safety_inspection_manage_required
+def template_category(template_id: int) -> Any:
+    template = db.get_or_404(SafetyInspectionTemplate, template_id)
+    try:
+        category = _selected_category()
+        audit("safety_inspection.template_category_updated", "safety_inspection_template", template.id,
+              {"previous_category_id": template.category_id, "category_id": category.id})
+        template.category = category
+        db.session.commit()
+        flash("Die Kategorie wurde gespeichert.", "success")
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    return redirect(url_for("safety_inspection_admin.template_edit", template_id=template.id,
+                            version_id=request.form.get("version_id", type=int)))
 
 
 def _time_allowance_minutes() -> int | None:
@@ -341,19 +408,22 @@ def template_time_allowance(template_id: int) -> Any:
 
     try:
         minutes = _time_allowance_minutes()
+        requires_duration = "requires_duration" in request.form
     except ValueError as exc:
         flash(str(exc), "danger")
     else:
-        if minutes != template.time_allowance_minutes:
+        if minutes != template.time_allowance_minutes or requires_duration != template.requires_duration:
             audit(
                 "safety_inspection.template_time_allowance_updated",
                 "safety_inspection_template",
                 template.id,
-                {"previous_minutes": template.time_allowance_minutes, "time_allowance_minutes": minutes},
+                {"previous_minutes": template.time_allowance_minutes, "time_allowance_minutes": minutes,
+                 "requires_duration": requires_duration},
             )
             template.time_allowance_minutes = minutes
+            template.requires_duration = requires_duration
             db.session.commit()
-        flash("Die Zeitpauschale wurde gespeichert.", "success")
+        flash("Die Zeiterfassung wurde gespeichert.", "success")
 
     return redirect(url_for(
         "safety_inspection_admin.template_edit",
@@ -479,6 +549,7 @@ def template_edit(template_id: int) -> Any:
         item_rows=item_rows,
         template_flag_fields=FLAG_FIELDS,
         template_max_rows=MAX_ROWS,
+        categories=_category_choices(),
         draft_status=(
             SafetyInspectionTemplateVersionStatus
             .DRAFT.value

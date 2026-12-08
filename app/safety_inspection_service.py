@@ -1152,8 +1152,15 @@ def complete_safety_inspection_job(
         user: User,
         overall_note: str | None = None,
         occurred_at: datetime | None = None,
+        duration_minutes: int | None = None,
 ) -> list[SafetyInspectionDefect]:
     ensure_job_editable(job, user)
+    template = job.template_version.template
+    if template.requires_duration:
+        if type(duration_minutes) is not int or not 1 <= duration_minutes <= 1440:
+            raise ValueError("Bitte die tatsächliche Prüfzeit in ganzen Minuten zwischen 1 und 1440 eingeben.")
+    elif duration_minutes is not None:
+        raise ValueError("Dieser Prüfdetailplan verwendet keine tatsächliche Prüfzeit. Bitte die Prüfung neu laden.")
     validate_safety_inspection_results(
         job.results
     )
@@ -1195,6 +1202,7 @@ def complete_safety_inspection_job(
         overall_note
     )
     job.completed_by = user
+    job.duration_minutes = duration_minutes
     now = utc_now()
     job.completed_at = now
     job.status = (
@@ -1216,8 +1224,8 @@ def complete_safety_inspection_job(
         user,
     )
 
-    minutes = job.template_version.template.time_allowance_minutes
-    if minutes is not None and job.parent_job_id is None:
+    minutes = duration_minutes if template.requires_duration else template.time_allowance_minutes
+    if minutes is not None and (template.requires_duration or job.parent_job_id is None):
         service_date = min(occurred_at or now, now).astimezone(ZoneInfo("Europe/Berlin")).date()
         db.session.add(TimeEntry(
             user=user,
