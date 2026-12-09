@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from .appointment_calendar import save_user_appointment_calendar_preferences, user_appointment_calendar_context
+
 from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from functools import partial
@@ -3942,6 +3944,8 @@ def user_create() -> Any:
                     "visible_commission_user_ids": (
                         visible_user_ids
                     ),
+                    "appointment_calendar_copy_user_ids": item.appointment_calendar_copy_user_ids or [],
+                    "appointment_calendar_email_enabled": item.appointment_calendar_email_enabled,
                 },
             )
             db.session.commit()
@@ -3977,6 +3981,7 @@ def user_create() -> Any:
         selected_craft_activities=[],
         **user_work_time_profile_context(item),
         **user_commission_visibility_context(item),
+        **user_appointment_calendar_context(item),
         push_preference_rows=admin_push_preference_rows(item),
         approval_user_choices=approval_user_choices(item),
     )
@@ -4039,6 +4044,8 @@ def user_edit(user_id: int) -> Any:
                     "visible_commission_user_ids": (
                         visible_user_ids
                     ),
+                    "appointment_calendar_copy_user_ids": item.appointment_calendar_copy_user_ids or [],
+                    "appointment_calendar_email_enabled": item.appointment_calendar_email_enabled,
                 },
             )
             db.session.commit()
@@ -4108,6 +4115,7 @@ def user_edit(user_id: int) -> Any:
         ),
         **user_work_time_profile_context(item),
         **user_commission_visibility_context(item),
+        **user_appointment_calendar_context(item),
         push_preference_rows=admin_push_preference_rows(item),
         approval_user_choices=approval_user_choices(item),
     )
@@ -12058,6 +12066,8 @@ def save_user_form(item: User) -> None:
     if password:
         item.set_password(password)
     save_user_approval_settings(item, request.form)
+    if "appointment_calendar_preferences_present" in request.form:
+        save_user_appointment_calendar_preferences(item, request.form)
 
 
 def save_user_craft_activities(

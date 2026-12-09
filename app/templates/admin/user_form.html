@@ -508,6 +508,34 @@
   </div>
   <div class="card-body border-top">
     <div class="col-12 mb-3">
+      <h2 class="h5">Kalendereinladungen und zusätzliche Empfänger</h2>
+      <input type="hidden" name="appointment_calendar_preferences_present" value="1">
+      <div class="form-check mb-3">
+        <input class="form-check-input" type="checkbox" id="appointmentCalendarEmailEnabled" name="appointment_calendar_email_enabled" {% if item.appointment_calendar_email_enabled is not sameas false %}checked{% endif %}>
+        <label class="form-check-label" for="appointmentCalendarEmailEnabled">Kalendereinladungen per E-Mail erhalten</label>
+      </div>
+      <p class="text-muted">Für bestätigte Terminvorschläge und manuell in der App eingetragene Termine dieses Benutzers. Bei aktiviertem Versand erhalten die ausgewählten Benutzer zusätzlich eine eigene E-Mail mit Kalendereinladung.</p>
+      {% if appointment_calendar_users %}
+      <div class="border rounded p-2" style="max-height: 280px; overflow-y: auto;">
+        <div class="row g-2">
+        {% for candidate in appointment_calendar_users %}
+          <div class="col-md-6">
+            <label class="d-flex align-items-start gap-2 rounded p-2">
+              <input class="form-check-input mt-1" type="checkbox" name="appointment_calendar_copy_user_ids" value="{{ candidate.id }}" {% if candidate.id in selected_appointment_calendar_user_ids %}checked{% endif %}>
+              <span><span class="d-block fw-semibold">{{ candidate.display_name }}</span><span class="d-block small text-muted">{{ candidate.email }}</span></span>
+            </label>
+          </div>
+        {% endfor %}
+        </div>
+      </div>
+      {% else %}
+      <p class="text-muted">Keine weiteren aktiven Benutzer mit gültiger E-Mail-Adresse vorhanden.</p>
+      {% endif %}
+      <div class="form-text mt-2">Es zählt nur diese Empfängerauswahl. Die Weiterleitungseinstellungen der Kopieempfänger werden nicht angewendet. Gegenseitige Auswahl erzeugt dadurch keine Weiterleitungsschleifen. Ohne Auswahl erhält nur dieser Benutzer seine Einladungen.</div>
+    </div>
+  </div>
+  <div class="card-body border-top">
+    <div class="col-12 mb-3">
       <h2 class="h5">Push-Mitteilungen</h2>
       <input type="hidden" name="push_preferences_present" value="1">
       <div class="row g-3">
