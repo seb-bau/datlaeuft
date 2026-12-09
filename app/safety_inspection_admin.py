@@ -29,6 +29,7 @@ from .auth import (
     safety_inspection_review_required,
 )
 from .extensions import db
+from .inspection_category_icons import category_icon_response, update_category_icon
 from .models import (
     PlaygroundEquipmentProfile,
     CraftActivity,
@@ -358,9 +359,10 @@ def categories() -> Any:
             ).first():
                 raise ValueError("Eine Kategorie mit diesem Namen ist bereits vorhanden.")
             category.name = name
+            update_category_icon(category, request.files.get("icon"), request.form.get("remove_icon") == "yes")
             db.session.add(category)
             db.session.flush()
-            audit("safety_inspection.category_saved", "safety_inspection_category", category.id, {"name": name})
+            audit("safety_inspection.category_saved", "safety_inspection_category", category.id, {"name": name, "icon_version": category.icon_version})
             db.session.commit()
             flash("Die Kategorie wurde gespeichert.", "success")
             return redirect(url_for("safety_inspection_admin.categories"))
@@ -368,6 +370,73 @@ def categories() -> Any:
             db.session.rollback()
             flash(_write_error(exc), "danger")
     return render_template("admin/safety_inspection_categories.html", categories=_category_choices())
+
+
+@safety_inspection_admin_bp.get("/admin/safety-inspections/categories/<int:category_id>/icon")
+@login_required
+@safety_inspection_manage_required
+def category_icon(category_id):
+    return category_icon_response(db.get_or_404(SafetyInspectionCategory, category_id))
+
+
+def _template_bulk_fields(categories):
+    return [
+        {"name": "category_id", "label": "Kategorie", "convert": int,
+         "choices": [(str(category.id), category.name) for category in categories]},
+        {"name": "requires_duration", "label": "Tatsächliche Prüfzeit", "convert": lambda value: value == "yes",
+         "choices": [("yes", "Aktivieren"), ("no", "Deaktivieren")]},
+    ]
+
+
+@safety_inspection_admin_bp.route("/admin/safety-inspections/templates/bulk", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def template_bulk():
+    fields = _template_bulk_fields(_category_choices())
+    selected_ids = request.form.getlist("template_ids")
+    status = 200
+    if request.method == "POST":
+        try:
+            if not selected_ids or any(not value.isdecimal() or len(value) > 10 or not 0 < int(value) <= 2**31 - 1 for value in selected_ids):
+                raise ValueError("Bitte mindestens einen gültigen Prüfdetailplan auswählen.")
+            ids = {int(value) for value in selected_ids}
+            changes = {}
+            for field in fields:
+                value = request.form.get(field["name"], "")
+                if not value:
+                    continue
+                if value not in {choice[0] for choice in field["choices"]}:
+                    raise ValueError(f"Die Auswahl für ‚{field['label']}‘ ist ungültig.")
+                changes[field["name"]] = field["convert"](value)
+            if not changes:
+                raise ValueError("Bitte mindestens eine Änderung auswählen.")
+            items = SafetyInspectionTemplate.query.filter(SafetyInspectionTemplate.id.in_(ids)).order_by(SafetyInspectionTemplate.id).with_for_update().all()
+            if len(items) != len(ids):
+                raise ValueError("Ein ausgewählter Prüfdetailplan existiert nicht mehr. Bitte die Auswahl neu laden.")
+            changed_count = 0
+            for item in items:
+                previous = {name: getattr(item, name) for name, value in changes.items() if getattr(item, name) != value}
+                if not previous:
+                    continue
+                updated = {name: changes[name] for name in previous}
+                for name, value in updated.items():
+                    setattr(item, name, value)
+                audit("safety_inspection.template_bulk_updated", "safety_inspection_template", item.id, {"previous": previous, "updated": updated})
+                changed_count += 1
+            db.session.commit()
+            flash(f"{changed_count} von {len(items)} ausgewählten Prüfdetailplänen wurden geändert.", "success")
+            return redirect(url_for("safety_inspection_admin.template_bulk"))
+        except (ValueError, IntegrityError) as exc:
+            db.session.rollback()
+            flash(_write_error(exc), "danger")
+            status = 400
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("safety_inspection_template_bulk_failed")
+            flash("Die Massenänderung konnte nicht gespeichert werden. Bitte erneut versuchen.", "danger")
+            status = 409
+    items = SafetyInspectionTemplate.query.options(selectinload(SafetyInspectionTemplate.category)).order_by(SafetyInspectionTemplate.name, SafetyInspectionTemplate.id).all()
+    return render_template("admin/safety_inspection_template_bulk.html", items=items, fields=fields, selected_ids=selected_ids), status
 
 
 @safety_inspection_admin_bp.post("/admin/safety-inspections/templates/<int:template_id>/category")
@@ -2165,4 +2234,5 @@ def _regex_action_labels() -> dict[str, str]:
             "Passende IdNums ausschließen"
         ),
     }
+
 

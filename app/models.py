@@ -5487,6 +5487,8 @@ class SafetyInspectionCategory(db.Model):
 
     id: Mapped[int] = mapped_column(primary_key=True)
     name: Mapped[str] = mapped_column(db.String(120), nullable=False, unique=True)
+    icon_data: Mapped[bytes | None] = mapped_column(db.LargeBinary().with_variant(MEDIUMBLOB(), "mysql", "mariadb"), deferred=True)
+    icon_version: Mapped[str | None] = mapped_column(db.String(64))
     templates: Mapped[list["SafetyInspectionTemplate"]] = relationship(back_populates="category")
 
 
@@ -8013,6 +8015,7 @@ class TicketAiJob(db.Model):
     attempt_count: Mapped[int] = mapped_column(default=0, nullable=False)
     locked_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
     lock_token: Mapped[str | None] = mapped_column(db.String(32))
+
 
 
 

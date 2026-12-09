@@ -1,4 +1,5 @@
 from datetime import date, datetime, time, timedelta, timezone
+from io import BytesIO
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
@@ -7,11 +8,13 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask
 from flask_jwt_extended import create_access_token
+from PIL import Image
 
 from app import create_app
 from app.extensions import db
 from app.models import (
     Commission,
+    AuditLog,
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionResult,
@@ -104,6 +107,108 @@ class SafetyInspectionTimeTests(unittest.TestCase):
     def auth(self, user_id):
         with self.app.app_context():
             return {"Authorization": "Bearer " + create_access_token(identity=str(user_id))}
+
+    def test_category_icons_are_uploaded_normalized_replaced_and_removed(self):
+        manager = self.web_client(self.manager_id)
+        source = BytesIO()
+        Image.new("RGB", (600, 300), "green").save(source, "JPEG")
+        source.seek(0)
+        response = manager.post("/admin/safety-inspections/categories", data={"name": "Pumpen", "icon": (source, "pump.jpg")})
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            category = SafetyInspectionCategory.query.filter_by(name="Pumpen").one()
+            category_id, version = category.id, category.icon_version
+        path = f"/api/safety-inspections/categories/{category_id}/icon"
+        self.assertEqual(self.client.get(path).status_code, 401)
+        response = self.client.get(path, headers=self.auth(self.craftsman_id))
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.mimetype, "image/png")
+        self.assertIn("no-store", response.headers["Cache-Control"])
+        with Image.open(BytesIO(response.data)) as image:
+            self.assertEqual(image.size, (256, 128))
+        listing = self.client.get("/api/safety-inspections/categories", headers=self.auth(self.craftsman_id))
+        self.assertIn({"id": category_id, "name": "Pumpen"}, listing.json["items"])
+        source = BytesIO()
+        Image.new("RGBA", (20, 20), "blue").save(source, "PNG")
+        source.seek(0)
+        manager.post("/admin/safety-inspections/categories", data={"category_id": category_id, "name": "Pumpen", "icon": (source, "pump.png")})
+        with self.app.app_context():
+            self.assertNotEqual(db.session.get(SafetyInspectionCategory, category_id).icon_version, version)
+        manager.post("/admin/safety-inspections/categories", data={"category_id": category_id, "name": "Pumpen", "remove_icon": "yes"})
+        self.assertEqual(self.client.get(path, headers=self.auth(self.craftsman_id)).status_code, 204)
+        self.assertEqual(self.client.get("/api/safety-inspections/categories/999999/icon", headers=self.auth(self.craftsman_id)).status_code, 404)
+
+    def test_category_icon_validation_and_management_permissions_preserve_existing_data(self):
+        manager = self.web_client(self.manager_id)
+        manager.post("/admin/safety-inspections/categories", data={"name": "Pumpen"})
+        with self.app.app_context():
+            category_id = SafetyInspectionCategory.query.filter_by(name="Pumpen").one().id
+        for data in (b"invalid", b"x" * 1_048_577):
+            response = manager.post("/admin/safety-inspections/categories", data={
+                "category_id": category_id, "name": "Nicht speichern", "icon": (BytesIO(data), "invalid.png"),
+            }, follow_redirects=True)
+            self.assertIn("Symbol".encode(), response.data)
+            with self.app.app_context():
+                self.assertEqual(db.session.get(SafetyInspectionCategory, category_id).name, "Pumpen")
+        worker = self.web_client(self.craftsman_id)
+        self.assertEqual(worker.post("/admin/safety-inspections/categories", data={"name": "Verboten"}).status_code, 403)
+        self.assertEqual(worker.get(f"/admin/safety-inspections/categories/{category_id}/icon").status_code, 403)
+
+    def test_bulk_changes_update_only_selected_fields_and_templates_and_audit_each_change(self):
+        with self.app.app_context():
+            manager = db.session.get(User, self.manager_id)
+            other, _ = create_safety_inspection_template("Zweiter Plan", None, None, manager, 45)
+            untouched, _ = create_safety_inspection_template("Unverändert", None, None, manager, 50)
+            category = SafetyInspectionCategory(name="Pumpen")
+            db.session.add(category)
+            db.session.flush()
+            other_id, untouched_id, category_id = other.id, untouched.id, category.id
+            old_category_id = untouched.category_id
+            db.session.commit()
+        manager = self.web_client(self.manager_id)
+        path = "/admin/safety-inspections/templates/bulk"
+        self.assertIn(b"Unver", manager.get(path).data)
+        response = manager.post(path, data={"template_ids": [str(self.template_id), str(other_id)], "category_id": str(category_id), "requires_duration": "yes", "active": "no"})
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            for template_id, minutes in ((self.template_id, 35), (other_id, 45)):
+                template = db.session.get(SafetyInspectionTemplate, template_id)
+                self.assertEqual(template.category_id, category_id)
+                self.assertTrue(template.requires_duration)
+                self.assertTrue(template.active)
+                self.assertEqual(template.time_allowance_minutes, minutes)
+            template = db.session.get(SafetyInspectionTemplate, untouched_id)
+            self.assertEqual(template.category_id, old_category_id)
+            self.assertFalse(template.requires_duration)
+            entries = AuditLog.query.filter_by(action="safety_inspection.template_bulk_updated").all()
+            self.assertEqual(len(entries), 2)
+            self.assertTrue(all(entry.actor_user_id == self.manager_id for entry in entries))
+        response = manager.post(path, data={"template_ids": [str(self.template_id)], "requires_duration": "no"})
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            template = db.session.get(SafetyInspectionTemplate, self.template_id)
+            self.assertEqual(template.category_id, category_id)
+            self.assertFalse(template.requires_duration)
+            self.assertEqual([version.status for version in template.versions], ["published"])
+
+    def test_bulk_changes_reject_invalid_selection_values_and_unprivileged_users_atomically(self):
+        path = "/admin/safety-inspections/templates/bulk"
+        manager = self.web_client(self.manager_id)
+        for data in (
+            {"requires_duration": "yes"},
+            {"template_ids": [str(self.template_id)]},
+            {"template_ids": [str(self.template_id), "999999"], "requires_duration": "yes"},
+            {"template_ids": [str(self.template_id), "bad"], "requires_duration": "yes"},
+            {"template_ids": [str(self.template_id)], "requires_duration": "bad"},
+            {"template_ids": [str(self.template_id)], "category_id": "999999", "requires_duration": "yes"},
+        ):
+            self.assertEqual(manager.post(path, data=data).status_code, 400)
+            with self.app.app_context():
+                self.assertFalse(db.session.get(SafetyInspectionTemplate, self.template_id).requires_duration)
+                self.assertEqual(AuditLog.query.filter_by(action="safety_inspection.template_bulk_updated").count(), 0)
+        worker = self.web_client(self.craftsman_id)
+        self.assertEqual(worker.get(path).status_code, 403)
+        self.assertEqual(worker.post(path, data={"template_ids": [str(self.template_id)], "requires_duration": "yes"}).status_code, 403)
 
     def test_time_allowance_is_editable_on_a_published_detail_plan(self):
         manager = self.web_client(self.manager_id)
@@ -358,3 +463,4 @@ class SafetyInspectionTimeTests(unittest.TestCase):
         searched = foreman.get("/admin/performance-reviews?status=all&q=Am Markt").get_data(as_text=True)
         self.assertIn("FIRST-ORDER", searched)
         self.assertNotIn("LAST-ORDER", searched)
+

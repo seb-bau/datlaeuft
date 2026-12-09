@@ -28,11 +28,13 @@ from .api import (
 )
 from .audit import audit
 from .extensions import db
+from .inspection_category_icons import category_icon_response
 from .models import (
     SafetyInspectionDefect,
     SafetyInspectionJob,
     SafetyInspectionJobStatus,
     SafetyInspectionTemplate,
+    SafetyInspectionCategory,
     SafetyInspectionPhoto,
     SafetyInspectionPhotoSource,
     SafetyInspectionResult,
@@ -73,6 +75,21 @@ safety_inspection_api_bp = Blueprint(
     __name__,
     url_prefix="/api",
 )
+
+
+@safety_inspection_api_bp.get("/safety-inspections/categories")
+@jwt_required()
+def inspection_categories():
+    current_api_user()
+    items = SafetyInspectionCategory.query.order_by(SafetyInspectionCategory.name, SafetyInspectionCategory.id).all()
+    return jsonify(items=[{"id": item.id, "name": item.name} for item in items])
+
+
+@safety_inspection_api_bp.get("/safety-inspections/categories/<int:category_id>/icon")
+@jwt_required()
+def inspection_category_icon(category_id):
+    current_api_user()
+    return category_icon_response(db.get_or_404(SafetyInspectionCategory, category_id))
 
 
 @safety_inspection_api_bp.get("/safety-inspections")
@@ -1850,4 +1867,5 @@ def record_safety_inspection_mobile_issue(
             job_id,
             data.get("operation_id"),
         )
+
 

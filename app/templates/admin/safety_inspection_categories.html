@@ -6,20 +6,36 @@
   <a class="btn btn-outline-secondary" href="{{ url_for('safety_inspection_admin.templates') }}">Prüfdetailpläne</a>
 </div>
 <div class="card shadow-sm mb-3"><div class="card-body">
-  <form method="post" class="d-flex gap-2">
+  <form method="post" enctype="multipart/form-data" class="d-flex flex-wrap gap-2">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input class="form-control" name="name" maxlength="120" required placeholder="Neue Kategorie, z. B. Pumpenwartung" aria-label="Neue Kategorie">
+    <label class="form-label">Symbol (optional)
+      <input class="form-control" type="file" name="icon" accept="image/png,image/jpeg,image/webp">
+    </label>
     <button class="btn btn-primary text-nowrap" type="submit">Kategorie anlegen</button>
   </form>
 </div></div>
+<p class="text-muted">PNG, JPEG oder WebP bis 1 MB. Ohne eigenes Bild wird ein Ordnersymbol angezeigt. Bereits gespeicherte Symbole in der App können unter Einstellungen → Prüfungen neu eingelesen werden.</p>
 <div class="card shadow-sm"><div class="card-body">
   {% for category in categories %}
-  <form method="post" class="d-flex gap-2 mb-2">
+  <form method="post" enctype="multipart/form-data" class="d-flex flex-wrap align-items-center gap-2 mb-3 border-bottom pb-3">
     <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
     <input type="hidden" name="category_id" value="{{ category.id }}">
+    {% if category.icon_version %}
+    <img src="{{ url_for('safety_inspection_admin.category_icon', category_id=category.id) }}" width="48" height="48" style="object-fit:contain" alt="Symbol für {{ category.name }}">
+    {% else %}
+    <span class="fs-2" role="img" aria-label="Platzhaltersymbol">📁</span>
+    {% endif %}
     <input class="form-control" name="name" maxlength="120" required value="{{ category.name }}" aria-label="Kategoriename">
+    <label class="form-label mb-0">Symbol ersetzen
+      <input class="form-control" type="file" name="icon" accept="image/png,image/jpeg,image/webp">
+    </label>
+    {% if category.icon_version %}
+    <label class="form-check-label"><input class="form-check-input" type="checkbox" name="remove_icon" value="yes"> Symbol entfernen</label>
+    {% endif %}
     <button class="btn btn-outline-primary" type="submit">Speichern</button>
   </form>
   {% endfor %}
 </div></div>
 {% endblock %}
+

@@ -1,0 +1,59 @@
+{% extends "base.html" %}
+{% block title %}Prüfdetailpläne gesammelt ändern{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">Prüfdetailpläne gesammelt ändern</h1>
+  <a class="btn btn-outline-secondary" href="{{ url_for('safety_inspection_admin.templates') }}">Zurück zur Übersicht</a>
+</div>
+<form method="post" id="template-bulk-form">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <div class="card shadow-sm mb-3"><div class="card-body">
+    <h2 class="h5">Änderungen</h2>
+    <p>Nur ausgewählte Prüfdetailpläne und Prüfbausteine werden geändert. Bei „Unverändert“ bleibt die bisherige Einstellung erhalten.</p>
+    <p class="text-muted">Wie bei der Einzelbearbeitung gelten Kategorie und Zeiterfassung auch für bestehende offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Prüfzeiten werden nicht verändert.</p>
+    <div class="row g-3">
+      {% for field in fields %}
+      <div class="col-md-6">
+        <label class="form-label" for="bulk-{{ field.name }}">{{ field.label }}</label>
+        <select class="form-select" id="bulk-{{ field.name }}" name="{{ field.name }}">
+          <option value="">Unverändert</option>
+          {% for value, label in field.choices %}
+          <option value="{{ value }}" {% if request.form.get(field.name) == value %}selected{% endif %}>{{ label }}</option>
+          {% endfor %}
+        </select>
+      </div>
+      {% endfor %}
+    </div>
+  </div></div>
+  <div class="card shadow-sm"><div class="card-body">
+    <h2 class="h5">Prüfdetailpläne auswählen</h2>
+    <label class="form-label" for="bulk-search">Auswahl nach Name oder Kategorie eingrenzen</label>
+    <input class="form-control mb-2" type="search" id="bulk-search" placeholder="Name oder Kategorie">
+    <p class="small text-muted">Die Suche blendet Zeilen aus. Bereits markierte Zeilen bleiben ausgewählt.</p>
+    <label class="form-check-label mb-3"><input class="form-check-input" type="checkbox" id="bulk-select-visible"> Alle sichtbaren Zeilen auswählen</label>
+    <div class="table-responsive">
+      <table class="table table-sm table-striped" id="bulk-templates">
+        <thead><tr><th>Auswahl</th><th>Bezeichnung</th><th>Verwendung</th><th>Kategorie</th><th>Tatsächliche Prüfzeit</th><th>Aktiv</th></tr></thead>
+        <tbody>
+          {% for item in items %}
+          <tr>
+            <td><input class="form-check-input" type="checkbox" name="template_ids" value="{{ item.id }}" aria-label="{{ item.name }} auswählen" {% if item.id|string in selected_ids %}checked{% endif %}></td>
+            <td>{{ item.name }}</td>
+            <td>{{ "Prüfbaustein" if item.usage == "component" else "Detailplan" }}</td>
+            <td>{{ item.category.name }}</td>
+            <td>{{ "Ja" if item.requires_duration else "Nein" }}</td>
+            <td>{{ "Ja" if item.active else "Nein" }}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p id="bulk-selection-count" aria-live="polite"></p>
+    <button class="btn btn-primary" type="submit">Änderungen für ausgewählte Prüfdetailpläne übernehmen</button>
+  </div></div>
+</form>
+{% endblock %}
+{% block scripts %}
+{{ super() }}
+<script src="{{ url_for('static', filename='js/safety-inspection-template-bulk.js') }}" defer></script>
+{% endblock %}
