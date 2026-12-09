@@ -2,6 +2,7 @@ import math
 import re
 
 from flask import current_app
+from itsdangerous import BadSignature, URLSafeSerializer
 import requests
 
 from .audit import audit
@@ -25,6 +26,23 @@ def coordinate_pair(latitude, longitude):
 
 def geocoding_is_available():
     return bool(settings.get(SettingKeys.GEOCODING_ENABLED) and settings.get(SettingKeys.GEOAPIFY_API_KEY).strip())
+
+
+def playground_coordinate_token(playground):
+    signer = URLSafeSerializer(current_app.secret_key, salt="playground-coordinates")
+    return signer.dumps([playground.id, playground.latitude, playground.longitude])
+
+
+def check_playground_coordinate_token(playground, token):
+    if not token:
+        return
+    signer = URLSafeSerializer(current_app.secret_key, salt="playground-coordinates")
+    try:
+        previous = signer.loads(token)
+    except BadSignature:
+        raise ValueError("Die GPS-Ausgangsdaten sind ungültig. Bitte die Seite neu laden.") from None
+    if previous != [playground.id, playground.latitude, playground.longitude]:
+        raise ValueError("Die GPS-Koordinaten wurden zwischenzeitlich geändert. Bitte die Seite neu laden.")
 
 
 def geocoding_interval_ms():
@@ -69,7 +87,7 @@ def update_open_playground_coordinates(playground, previous_coordinates=(None, N
 
 
 def _snapshot(playground):
-    return playground.revision, playground.economic_unit_erp_id, playground.building_erp_id, playground.address
+    return playground.revision, playground.economic_unit_erp_id, playground.building_erp_id, playground.address, playground.updated_at
 
 
 def fill_playground_coordinates(playground_id, expected_revision, actor_user_id):
@@ -103,7 +121,6 @@ def fill_playground_coordinates(playground_id, expected_revision, actor_user_id)
     if coordinate_source(playground) != (source, address, coordinates if source == "building" else None):
         return {"status": "skipped", "message": "Die zugrunde liegenden Gebäudedaten wurden geändert. Bitte erneut prüfen."}
     playground.latitude, playground.longitude = coordinates
-    playground.revision += 1
     updated_jobs = update_open_playground_coordinates(playground)
     audit("playground.coordinates_filled", "playground", playground.id, {
         "reason": "Fehlende GPS-Koordinaten automatisch ergänzt",

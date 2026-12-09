@@ -2,6 +2,7 @@ from copy import deepcopy
 from unittest.mock import patch
 import unittest
 from uuid import uuid4
+import re
 
 from flask import Flask
 import requests
@@ -62,7 +63,7 @@ class PlaygroundGeocodingTests(unittest.TestCase):
             self.assertEqual(repeated.json["status"], "skipped")
             self.assertEqual(lookup.call_count, 1)
         self.assertEqual((self.playground.latitude, self.playground.longitude), (51.61, 7.52))
-        self.assertEqual(self.playground.revision, expected_revision + 1)
+        self.assertEqual(self.playground.revision, expected_revision)
         self.assertEqual(self.playground.site_revision, 1)
         self.assertEqual((job.latitude, job.longitude), (51.61, 7.52))
         self.assertEqual(job.scope_data, original_scope)
@@ -167,6 +168,7 @@ class PlaygroundGeocodingTests(unittest.TestCase):
         job.scope_locked_at = utc_now()
         db.session.commit()
         scope_version = job.scope_version
+        playground_revision = self.playground.revision
         response = self.client.post(f"/admin/safety-inspections/playgrounds/{self.playground.id}/edit", data={
             "revision": self.playground.revision, "name": self.playground.name,
             "economic_unit_erp_id": self.playground.economic_unit_erp_id,
@@ -174,9 +176,26 @@ class PlaygroundGeocodingTests(unittest.TestCase):
         })
         self.assertEqual(response.status_code, 302)
         self.assertEqual((job.latitude, job.longitude), (51.7, 7.6))
+        self.assertEqual(self.playground.revision, playground_revision)
         self.assertEqual(job.scope_version, scope_version)
         self.assertIsNotNone(job.scope_locked_at)
         self.assertEqual(AuditLog.query.filter_by(action="playground.coordinates_updated").count(), 1)
+
+    def test_an_older_edit_form_cannot_clear_coordinates_filled_in_the_meantime(self):
+        path = f"/admin/safety-inspections/playgrounds/{self.playground.id}/edit"
+        page = self.client.get(path).get_data(as_text=True)
+        token = re.search(r'name="coordinate_token" value="([^"]+)"', page).group(1)
+        self.playground.latitude, self.playground.longitude = 51.6, 7.5
+        db.session.commit()
+        data = {
+            "revision": self.playground.revision, "coordinate_token": token,
+            "name": self.playground.name, "economic_unit_erp_id": self.playground.economic_unit_erp_id,
+            "latitude": "", "longitude": "", "active": "on",
+        }
+        for attempt in range(2):
+            response = self.client.post(path, data=data)
+            self.assertIn("GPS-Koordinaten wurden zwischenzeitlich geändert".encode(), response.data)
+            self.assertEqual((self.playground.latitude, self.playground.longitude), (51.6, 7.5))
 
 
 class GeoapifyPrecisionTests(unittest.TestCase):

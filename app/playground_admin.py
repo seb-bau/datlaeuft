@@ -43,7 +43,7 @@ from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
 from .playground_assignment import assign_playground_inspector, available_playground_inspectors
 from .playground_geocoding import (
     GeocodingUnavailable, fill_playground_coordinates, geocoding_is_available, geocoding_interval_ms,
-    update_open_playground_coordinates,
+    update_open_playground_coordinates, playground_coordinate_token, check_playground_coordinate_token,
 )
 
 
@@ -268,6 +268,7 @@ def edit(playground_id=None):
         try:
             if playground_id:
                 check_revision(item)
+                check_playground_coordinate_token(item, request.form.get("coordinate_token"))
             previous = (
                 item.economic_unit_erp_id,
                 item.building_erp_id,
@@ -309,7 +310,6 @@ def edit(playground_id=None):
             else:
                 audit("playground.saved", "playground", item.id, {"name": item.name})
                 if playground_id and previous_coordinates != (item.latitude, item.longitude):
-                    item.revision += 1
                     updated_jobs = update_open_playground_coordinates(item, previous_coordinates)
                     audit("playground.coordinates_updated", "playground", item.id, {
                         "reason": "GPS-Koordinaten manuell geändert", "previous": list(previous_coordinates),
@@ -322,6 +322,7 @@ def edit(playground_id=None):
     return render_template(
         "admin/playground_form.html",
         item=item,
+        coordinate_token=request.form.get("coordinate_token") or playground_coordinate_token(item),
         units=WowiEconomicUnit.query.filter_by(active=True)
         .order_by(WowiEconomicUnit.id_num)
         .all(),
