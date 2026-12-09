@@ -17,6 +17,7 @@ from flask_jwt_extended import JWTManager, create_access_token
 from flask_sqlalchemy import SQLAlchemy
 from icalendar import Calendar
 from jinja2 import DictLoader
+from werkzeug.datastructures import MultiDict
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 
@@ -400,6 +401,169 @@ class MobileAppointmentFeaturesTests(unittest.TestCase):
         self.assertEqual(self.models.WorkflowNotification.query.count(), 0)
         self.assertIsNone(self.db.session.get(self.models.Commission, commission.id).accepted_appointment_from)
 
+    def test_mutual_calendar_copies_between_three_users_do_not_cascade_or_repeat(self):
+        third = self.models.User(email="third@example.invalid", display_name="Dritter Kollege", craftsman_erp_id=102)
+        self.db.session.add(third)
+        self.db.session.flush()
+        users = [self.user, self.other_user, third]
+        for owner in users:
+            owner.appointment_calendar_copy_user_ids = [candidate.id for candidate in users if candidate.id != owner.id]
+        self.db.session.commit()
+        commissions = []
+        for owner in users:
+            commission = self.commission(user=owner, craftsman_erp_id=owner.craftsman_erp_id)
+            commissions.append(commission)
+            response = self.client.post(f"/api/commissions/{commission.id}/appointments/accepted", headers=self.headers(owner), json={"date": "2027-01-15", "time": "10:30"})
+            self.assertEqual(response.status_code, 201, response.json)
+        self.assertEqual(self.models.WorkflowNotification.query.count(), 9)
+        self.process()
+        self.assertEqual(self.send.call_count, 9)
+        self.assertEqual({row.state for row in self.models.WorkflowNotification.query.all()}, {"sent"})
+        messages = [call.args[0] for call in self.send.call_args_list]
+        expected = {user.email for user in users}
+        for commission in commissions:
+            matching = [message for message in messages if commission.erp_idnum in str(message["Subject"])]
+            self.assertEqual(len(matching), 3)
+            self.assertEqual({str(message["To"]) for message in matching}, expected)
+            events = [Calendar.from_ical(next(message.iter_attachments()).get_payload(decode=True)).walk("VEVENT")[0] for message in matching]
+            self.assertEqual(len({str(event["UID"]) for event in events}), 1)
+            for message, event in zip(matching, events):
+                self.assertEqual(str(event["ATTENDEE"]), "mailto:" + str(message["To"]))
+                self.assertEqual(str(event["ATTENDEE"].params["RSVP"]), "FALSE")
+                self.assertEqual(str(message["Auto-Submitted"]), "auto-generated")
+        self.process()
+        self.assertEqual(self.send.call_count, 9)
+        self.assertEqual(self.models.WorkflowNotification.query.count(), 9)
+
+    def test_calendar_copies_use_only_the_original_owners_direct_recipients(self):
+        third = self.models.User(email="third@example.invalid", display_name="Dritter Kollege")
+        self.db.session.add(third)
+        self.db.session.flush()
+        self.user.appointment_calendar_copy_user_ids = [self.user.id, self.other_user.id, self.other_user.id]
+        self.other_user.appointment_calendar_copy_user_ids = [third.id]
+        self.other_user.appointment_calendar_email_enabled = False
+        commission = self.commission()
+        self.assertEqual(self.manual_appointment(commission).status_code, 201)
+        self.process()
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual({str(call.args[0]["To"]) for call in self.send.call_args_list}, {self.user.email, self.other_user.email})
+        copy = next(row for row in self.models.WorkflowNotification.query.all() if row.payload.get("recipient_user_id") == self.other_user.id)
+        self.assertTrue(copy.payload["body"].startswith(f"Kalenderkopie: Termin von {self.user.display_name}.\n\n"))
+
+    def test_calendar_copies_are_generated_for_tenant_acceptance_only_once(self):
+        self.user.appointment_calendar_copy_user_ids = [self.other_user.id]
+        commission = self.commission()
+        token = "copy-tenant-token"
+        appointment = self.models.CommissionAppointmentRequest(
+            commission=commission, recipient_email="tenant@example.invalid", token_hash=self.appointments.public_token_hash(token),
+            expires_at=self.models.utc_now() + timedelta(days=1),
+        )
+        proposal = self.models.CommissionAppointmentProposal(appointment_request=appointment, proposed_date=date(2027, 6, 10), start_time=time(10), end_time=time(12), window_name="Vormittag")
+        self.db.session.add_all([appointment, proposal])
+        self.db.session.commit()
+        for _ in range(2):
+            self.assertEqual(self.client.post(f"/termine/{token}", data={"action": "accept", "proposal_id": proposal.id}).status_code, 200)
+        self.process()
+        self.assertEqual(self.send.call_count, 2)
+        self.assertEqual({str(call.args[0]["To"]) for call in self.send.call_args_list}, {self.user.email, self.other_user.email})
+        for call in self.send.call_args_list:
+            event = Calendar.from_ical(next(call.args[0].iter_attachments()).get_payload(decode=True)).walk("VEVENT")[0]
+            self.assertEqual(event.decoded("DTSTART"), datetime(2027, 6, 10, 8, tzinfo=timezone.utc))
+
+    def test_pending_calendar_copies_recheck_recipients_before_sending(self):
+        original_email = self.other_user.email
+        for change in ("removed", "inactive", "invalid"):
+            with self.subTest(change=change):
+                self.other_user.is_active_flag = True
+                self.other_user.email = original_email
+                self.user.appointment_calendar_copy_user_ids = [self.other_user.id]
+                commission = self.commission()
+                self.assertEqual(self.manual_appointment(commission).status_code, 201)
+                if change == "removed":
+                    self.user.appointment_calendar_copy_user_ids = []
+                elif change == "inactive":
+                    self.other_user.is_active_flag = False
+                else:
+                    self.other_user.email = "invalid"
+                self.process()
+                rows = self.models.WorkflowNotification.query.filter_by(commission_id=commission.id).all()
+                self.assertEqual(sorted(row.state for row in rows), ["discarded", "sent"])
+        self.assertEqual(self.send.call_count, 3)
+        self.assertEqual({str(call.args[0]["To"]) for call in self.send.call_args_list}, {self.user.email})
+
+    def test_prepared_calendar_copies_do_not_send_to_an_old_email_address(self):
+        self.user.appointment_calendar_copy_user_ids = [self.other_user.id]
+        commission = self.commission()
+        self.assertEqual(self.manual_appointment(commission).status_code, 201)
+        copy = next(row for row in self.models.WorkflowNotification.query.all() if row.payload.get("recipient_user_id"))
+        recipient, content = self.appointment_calendar.appointment_calendar_content(copy)
+        copy.payload = {**copy.payload, "recipient": recipient, **content}
+        self.other_user.email = "changed@example.invalid"
+        self.process()
+        self.assertEqual(copy.state, "discarded")
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_failed_calendar_copy_retries_without_resending_successful_recipients(self):
+        self.user.appointment_calendar_copy_user_ids = [self.other_user.id]
+        commission = self.commission()
+        self.assertEqual(self.manual_appointment(commission).status_code, 201)
+        def send(message, **kwargs):
+            if str(message["To"]) == self.other_user.email:
+                raise RuntimeError("Verbindung abgelehnt") from ConnectionRefusedError()
+        self.send.side_effect = send
+        self.process()
+        self.assertEqual(self.send.call_count, 2)
+        copy = next(row for row in self.models.WorkflowNotification.query.all() if row.payload.get("recipient_user_id"))
+        self.assertEqual(copy.state, "failed")
+        copy.available_at = self.models.utc_now() - timedelta(seconds=1)
+        self.send.side_effect = None
+        self.process()
+        self.assertEqual(copy.state, "sent")
+        self.assertEqual(self.send.call_count, 3)
+        self.assertEqual(str(self.send.call_args.args[0]["To"]), self.other_user.email)
+
+    def test_calendar_copy_preferences_are_validated_and_preserved_for_older_forms(self):
+        calendar = self.appointment_calendar
+        data = MultiDict([("appointment_calendar_preferences_present", "1"), ("appointment_calendar_email_enabled", "on"), ("appointment_calendar_copy_user_ids", str(self.other_user.id)), ("appointment_calendar_copy_user_ids", str(self.other_user.id)), ("appointment_calendar_copy_user_ids", str(self.user.id))])
+        calendar.save_user_appointment_calendar_preferences(self.user, data)
+        self.db.session.commit()
+        self.assertEqual(self.user.appointment_calendar_copy_user_ids, [self.other_user.id])
+        calendar.save_user_appointment_calendar_preferences(self.user, MultiDict())
+        self.assertEqual(self.user.appointment_calendar_copy_user_ids, [self.other_user.id])
+        context = calendar.user_appointment_calendar_context(self.user)
+        self.assertEqual([user.id for user in context["appointment_calendar_users"]], [self.other_user.id])
+        for value in ("invalid", "-1", "999999"):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                calendar.save_user_appointment_calendar_preferences(self.user, MultiDict([("appointment_calendar_preferences_present", "1"), ("appointment_calendar_copy_user_ids", value)]))
+        self.other_user.is_active_flag = False
+        with self.assertRaises(ValueError):
+            calendar.save_user_appointment_calendar_preferences(self.user, data)
+        self.db.session.rollback()
+        calendar.save_user_appointment_calendar_preferences(self.user, MultiDict([("appointment_calendar_preferences_present", "1")]))
+        self.assertEqual(self.user.appointment_calendar_copy_user_ids, [])
+        self.assertFalse(self.user.appointment_calendar_email_enabled)
+
+    def test_calendar_copy_addresses_are_deduplicated_case_insensitively(self):
+        duplicate = self.models.User(id=9999, email=self.other_user.email.upper(), display_name="Zweites Konto")
+        own_address = self.models.User(id=9998, email=self.user.email.upper(), display_name="Eigene Adresse")
+        self.user.appointment_calendar_copy_user_ids = [self.other_user.id, duplicate.id, own_address.id]
+        with patch.object(self.appointment_calendar.User, "query", Mock()) as query:
+            query.filter.return_value.order_by.return_value.all.return_value = [self.other_user, duplicate, own_address]
+            self.assertEqual(self.appointment_calendar.appointment_calendar_copy_users(self.user), [self.other_user])
+
+    def test_calendar_copies_are_rolled_back_with_a_mobile_transaction(self):
+        self.user.appointment_calendar_copy_user_ids = [self.other_user.id]
+        commission = self.commission()
+        token = self.mobile_transaction.current_mobile_transaction.set({"user_id": self.user.id, "operation_id": "copy-rollback-test"})
+        try:
+            self.assertEqual(self.manual_appointment(commission).status_code, 201)
+            self.assertEqual(self.models.WorkflowNotification.query.count(), 2)
+            self.db.session.rollback()
+        finally:
+            self.mobile_transaction.current_mobile_transaction.reset(token)
+        self.assertEqual(self.models.WorkflowNotification.query.count(), 0)
+        self.send.assert_not_called()
+
     def test_related_orders_are_classified_without_duplicates_with_regular_access(self):
         anchor = self.commission()
         self.user.visible_commission_users = [self.other_user]
@@ -519,6 +683,40 @@ class MobileAppointmentFeaturesTests(unittest.TestCase):
 
 
 class AppointmentCalendarMigrationTests(unittest.TestCase):
+    def test_calendar_copy_migration_preserves_existing_users_and_can_resume(self):
+        root = Path(__file__).resolve().parents[1]
+        path = root / "migrations/versions/4c8f2a6d9e71_appointment_calendar_copies.py"
+        spec = importlib.util.spec_from_file_location("appointment_calendar_copy_migration", path)
+        migration = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        database_url = os.environ.get("DATLAEUFT_TEST_DATABASE_URL", "sqlite://")
+        database = make_url(database_url)
+        if database.get_backend_name() != "sqlite" and not (database.database or "").startswith("datlaeuft_test_"):
+            raise ValueError("Für diese Tests ist eine eigene Testdatenbank erforderlich.")
+        engine = sa.create_engine(database_url)
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection:
+            if connection.dialect.name in {"mysql", "mariadb"}:
+                connection.execute(sa.text("SET FOREIGN_KEY_CHECKS=0"))
+            connection.execute(sa.text("DROP TABLE IF EXISTS user_account"))
+            connection.execute(sa.text("CREATE TABLE user_account (id INTEGER PRIMARY KEY, email VARCHAR(255), appointment_calendar_email_enabled BOOLEAN NOT NULL DEFAULT 1)"))
+            if connection.dialect.name in {"mysql", "mariadb"}:
+                connection.execute(sa.text("SET FOREIGN_KEY_CHECKS=1"))
+            connection.execute(sa.text("INSERT INTO user_account VALUES (1, 'worker@example.invalid', 0)"))
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+                self.assertIsNone(connection.execute(sa.text("SELECT appointment_calendar_copy_user_ids FROM user_account WHERE id=1")).scalar())
+                connection.execute(sa.text("UPDATE user_account SET appointment_calendar_copy_user_ids='[2,3]' WHERE id=1"))
+                migration.upgrade()
+                value = connection.execute(sa.text("SELECT appointment_calendar_copy_user_ids FROM user_account WHERE id=1")).scalar()
+                import json
+                self.assertEqual(json.loads(value) if isinstance(value, str) else value, [2, 3])
+                self.assertEqual(connection.execute(sa.text("SELECT appointment_calendar_email_enabled FROM user_account WHERE id=1")).scalar(), 0)
+                migration.downgrade()
+                self.assertEqual(connection.execute(sa.text("SELECT email FROM user_account WHERE id=1")).scalar(), "worker@example.invalid")
+        script = ScriptDirectory(str(root / "migrations"))
+        self.assertIn(migration.revision, {revision.revision for revision in script.iterate_revisions(script.get_current_head(), "base")})
+
     def test_migration_preserves_users_defaults_on_and_can_resume(self):
         root = Path(__file__).resolve().parents[1]
         path = root / "migrations/versions/b4d6f8a0c2e4_appointment_calendar_email.py"
