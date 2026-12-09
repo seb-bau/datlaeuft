@@ -12,7 +12,7 @@ from .utils import commission_detail_url
 from .audit import audit
 from .auth import admin_required, foreman_required
 from .dms_client import DmsError, normalize_hostname
-from .dms_context import DOCUMENT_TYPES, available_fields, template_fields
+from .dms_context import DOCUMENT_TYPES, PROFILE_LABELS, available_fields, template_fields
 from .dms_service import (
     INVOICE_DOCUMENT_TYPES, STATUS_LABELS, connection, document_path, field_name,
     link_existing_document, profile_snapshot, refresh_metadata,
@@ -77,7 +77,7 @@ def connection_page():
                         profile_snapshot(document_type)
                     except DmsError as exc:
                         raise DmsError(
-                            f"{DOCUMENT_TYPES[document_type]}: {exc}"
+                            f"{PROFILE_LABELS[document_type]}: {exc}"
                         ) from exc
             settings.set(SettingKeys.DMS_ENABLED, enabled)
             audit(
@@ -104,7 +104,7 @@ def connection_page():
     metadata = repository_metadata()
     category_ids = {
         profile.category_id for profile in DmsProfile.query.filter(
-            DmsProfile.document_type.in_(("invoice", "cancellation_invoice")),
+            DmsProfile.document_type.in_(INVOICE_DOCUMENT_TYPES),
         )
     }
     dispatch_fields = {
@@ -298,7 +298,7 @@ def profiles():
     return render_template(
         "admin/dms_profiles.html",
         rows=rows,
-        document_types=DOCUMENT_TYPES,
+        document_types=PROFILE_LABELS,
     )
 
 
@@ -382,7 +382,7 @@ def profile_edit(document_type):
     return render_template(
         "admin/dms_profile.html",
         profile=profile,
-        title=DOCUMENT_TYPES[document_type],
+        title=PROFILE_LABELS[document_type],
         category_id=category_id,
         categories=categories,
         schema=schema,

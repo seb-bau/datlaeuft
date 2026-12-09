@@ -6,8 +6,10 @@ from zoneinfo import ZoneInfo
 
 DOCUMENT_TYPES = {
     "invoice": "Rechnung",
+    "invoice_without_tenant": "Rechnung ohne Mieterbezug",
     "external_charge": "Weiterbelastung",
     "cancellation_invoice": "Stornorechnung",
+    "cancellation_invoice_without_tenant": "Stornorechnung ohne Mieterbezug",
     "offer": "Angebot",
     "work_report": "Arbeitsnachweis",
     "invoice_with_work_reports": "Rechnung mit Arbeitsnachweisen",
@@ -15,6 +17,12 @@ DOCUMENT_TYPES = {
     "safety_protocol_playground": "Prüfprotokoll – Spielplatz",
     "safety_protocol_building": "Prüfprotokoll – Gebäude",
     "safety_protocol_use_unit": "Prüfprotokoll – Nutzungseinheit",
+}
+
+PROFILE_LABELS = {
+    **DOCUMENT_TYPES,
+    "invoice": "Rechnung mit Mieterbezug",
+    "cancellation_invoice": "Stornorechnung mit Mieterbezug",
 }
 
 FIELD_LABELS = {
@@ -95,6 +103,7 @@ OBJECT_IDNUM_FIELDS = {
 
 INVOICE_DOCUMENT_TYPES = {
     "invoice", "cancellation_invoice", "invoice_with_work_reports", "external_charge",
+    "invoice_without_tenant", "cancellation_invoice_without_tenant",
 }
 
 INVOICE_FIELDS = {

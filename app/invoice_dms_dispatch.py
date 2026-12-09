@@ -182,7 +182,7 @@ def queue_invoice_dispatch(invoice, content, mode, channel, user):
         raise ValueError("Die DMS-Übertragung ist deaktiviert.")
     try:
         connection()
-        document_type = "external_charge" if invoice.is_external_charge else "cancellation_invoice" if invoice.invoice_kind == "cancellation" else "invoice"
+        document_type = invoice.dms_document_type
         snapshot = profile_snapshot(document_type)
     except DmsError as exc:
         raise ValueError(str(exc)) from exc

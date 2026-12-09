@@ -4506,6 +4506,15 @@ class Invoice(db.Model):
         return "Weiterbelastung" if self.is_external_charge else "Stornorechnung" if self.invoice_kind == "cancellation" else "Rechnung"
 
     @property
+    def dms_document_type(self) -> str:
+        if self.is_external_charge:
+            return "external_charge"
+        document_type = "cancellation_invoice" if self.invoice_kind == InvoiceKind.CANCELLATION.value else "invoice"
+        if not str(self.billing_contract_number or "").strip():
+            document_type += "_without_tenant"
+        return document_type
+
+    @property
     def tenant_billing_to_company(self) -> bool:
         return bool(self.tenant_billing_reference and not self.tenant_billing_reference.get("self_billing"))
 

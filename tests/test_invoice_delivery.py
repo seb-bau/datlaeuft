@@ -439,6 +439,34 @@ class InvoiceDeliveryTests(unittest.TestCase):
         self.assertEqual(self.archive.call_args.args[4], response.data)
         self.assertEqual(invoice.completion_mode, "print")
 
+    def test_invoice_archive_and_dispatch_preflight_use_the_same_tenant_profile(self):
+        invoice = self.rendered_invoice()
+        self.settings.settings.set(self.settings.SettingKeys.DMS_ENABLED, True)
+        self.db.session.commit()
+        service = sys.modules[self.package_name + ".dms_service"]
+        profile = {"schema": {"fields": []}, "mappings": {}, "key_property_id": ""}
+        self.archive.return_value = Mock(status="pending")
+        with (
+            patch.object(service, "connection", return_value=("dms.example.invalid", "key", "repository"), create=True),
+            patch.object(service, "profile_snapshot", return_value=profile, create=True) as snapshot,
+        ):
+            for kind, document_type in (("invoice", "invoice"), ("cancellation", "cancellation_invoice")):
+                for number in (None, "000123"):
+                    with self.subTest(kind=kind, number=number):
+                        invoice.invoice_kind = kind
+                        invoice.tenant_billing_reference = None
+                        invoice.recipient_license_agreement_idnum = number
+                        self.db.session.commit()
+                        expected = document_type if number else document_type + "_without_tenant"
+                        self.archive.reset_mock()
+                        self.invoice_document.register_invoice_archive_pdf(invoice, b"%PDF-1.4")
+                        self.assertEqual(self.archive.call_args.args[0], expected)
+                        self.archive.reset_mock()
+                        snapshot.reset_mock()
+                        self.dispatch.queue_invoice_dispatch(invoice, b"%PDF-1.4", "print", "archive", self.creator)
+                        snapshot.assert_called_once_with(expected)
+                        self.assertEqual(self.archive.call_args.args[0], expected)
+
     def test_paperwork_import_uses_exact_entra_ids_and_rejects_ambiguous_or_disabled_accounts(self):
         self.creator.entra_oid = str(uuid4())
         self.reviewer.entra_oid = str(uuid4())
