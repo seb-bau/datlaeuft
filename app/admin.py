@@ -8329,6 +8329,15 @@ def invoice_delete(
         flash("Für diesen Vorgang läuft gerade ein Versand oder eine DMS-Übergabe. Bitte nach Abschluss erneut löschen.", "warning")
         return redirect(url_for("admin.invoice_edit", invoice_id=item.id))
 
+    from .external_charge_deletion import queue_charge_deletion_notice
+
+    try:
+        queue_charge_deletion_notice(item, documents, current_user)
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+        return redirect(url_for("admin.invoice_edit", invoice_id=invoice_id))
+
     audit("invoice.delete", "invoice", item.id, {
         "commission_ids": [link.commission_id for link in item.commission_links],
         "invoice_kind": item.invoice_kind, "status": item.status, "reference_number": item.reference_number,
