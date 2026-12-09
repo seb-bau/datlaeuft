@@ -5,6 +5,7 @@
   <h1 class="h3">Spielplätze</h1>
   {% if current_user.is_admin or current_user.can_manage_safety_inspections %}
   <div class="d-flex flex-wrap gap-2">
+    <a class="btn btn-outline-primary" href="{{ url_for('playgrounds.coordinates') }}">Fehlende GPS-Koordinaten ermitteln</a>
     <a class="btn btn-outline-primary" href="{{ url_for('playgrounds.assign') }}">Prüfer gesammelt zuweisen</a>
     <a class="btn btn-outline-warning" href="{{ url_for('playgrounds.rebuild') }}">Alle offenen Prüfungen neu erstellen</a>
     <a class="btn btn-outline-primary" href="{{ url_for('playgrounds.types') }}">Gerätetypen und Prüfbausteine</a>
@@ -14,3 +15,4 @@
 </div>
 <div class="card"><div class="card-body"><table class="table datatable"><thead><tr><th>Spielplatz</th><th>Lage</th><th>Geräte</th><th>Status</th></tr></thead><tbody>{% for item in items %}<tr><td><a href="{{ url_for('playgrounds.detail', playground_id=item.id) }}">{{ item.name }}</a></td><td>{{ item.address or '–' }}</td><td>{{ item.equipment|length }}</td><td>{{ 'Aktiv' if item.active else 'Deaktiviert' }}</td></tr>{% endfor %}</tbody></table>{% if not items %}<p>Noch keine Spielplätze erfasst.</p>{% endif %}</div></div>
 {% endblock %}
+

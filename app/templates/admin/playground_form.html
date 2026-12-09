@@ -3,6 +3,7 @@
 {% block content %}
 <h1 class="h3">{{ 'Spielplatz bearbeiten' if item.id else 'Spielplatz anlegen' }}</h1>
 <form method="post" class="card card-body"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ item.revision or 1 }}"><div class="row g-3">
+<input type="hidden" name="coordinate_token" value="{{ coordinate_token }}">
 {% for field, label in [('name','Bezeichnung'),('address','Adresse'),('location','Lage und Hinweise'),('latitude','Breitengrad'),('longitude','Längengrad')] %}<div class="col-md-6"><label class="form-label" for="{{ field }}">{{ label }}</label><input id="{{ field }}" class="form-control" name="{{ field }}" value="{{ request.form.get(field, item|attr(field) or '') }}" {% if field == 'name' %}required maxlength="255"{% endif %}></div>{% endfor %}
 <div class="col-md-6"><label class="form-label" for="unit">Wirtschaftseinheit</label><select class="form-select" name="economic_unit_erp_id" id="unit" required><option value="">Bitte auswählen</option>{% for unit in units %}<option value="{{ unit.erp_id }}" {% if request.form.get('economic_unit_erp_id', item.economic_unit_erp_id)|string == unit.erp_id|string %}selected{% endif %}>{{ unit.id_num }} · {{ unit.name }}</option>{% endfor %}</select></div>
 <div class="col-md-6"><label class="form-label" for="building">Gebäude (optional)</label><select class="form-select" name="building_erp_id" id="building"><option value="">Keine Gebäudezuordnung</option>{% for building in buildings %}<option value="{{ building.erp_id }}" {% if request.form.get('building_erp_id', item.building_erp_id)|string == building.erp_id|string %}selected{% endif %}>{{ building.id_num }}</option>{% endfor %}</select></div>
@@ -10,3 +11,4 @@
 {% if item.id %}<div class="col-12"><label class="form-label" for="reason">Grund bei Änderung der Zuordnung, Lage oder Verfügbarkeit</label><textarea class="form-control" name="change_reason" id="reason">{{ request.form.get('change_reason','') }}</textarea></div>{% endif %}
 </div><div class="mt-3"><button class="btn btn-primary">Speichern</button> <a href="{{ url_for('playgrounds.index') }}" class="btn btn-outline-secondary">Zurück</a></div></form>
 {% endblock %}
+
