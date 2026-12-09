@@ -270,6 +270,101 @@ class DmsContextTests(unittest.TestCase):
         self.assertIsNone(invoice.dms_document_id)
         self.assertTrue(self.settings.settings.get(self.settings.SettingKeys.DMS_PROCESSING_PAUSED))
 
+    def test_retry_reclassifies_only_the_selected_pdf_using_its_saved_contract_number(self):
+        cases = (
+            ("invoice", None, "invoice_without_tenant"),
+            ("invoice", " \t ", "invoice_without_tenant"),
+            ("invoice_without_tenant", "000123", "invoice"),
+            ("cancellation_invoice", "", "cancellation_invoice_without_tenant"),
+            ("cancellation_invoice_without_tenant", "000456", "cancellation_invoice"),
+        )
+        for document_type, contract_number, expected in cases:
+            with self.subTest(document_type=document_type, contract_number=contract_number):
+                invoice, (document,) = self.invoice_archive_queue(count=1)
+                invoice.recipient_license_agreement_idnum = None if contract_number and contract_number.strip() else "changed-live-contract"
+                document.document_type = document_type
+                document.context = {**document.context, "contract_number": contract_number, "document_type": self.context.DOCUMENT_TYPES[document_type]}
+                self.db.session.commit()
+                original = (document.id, document.storage_name, document.sha256, document.invoice_version, document.context["archive_key"])
+                content = self.service.document_path(document).read_bytes()
+                self.service.profile_snapshot.reset_mock()
+
+                self.service.retry_document(document, manual=True)
+                self.db.session.commit()
+
+                self.assertEqual(document.document_type, expected)
+                self.assertEqual(document.context["contract_number"], contract_number)
+                self.assertEqual(document.context["document_type"], self.context.DOCUMENT_TYPES[expected])
+                self.assertEqual(document.status, "manual_pending")
+                self.assertEqual((document.id, document.storage_name, document.sha256, document.invoice_version, document.context["archive_key"]), original)
+                self.assertEqual(self.service.document_path(document).read_bytes(), content)
+                self.service.profile_snapshot.assert_called_once_with(expected)
+                self.assertEqual(self.models.DmsDocument.query.filter_by(entity_id=invoice.id, entity_type="invoice").count(), 1)
+
+    def test_retry_keeps_started_and_confirmed_transfers_in_their_original_class(self):
+        for state in ("started", "content_ready", "known_id"):
+            with self.subTest(state=state):
+                _, (document,) = self.invoice_archive_queue(count=1)
+                document.context = {**document.context, "contract_number": ""}
+                document.upload_started = state == "started"
+                document.profile_snapshot = {**document.profile_snapshot, "key_property_id": "key"}
+                if state == "content_ready":
+                    document.invoice_dispatch = {"content_ready": True}
+                if state == "known_id":
+                    document.dms_document_id = "D000000001"
+                self.db.session.commit()
+                original = document.profile_snapshot.copy()
+                self.service.profile_snapshot.reset_mock()
+
+                self.service.retry_document(document, manual=True)
+                self.db.session.commit()
+
+                self.assertEqual(document.document_type, "invoice")
+                if state != "known_id":
+                    self.assertEqual(document.profile_snapshot, original)
+                    self.service.profile_snapshot.assert_not_called()
+                else:
+                    self.service.profile_snapshot.assert_called_once_with("invoice")
+
+    def test_retry_preserves_the_class_of_an_already_archived_invoice_version(self):
+        for upload_started in (False, True):
+            with self.subTest(upload_started=upload_started):
+                _, (archived, pending) = self.invoice_archive_queue(count=2)
+                archived.status = "archived"
+                archived.dms_document_id = "D000000001"
+                pending.context = {**pending.context, "contract_number": ""}
+                pending.upload_started = upload_started
+                self.db.session.commit()
+                self.service.profile_snapshot.reset_mock()
+
+                self.service.retry_document(pending, manual=True, confirmed_absent=upload_started)
+                self.db.session.commit()
+
+                self.assertEqual(pending.document_type, "invoice")
+                self.assertEqual(archived.status, "archived")
+                self.service.profile_snapshot.assert_called_once_with("invoice")
+
+    def test_retry_can_reclassify_after_the_user_confirmed_that_no_upload_exists(self):
+        _, (document,) = self.invoice_archive_queue(count=1)
+        document.context = {**document.context, "contract_number": ""}
+        document.upload_started = True
+        self.db.session.commit()
+
+        self.service.retry_document(document, manual=True, confirmed_absent=True)
+        self.db.session.commit()
+
+        self.assertEqual(document.document_type, "invoice_without_tenant")
+        self.assertFalse(document.upload_started)
+
+    def test_retry_does_not_guess_a_missing_historical_contract_number(self):
+        _, (document,) = self.invoice_archive_queue(count=1)
+
+        self.service.retry_document(document, manual=True)
+        self.db.session.commit()
+
+        self.assertNotIn("contract_number", document.context)
+        self.assertEqual(document.document_type, "invoice")
+
     def test_manual_invoice_transfer_preserves_completed_released_and_running_dependencies(self):
         _, documents = self.invoice_archive_queue(count=6)
         statuses = ["archived", "cancelled", "disabled", "manual_pending", "processing", "pending"]

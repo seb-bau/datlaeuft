@@ -563,6 +563,7 @@ def retry_document(document, *, confirmed_absent=False, manual=False):
 
 def _retry_single_document(document, *, confirmed_absent=False, manual=False):
     db.session.refresh(document, with_for_update=True)
+    previous_document_type = document.document_type
     if document.status == "cancelled":
         raise DmsError("Dieses Dokument wurde aus der Warteschlange entfernt.")
     if document.status == "archived":
@@ -597,10 +598,23 @@ def _retry_single_document(document, *, confirmed_absent=False, manual=False):
     }
     if not upload_started and not (document.invoice_dispatch or {}).get("content_ready"):
         hostname, _, repository = connection()
+        document_type = document.document_type
+        source_type = INVOICE_PROFILE_SOURCES.get(document_type, document_type)
+        if (
+            document.entity_type == "invoice" and source_type in {"invoice", "cancellation_invoice"}
+            and "contract_number" in document.context and not document.dms_document_id
+        ):
+            target_type = source_type if str(document.context["contract_number"] or "").strip() else source_type + "_without_tenant"
+            if target_type != document_type and invoice_version_target(document, upload_started=False) is None:
+                document_type = target_type
+                values.update(
+                    document_type=document_type,
+                    context={**document.context, "document_type": DOCUMENT_TYPES[document_type]},
+                )
         values.update(
             hostname=hostname,
             repository_id=repository,
-            profile_snapshot=profile_snapshot(document.document_type),
+            profile_snapshot=profile_snapshot(document_type),
         )
 
     changed = db.session.execute(
@@ -621,7 +635,10 @@ def _retry_single_document(document, *, confirmed_absent=False, manual=False):
         "dms.document.retry",
         "dms_document",
         document.id,
-        {"confirmed_absent": confirmed_absent, "manual": manual},
+        {
+            "confirmed_absent": confirmed_absent, "manual": manual,
+            "previous_document_type": previous_document_type, "document_type": document.document_type,
+        },
     )
 
 
@@ -933,8 +950,9 @@ def process_dms_batch(limit=10):
     return seen
 
 
-def invoice_version_target(document):
-    if document.invoice_version is None or (document.upload_started and not document.dms_document_id):
+def invoice_version_target(document, *, upload_started=None):
+    upload_started = document.upload_started if upload_started is None else upload_started
+    if document.invoice_version is None or (upload_started and not document.dms_document_id):
         return None
     earlier = invoice_archive_documents(document.entity_id).filter(
         DmsDocument.invoice_version < document.invoice_version,
