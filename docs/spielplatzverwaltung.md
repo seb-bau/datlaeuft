@@ -49,3 +49,18 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 ## Einführung
 
 Vor dem Backend-Start werden die Alembic-Migrationen bis ce48f6a0b213 eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
+
+## Fehlende GPS-Koordinaten gesammelt ermitteln
+
+Die Spielplatzübersicht bietet für Verwaltungsberechtigte „Fehlende GPS-Koordinaten ermitteln“. Die Sammelseite enthält aktive und deaktivierte Spielplätze, bei denen mindestens eine Koordinate fehlt. Vorhandene oder teilweise ausgefüllte Koordinaten werden beibehalten; unvollständige Einträge können anschließend manuell vervollständigt werden.
+
+Ist ein Gebäude derselben Wirtschaftseinheit zugeordnet und fehlt die eigene Adresse oder entspricht sie der Gebäudeadresse, werden vorhandene gültige Gebäudekoordinaten übernommen. Sonst wird die eigene Adresse über die vorhandene Geoapify-Konfiguration abgefragt. Ohne eigene Adresse kann die Adresse des zugeordneten Gebäudes verwendet werden. Die externe Abfrage wird nur bei aktiviertem Geocoding und hinterlegtem API-Schlüssel ausgeführt. Der konfigurierte Mindestabstand zwischen Anfragen wird auch in der Sammelverarbeitung berücksichtigt.
+
+Automatisch gespeichert werden nur gültige Koordinaten eines Gebäude- oder Ortstreffers (`building` oder `amenity`) mit einem Geoapify-Vertrauenswert von mindestens 0,9. Straßen-, Ortsmittelpunkte und unsichere Treffer bleiben zur manuellen Prüfung offen. Adress- und Gebäudepositionen sind Näherungen und bestätigen nicht die exakte Lage eines Spielplatzes. Die GPS-Position ist auf der Detailseite sichtbar und kann in den Stammdaten korrigiert werden.
+
+Die Seite muss während der Verarbeitung geöffnet bleiben. Es wird nacheinander gearbeitet und jedes Ergebnis einzeln gespeichert. „Anhalten“ lässt die laufende Ermittlung noch abschließen. Nach einer Unterbrechung kann die Verarbeitung fortgesetzt oder für die verbleibenden fehlenden Koordinaten erneut gestartet werden. Ein Verbindungsfehler oder eine Störung des Geocoding-Dienstes hält weitere Abrufe an; bereits gespeicherte Ergebnisse bleiben erhalten.
+
+Vor dem Speichern werden die Stammdaten erneut geprüft. Zwischenzeitliche manuelle Änderungen werden nicht überschrieben. Quelle, verwendete Adresse, Koordinaten, Benutzer und betroffene Prüfaufträge werden protokolliert. Fehlende GPS-Daten offener Prüfungen werden ebenfalls ergänzt, wenn deren gespeicherte Wirtschaftseinheit, Gebäudezuordnung und Adresse noch zum Spielplatz passen. Abgeschlossene und abgebrochene Prüfungen bleiben unverändert. Prüfumfang, Bewertungen, Fotos und Umfangsversionen werden nicht verändert. Reine manuelle GPS-Korrekturen aktualisieren passende offene Prüfungen ebenfalls, sofern deren Position noch der bisherigen Spielplatzposition entspricht oder fehlt.
+
+Für die Sammelaktion ist keine weitere Datenbankmigration und kein App-Update erforderlich. WattNu übernimmt ergänzte Koordinaten beim nächsten Aktualisieren der Prüfungen.
+

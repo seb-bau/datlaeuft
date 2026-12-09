@@ -1,7 +1,7 @@
 from datetime import date
 from uuid import uuid4
 
-from flask import Blueprint, abort, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, abort, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from itsdangerous import BadSignature, SignatureExpired, URLSafeTimedSerializer
 from sqlalchemy.exc import IntegrityError, OperationalError
@@ -41,6 +41,10 @@ from .playground_service import (
 )
 from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
 from .playground_assignment import assign_playground_inspector, available_playground_inspectors
+from .playground_geocoding import (
+    GeocodingUnavailable, fill_playground_coordinates, geocoding_is_available, geocoding_interval_ms,
+    update_open_playground_coordinates,
+)
 
 
 playgrounds_bp = Blueprint(
@@ -114,6 +118,35 @@ def index():
     return render_template(
         "admin/playgrounds.html", items=Playground.query.order_by(Playground.name).all()
     )
+
+
+@playgrounds_bp.get("/coordinates")
+@login_required
+@safety_inspection_manage_required
+def coordinates():
+    items = Playground.query.filter(
+        db.or_(Playground.latitude.is_(None), Playground.longitude.is_(None))
+    ).order_by(Playground.name, Playground.id).all()
+    return render_template("admin/playground_coordinates.html", items=items, geocoding_available=geocoding_is_available(), request_interval=geocoding_interval_ms())
+
+
+@playgrounds_bp.post("/<int:playground_id>/coordinates")
+@login_required
+@safety_inspection_manage_required
+def fill_coordinates(playground_id):
+    try:
+        result = fill_playground_coordinates(playground_id, integer_field("revision", True), current_user.id)
+        db.session.commit()
+        return jsonify(result)
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(message=str(exc)), 400
+    except GeocodingUnavailable as exc:
+        db.session.rollback()
+        return jsonify(message=str(exc)), 503
+    except (IntegrityError, OperationalError):
+        db.session.rollback()
+        return jsonify(message="Die Daten wurden gleichzeitig bearbeitet. Bitte später fortsetzen."), 409
 
 
 @playgrounds_bp.route("/assign", methods=["GET", "POST"])
@@ -242,6 +275,7 @@ def edit(playground_id=None):
                 item.location,
                 item.active,
             )
+            previous_coordinates = item.latitude, item.longitude
             item.name = text_field("name", required=True)
             item.economic_unit_erp_id = integer_field("economic_unit_erp_id", True)
             item.building_erp_id = integer_field("building_erp_id")
@@ -274,6 +308,13 @@ def edit(playground_id=None):
                 record_playground_change(item, current_user, reason)
             else:
                 audit("playground.saved", "playground", item.id, {"name": item.name})
+                if playground_id and previous_coordinates != (item.latitude, item.longitude):
+                    item.revision += 1
+                    updated_jobs = update_open_playground_coordinates(item, previous_coordinates)
+                    audit("playground.coordinates_updated", "playground", item.id, {
+                        "reason": "GPS-Koordinaten manuell geändert", "previous": list(previous_coordinates),
+                        "latitude": item.latitude, "longitude": item.longitude, "updated_job_ids": updated_jobs,
+                    })
             db.session.commit()
             return redirect(url_for("playgrounds.detail", playground_id=item.id))
         except (ValueError, IntegrityError) as exc:
@@ -608,3 +649,4 @@ def generate(playground_id):
             flash(group.last_generation_error, "danger")
     db.session.commit()
     return redirect(url_for("playgrounds.detail", playground_id=playground.id))
+
