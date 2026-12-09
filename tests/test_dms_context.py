@@ -91,6 +91,118 @@ class DmsContextTests(unittest.TestCase):
             {"id": "object", "name": "Objekt", "dataType": data_type, "isMultiValue": multiple},
         ]}
 
+    def test_invoice_archive_type_depends_on_the_billing_contract_number(self):
+        invoice = self.invoice()
+        for kind, document_type in (("invoice", "invoice"), ("cancellation", "cancellation_invoice")):
+            invoice.invoice_kind = kind
+            for number in (None, "", " \t ", "000123"):
+                with self.subTest(kind=kind, number=number):
+                    invoice.recipient_license_agreement_idnum = number
+                    expected = document_type if number and number.strip() else document_type + "_without_tenant"
+                    self.assertEqual(invoice.dms_document_type, expected)
+        invoice.invoice_kind = "invoice"
+        invoice.recipient_license_agreement_idnum = None
+        invoice.tenant_billing_reference = {"agreement_number": "000456", "agreement_erp_id": 456, "self_billing": False}
+        self.assertEqual(invoice.dms_document_type, "invoice")
+        invoice.invoice_kind = "external_charge"
+        invoice.tenant_billing_reference = None
+        self.assertEqual(invoice.dms_document_type, "external_charge")
+
+    def test_non_tenant_profiles_inherit_existing_settings_once_and_are_independent(self):
+        for document_type in ("invoice", "cancellation_invoice"):
+            self.db.session.add(self.models.DmsProfile(
+                document_type=document_type, category_id="existing-category", key_property_id="key",
+                mappings={"object": {"kind": "text", "value": "existing-value"}}, schema=self.schema(),
+            ))
+        self.db.session.commit()
+        self.service.seed_profiles()
+        self.db.session.commit()
+        for document_type in ("invoice", "cancellation_invoice"):
+            source = self.db.session.get(self.models.DmsProfile, document_type)
+            target = self.db.session.get(self.models.DmsProfile, document_type + "_without_tenant")
+            self.assertEqual((target.category_id, target.key_property_id), ("existing-category", "key"))
+            self.assertEqual(target.mappings, source.mappings)
+            self.assertEqual(target.schema, source.schema)
+            target.category_id = "separate-category"
+            target.mappings["object"]["value"] = "separate-value"
+            self.assertEqual(source.mappings["object"]["value"], "existing-value")
+        self.db.session.commit()
+        self.service.seed_profiles()
+        for document_type in ("invoice", "cancellation_invoice"):
+            self.assertEqual(self.db.session.get(self.models.DmsProfile, document_type).category_id, "existing-category")
+            self.assertEqual(self.db.session.get(self.models.DmsProfile, document_type + "_without_tenant").category_id, "separate-category")
+
+    def test_missing_non_tenant_profile_uses_existing_target_until_configured(self):
+        categories = {key: {"fields": []} for key in ("tenant", "general")}
+        with patch.object(self.service, "repository_metadata", return_value={"categories": categories}):
+            for document_type in ("invoice", "cancellation_invoice"):
+                with self.subTest(document_type=document_type):
+                    self.db.session.add(self.models.DmsProfile(
+                        document_type=document_type, category_id="tenant", key_property_id="", mappings={},
+                    ))
+                    self.db.session.flush()
+                    target_type = document_type + "_without_tenant"
+                    self.assertEqual(self.service.profile_snapshot(target_type)["category_id"], "tenant")
+                    target = self.models.DmsProfile(document_type=target_type, category_id="general", key_property_id="", mappings={})
+                    self.db.session.add(target)
+                    self.db.session.flush()
+                    self.assertEqual(self.service.profile_snapshot(target_type)["category_id"], "general")
+                    self.assertEqual(self.service.profile_snapshot(document_type)["category_id"], "tenant")
+                    target.category_id = ""
+                    with self.assertRaises(self.service.DmsError):
+                        self.service.profile_snapshot(target_type)
+
+    def test_invoice_variants_are_versioned_and_uploaded_to_their_own_categories(self):
+        document_types = ("invoice", "invoice_without_tenant", "cancellation_invoice", "cancellation_invoice_without_tenant")
+        categories = {document_type: {"fields": []} for document_type in document_types}
+        for document_type in document_types:
+            self.db.session.add(self.models.DmsProfile(document_type=document_type, category_id=document_type, key_property_id="", mappings={}))
+        self.settings.settings.set(self.settings.SettingKeys.DMS_ENABLED, True)
+        self.db.session.commit()
+        uploads = []
+
+        def new_client(*_args, before_create):
+            client = Mock()
+
+            def upload(_path, *, category_id, properties):
+                before_create()
+                uploads.append(category_id)
+                return f"D{len(uploads):09d}"
+
+            client.archive_file.side_effect = upload
+            return client
+
+        with (
+            TemporaryDirectory() as directory,
+            patch.object(self.app, "instance_path", directory),
+            patch.object(self.service, "connection", return_value=("dms.example.invalid", "key", "repository")),
+            patch.object(self.service, "repository_metadata", return_value={"categories": categories}),
+            patch.object(self.service, "CloudDmsClient", side_effect=new_client),
+        ):
+            documents = []
+            for document_type in document_types:
+                invoice = self.models.Invoice(
+                    company_code=self.company, company_code_erp_id=self.company.erp_id,
+                    company_code_code=self.company.code, created_by=self.user, commission_links=[],
+                    invoice_kind="cancellation" if document_type.startswith("cancellation") else "invoice",
+                    recipient_license_agreement_idnum=None if document_type.endswith("without_tenant") else "000123",
+                )
+                self.db.session.add(invoice)
+                self.db.session.flush()
+                document = self.service.register_generated_pdf(
+                    invoice.dms_document_type, "invoice", invoice.id, "Rechnung.pdf", b"%PDF-1.4\nRechnung", self.context.invoice_context(invoice),
+                )
+                self.assertEqual(document.profile_snapshot["category_id"], document_type)
+                self.assertEqual(document.invoice_version, 1)
+                documents.append(document)
+            self.db.session.commit()
+            self.assertEqual(self.service.process_dms_batch(), 4)
+            self.assertCountEqual(uploads, document_types)
+            self.assertEqual([document.status for document in documents], ["archived"] * 4)
+            for document in documents:
+                invoice = self.db.session.get(self.models.Invoice, document.entity_id)
+                self.assertEqual(invoice.dms_document_id, document.dms_document_id)
+
     def invoice_archive_queue(self, count=2):
         invoice = self.models.Invoice(
             company_code=self.company, company_code_erp_id=self.company.erp_id,
@@ -216,6 +328,7 @@ class DmsContextTests(unittest.TestCase):
     def test_object_fields_are_available_for_invoices_work_reports_and_all_protocol_levels(self):
         for document_type in (
             "invoice", "cancellation_invoice", "invoice_with_work_reports", "work_report",
+            "invoice_without_tenant", "cancellation_invoice_without_tenant",
             "safety_protocol_building", "safety_protocol_economic_unit", "safety_protocol_use_unit",
         ):
             with self.subTest(document_type=document_type):
@@ -371,7 +484,7 @@ class DmsContextTests(unittest.TestCase):
         }
         client = Mock()
         client.add_upload_property.side_effect = lambda name, value, prop_guid, plist: plist + [(prop_guid, value)]
-        for document_type in ("invoice", "cancellation_invoice", "offer", "work_report", "safety_protocol_building"):
+        for document_type in ("invoice", "invoice_without_tenant", "cancellation_invoice", "cancellation_invoice_without_tenant", "offer", "work_report", "safety_protocol_building"):
             with self.subTest(document_type=document_type):
                 profile = self.models.DmsProfile(document_type=document_type, category_id="category", key_property_id="key", mappings=mappings)
                 with self.assertRaisesRegex(self.service.DmsError, "Rechnungsassistenten"):

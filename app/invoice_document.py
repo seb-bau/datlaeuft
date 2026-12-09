@@ -1478,7 +1478,7 @@ def register_invoice_archive_pdf(invoice, content, *, filename=None):
 
     try:
         return register_generated_pdf(
-            "external_charge" if invoice.is_external_charge else "cancellation_invoice" if invoice.invoice_kind == InvoiceKind.CANCELLATION.value else "invoice",
+            invoice.dms_document_type,
             "invoice",
             invoice.id,
             filename or Path(invoice.document_filename).name,

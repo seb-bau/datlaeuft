@@ -36,7 +36,14 @@ STATUS_LABELS = {
     "cancelled": "Aus Warteschlange entfernt",
 }
 
-INVOICE_DOCUMENT_TYPES = {"invoice", "cancellation_invoice", "external_charge"}
+INVOICE_DOCUMENT_TYPES = {
+    "invoice", "invoice_without_tenant", "cancellation_invoice",
+    "cancellation_invoice_without_tenant", "external_charge",
+}
+INVOICE_PROFILE_SOURCES = {
+    "invoice_without_tenant": "invoice",
+    "cancellation_invoice_without_tenant": "cancellation_invoice",
+}
 COMPLETED_INVOICE_JOBS = ("archived", "cancelled", "disabled")
 
 
@@ -163,7 +170,14 @@ def seed_profiles():
             key_property_id="",
             mappings={},
         )
-        if document_type in legacy:
+        source_type = INVOICE_PROFILE_SOURCES.get(document_type)
+        source = db.session.get(DmsProfile, source_type) if source_type else None
+        if source is not None:
+            profile.category_id = source.category_id
+            profile.key_property_id = source.key_property_id
+            profile.mappings = deepcopy(source.mappings)
+            profile.schema = deepcopy(source.schema)
+        elif document_type in legacy:
             category, key_property, mapping = legacy[document_type]
             profile.category_id = settings.get(category) or ""
             profile.key_property_id = settings.get(key_property) or ""
@@ -270,6 +284,8 @@ def text_fields(template, allowed):
 
 def profile_snapshot(document_type):
     profile = db.session.get(DmsProfile, document_type)
+    if profile is None and document_type in INVOICE_PROFILE_SOURCES:
+        profile = db.session.get(DmsProfile, INVOICE_PROFILE_SOURCES[document_type])
     if profile is None:
         raise DmsError(
             "Für diese Dokumentart fehlt die DMS-Konfiguration."
