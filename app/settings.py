@@ -409,6 +409,10 @@ class SettingKeys:
         "Anzeigename für externe Handwerker (leer = MachMa!)",
         "Auftragnehmerportal",
     )
+    EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL = SettingDefinition[str](
+        "invoice.external_charge_deletion_admin_email", SettingValueType.STRING, "",
+        "Administrator-E-Mail für DMS-Löschung von Weiterbelastungen", "E-Mail",
+    )
     MAIL_PROVIDER = SettingDefinition[str](
         "mail.provider", SettingValueType.STRING, "smtp", "Versanddienst", "E-Mail",
     )
@@ -1172,6 +1176,11 @@ class SettingsService:
             value = cast(T, normalize_health_rules(value))
         if definition.key in {SettingKeys.SMTP_DEBUG_RECIPIENT.key, SettingKeys.SMTP_EXTERNAL_DEBUG_RECIPIENT.key}:
             value = cast(T, validate_debug_email_address(cast(str, value)))
+        if definition.key == SettingKeys.EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL.key:
+            try:
+                value = cast(T, validate_debug_email_address(cast(str, value)))
+            except ValueError as exc:
+                raise ValueError("Bitte genau eine gültige Administrator-E-Mail-Adresse ohne Anzeigenamen eingeben.") from exc
         if definition.key == SettingKeys.TENANT_TICKET_REPLY_TO.key:
             try:
                 value = cast(T, validate_debug_email_address(cast(str, value)))
@@ -1204,6 +1213,7 @@ class SettingsService:
         raw_value: str | None,
     ) -> None:
         if raw_value is None and definition.key in {
+            SettingKeys.EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL.key,
             SettingKeys.MAIL_PROVIDER.key,
             SettingKeys.MAILGUN_REGION.key,
             SettingKeys.MAILGUN_DOMAIN.key,

@@ -33,6 +33,8 @@ class ExternalChargeTests(unittest.TestCase):
         cls.tables.append(cls.models.ExternalCharge.__table__)
         cls.charges = cls.external_charges
         cls.letters = importlib.import_module(cls.package_name + ".tenant_charge_letter")
+        sys.modules.pop(cls.package_name + ".external_charge_deletion", None)
+        cls.deletion = importlib.import_module(cls.package_name + ".external_charge_deletion")
         guard = sys.modules[cls.package_name + ".auth"].invoice_required
         for endpoint in ("invoices", "invoice_responsibility", "invoice_delete", "invoice_finalize", "invoice_mark_sent"):
             view = cls.app.view_functions["admin." + endpoint]
@@ -361,6 +363,7 @@ class ExternalChargeTests(unittest.TestCase):
                 self.assertNotIn("Weiterbelastung löschen".encode(), page.data)
 
     def test_deletion_discards_pending_mail_and_dms_jobs_and_keeps_archived_document_history(self):
+        self.set_deletion_admin()
         item = self.ready_charge()
         other = self.ready_charge()
         notifications = [self.workflow.enqueue_notification(f"charge-delete-{state}", "invoice_delivery", payload={
@@ -436,3 +439,186 @@ class ExternalChargeTests(unittest.TestCase):
                 self.assertIn("FREMDRECHNUNG", PdfReader(BytesIO(content)).pages[-1].extract_text())
                 self.db.session.refresh(item)
                 self.assertEqual(item.completed_at is None, debug)
+
+    def set_deletion_admin(self, value="administrator@example.invalid"):
+        self.settings.settings.set(self.settings.SettingKeys.EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL, value)
+        self.db.session.commit()
+
+    def archived_charge(self):
+        item = self.ready_charge()
+        document = self.dms_job(item, "archived-charge", "archived")
+        document.dms_document_id = "DMS-123456"
+        document.hostname, document.repository_id = "archive.example.invalid", "repository-1"
+        self.db.session.commit()
+        return item, document
+
+    def deletion_notice(self):
+        return self.models.WorkflowNotification.query.filter_by(kind="external_charge_deleted").one()
+
+    def test_archived_deletion_queues_one_frozen_mail_and_worker_sends_it_after_the_invoice_is_gone(self):
+        self.set_deletion_admin()
+        item, document = self.archived_charge()
+        item.external_charge.source_dms_id = "SOURCE-DO-NOT-DELETE"
+        item.dms_archive_status, item.dms_document_id = "archived", document.dms_document_id
+        second = self.dms_job(item, "second-version", "archived")
+        second.dms_document_id = document.dms_document_id
+        second.hostname, second.repository_id = document.hostname, document.repository_id
+        self.db.session.commit()
+        identity = item.id
+        self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 302)
+        self.assertIsNone(self.db.session.get(self.models.Invoice, identity))
+        notice = self.deletion_notice()
+        self.assertEqual(notice.state, "pending")
+        self.assertEqual(len(notice.payload["dms_documents"]), 1)
+        self.assertEqual(notice.payload["recipient"], "administrator@example.invalid")
+        for value in ("DMS-123456", "archive.example.invalid", "repository-1", "RE306039", "Putzier", self.creator.display_name, "keine Löschberechtigung", "manuell im DMS"):
+            self.assertIn(value, notice.payload["body"])
+        self.assertNotIn("SOURCE-DO-NOT-DELETE", notice.payload["body"])
+        self.assertEqual(document.status, "archived")
+        self.assertEqual(document.dms_document_id, "DMS-123456")
+        self.set_deletion_admin("other-admin@example.invalid")
+        self.assertTrue(self.workflow.notification_is_current(notice))
+        self.assertEqual(self.workflow.process_workflow_notification_batch(limit=1), 1)
+        self.assertEqual(notice.state, "sent")
+        self.assertEqual(str(self.mail.call_args.args[0]["To"]), "administrator@example.invalid")
+        self.assertIn("DMS-123456", self.mail.call_args.args[0].get_body(preferencelist=("plain",)).get_content())
+        self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 404)
+        self.assertEqual(self.models.WorkflowNotification.query.filter_by(kind="external_charge_deleted").count(), 1)
+
+    def test_no_mail_without_both_an_archived_document_and_a_document_number(self):
+        for case in ("no_document", "source_only", "no_number", "not_archived", "unknown_number"):
+            with self.subTest(case=case):
+                item = self.ready_charge()
+                if case == "source_only":
+                    item.external_charge.source_dms_id = "SOURCE-123"
+                elif case != "no_document":
+                    document = self.dms_job(item, f"document-{case}", "pending" if case == "not_archived" else "archived")
+                    document.dms_document_id = None if case == "no_number" else "unknown" if case == "unknown_number" else "DMS-NOT-ARCHIVED"
+                self.db.session.commit()
+                identity = item.id
+                self.assertEqual(self.client.post(f"/admin/invoices/{identity}/delete").status_code, 302)
+                self.assertIsNone(self.db.session.get(self.models.Invoice, identity))
+                self.assertEqual(self.models.WorkflowNotification.query.filter_by(kind="external_charge_deleted").count(), 0)
+
+    def test_missing_or_invalid_admin_address_keeps_the_archived_charge_and_its_files(self):
+        item, document = self.archived_charge()
+        path = self.invoice_document.resolve_invoice_document_path(item.document_filename)
+        for value in ("", "not-an-address"):
+            with self.subTest(value=value):
+                definition = self.settings.SettingKeys.EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL
+                self.settings.settings.set(definition, "")
+                self.models.AppSetting.query.filter_by(key=definition.key).one().value_text = value
+                self.db.session.commit()
+                response = self.client.post(f"/admin/invoices/{item.id}/delete")
+                self.assertEqual(response.status_code, 302)
+                self.assertIsNotNone(self.db.session.get(self.models.Invoice, item.id))
+                self.assertTrue(path.is_file())
+                self.assertEqual(document.status, "archived")
+                self.assertEqual(self.models.WorkflowNotification.query.filter_by(kind="external_charge_deleted").count(), 0)
+        self.set_deletion_admin()
+        self.client.post(f"/admin/invoices/{item.id}/delete")
+        self.assertEqual(self.deletion_notice().state, "pending")
+
+    def test_archive_history_and_legacy_archive_numbers_are_included_but_unconfirmed_ids_are_not(self):
+        item = self.ready_charge()
+        item.dms_archive_status, item.dms_document_id = "archived", "LEGACY-1"
+        item.dvelop_document_id, item.archived_at = "LEGACY-2", self.models.utc_now()
+        document = self.dms_job(item, "uploaded-document", "failed")
+        document.dms_document_id, document.archived_at = "UPLOADED-3", self.models.utc_now()
+        unconfirmed = self.dms_job(item, "unconfirmed-document", "failed")
+        unconfirmed.dms_document_id = "UNCONFIRMED-4"
+        self.db.session.commit()
+        self.set_deletion_admin()
+        self.client.post(f"/admin/invoices/{item.id}/delete")
+        self.assertEqual({entry["id"] for entry in self.deletion_notice().payload["dms_documents"]}, {"LEGACY-1", "LEGACY-2", "UPLOADED-3"})
+
+    def test_regular_invoice_deletion_does_not_queue_an_admin_mail(self):
+        invoice = self.draft("invoice")
+        document = self.dms_job(invoice, "regular-invoice", "archived")
+        document.dms_document_id = "REGULAR-123"
+        self.db.session.commit()
+        self.client.post(f"/admin/invoices/{invoice.id}/delete")
+        self.assertIsNone(self.db.session.get(self.models.Invoice, invoice.id))
+        self.assertEqual(self.models.WorkflowNotification.query.filter_by(kind="external_charge_deleted").count(), 0)
+
+    def test_deletion_and_mail_queue_roll_back_together_on_an_outbox_failure(self):
+        self.set_deletion_admin()
+        item, document = self.archived_charge()
+        identity = item.id
+        path = self.invoice_document.resolve_invoice_document_path(item.document_filename)
+        with patch.object(self.deletion, "WorkflowNotification", side_effect=RuntimeError("outbox unavailable")):
+            with self.assertRaises(RuntimeError):
+                self.client.post(f"/admin/invoices/{identity}/delete")
+        self.db.session.rollback()
+        self.assertIsNotNone(self.db.session.get(self.models.Invoice, identity))
+        self.assertTrue(path.is_file())
+        self.assertEqual(document.status, "archived")
+        self.assertEqual(self.models.WorkflowNotification.query.filter_by(kind="external_charge_deleted").count(), 0)
+
+    def test_admin_address_validation_and_partial_settings_forms_keep_the_saved_address(self):
+        self.set_deletion_admin()
+        definition = self.settings.SettingKeys.EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL
+        for value in ("invalid", "admin@example.invalid, other@example.invalid", "Name <admin@example.invalid>", "admin@example.invalid\nBcc: other@example.invalid"):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    self.settings.settings.set(definition, value)
+        self.settings.settings.set_from_form(definition, None)
+        self.db.session.commit()
+        self.assertEqual(self.settings.settings.get(definition), "administrator@example.invalid")
+
+    def test_deletion_notice_obeys_global_debug_and_mailgun_after_record_deletion(self):
+        self.set_deletion_admin()
+        item, document = self.archived_charge()
+        self.client.post(f"/admin/invoices/{item.id}/delete")
+        for definition, value in (
+            (self.settings.SettingKeys.SMTP_HOST, ""),
+            (self.settings.SettingKeys.SMTP_DEBUG_RECIPIENT, "debug@example.invalid"),
+            (self.settings.SettingKeys.MAIL_PROVIDER, "mailgun"),
+            (self.settings.SettingKeys.MAILGUN_DOMAIN, "mg.example.invalid"),
+            (self.settings.SettingKeys.MAILGUN_API_KEY, "test-domain-key"),
+        ):
+            self.settings.settings.set(definition, value)
+        self.db.session.commit()
+        specification = importlib.util.spec_from_file_location(self.package_name + ".deletion_mail_integration", self.root / "app/mail_service.py")
+        mail = importlib.util.module_from_spec(specification)
+        specification.loader.exec_module(mail)
+        response = Mock(status_code=200)
+        response.json.return_value = {"id": "<queued@example.invalid>"}
+        with patch.object(self.workflow, "send_email", mail.send_email), patch.object(mail.requests, "post", return_value=response) as http, patch.object(mail.smtplib, "SMTP") as smtp:
+            self.assertEqual(self.workflow.process_workflow_notification_batch(limit=1), 1)
+        smtp.assert_not_called()
+        self.assertEqual(http.call_args.kwargs["data"], [("to", "debug@example.invalid")])
+        message = BytesParser(policy=policy.default).parsebytes(http.call_args.kwargs["files"]["message"][1])
+        self.assertTrue(str(message["Subject"]).startswith("[DEBUG]"))
+        self.assertIn("DMS-123456", message.get_body(preferencelist=("plain",)).get_content())
+        self.assertEqual(self.deletion_notice().state, "sent")
+
+    def test_notice_is_not_persisted_if_deletion_fails_after_outbox_insertion(self):
+        self.set_deletion_admin()
+        item, document = self.archived_charge()
+        identity = item.id
+        path = self.invoice_document.resolve_invoice_document_path(item.document_filename)
+        with patch.object(self.deletion, "audit", side_effect=RuntimeError("audit unavailable")):
+            with self.assertRaises(RuntimeError):
+                self.client.post(f"/admin/invoices/{identity}/delete")
+        self.db.session.rollback()
+        self.assertIsNotNone(self.db.session.get(self.models.Invoice, identity))
+        self.assertTrue(path.is_file())
+        self.assertEqual(self.models.WorkflowNotification.query.filter_by(kind="external_charge_deleted").count(), 0)
+
+    def test_deletion_notice_can_retry_a_confirmed_transport_rejection_after_record_deletion(self):
+        self.set_deletion_admin()
+        item, document = self.archived_charge()
+        self.client.post(f"/admin/invoices/{item.id}/delete")
+        notice = self.deletion_notice()
+        error = RuntimeError("Die E-Mail wurde abgelehnt.")
+        error.__cause__ = ValueError("rejected")
+        self.mail.side_effect = error
+        self.assertEqual(self.workflow.process_workflow_notification_batch(limit=1), 1)
+        self.assertEqual(notice.state, "failed")
+        self.mail.side_effect = None
+        notice.available_at = self.models.utc_now()
+        self.db.session.commit()
+        self.assertEqual(self.workflow.process_workflow_notification_batch(limit=1), 1)
+        self.assertEqual(notice.state, "sent")
+        self.assertEqual(self.mail.call_count, 2)

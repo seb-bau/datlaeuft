@@ -179,6 +179,8 @@ def notification_content(item):
 
 
 def notification_is_current(item):
+    if item.kind == "external_charge_deleted":
+        return bool(item.payload.get("dms_documents"))
     if item.kind == "external_followup":
         from .external_order_responses import followup_is_current
         return followup_is_current(item)
