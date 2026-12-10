@@ -160,7 +160,7 @@ class TenantContactService:
                 raise ValueError("Der Kommentar darf höchstens 2000 Zeichen enthalten.")
             timestamp = datetime.now(ZoneInfo("Europe/Berlin")).strftime("%d.%m.%Y %H:%M:%S")
             explanation = "\n".join(value for value in (
-                comment.strip(), f"Bearbeitet durch {actor_name} (datlaeuft, {timestamp})",
+                comment.strip(), f"Bearbeitet durch {actor_name} (MachMa!, {timestamp})",
             ) if value)
             body = {"CommunicationTypeId": type_id, "Content": number.strip(), "Explanation": explanation,
                     "RelatedAddressId": original.get("RelatedAddressId") if original else None}
