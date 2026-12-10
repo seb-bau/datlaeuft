@@ -38,6 +38,7 @@ from .invoice_delivery import invoice_delivery_bp
 from .external_charges import external_charges_bp
 from .playground_admin import playgrounds_bp
 from .map_points import map_points_admin_bp, map_points_api_bp
+from .tenant_contacts_web import tenant_contacts_bp
 
 # Worker starten: flask datlaeuft-worker --poll-seconds 10
 # fällige Aufgaben: flask datlaeuft-process-erp-work
@@ -78,6 +79,7 @@ def create_app() -> Flask:
     app.register_blueprint(auth_bp)
     app.register_blueprint(external_portal_bp)
     app.register_blueprint(admin_bp)
+    app.register_blueprint(tenant_contacts_bp)
     app.register_blueprint(document_articles_bp)
     app.register_blueprint(invoice_delivery_bp)
     app.register_blueprint(external_charges_bp)

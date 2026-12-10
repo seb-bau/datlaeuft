@@ -74,6 +74,7 @@ class CommissionApprovalTests(unittest.TestCase):
             setattr(auth, name, auth_namespace[name])
         cls.admin = importlib.import_module(cls.package_name + ".admin")
         cls.app.register_blueprint(cls.admin.admin_bp)
+        cls.app.add_url_rule("/admin/tenant-contacts", endpoint="tenant_contacts.tenant_contacts", view_func=lambda: "")
         cls.app.add_url_rule("/login", endpoint="auth.login", view_func=lambda: "Login")
         cls.app.add_url_rule("/logout", endpoint="auth.logout", view_func=lambda: "Logout")
         manager = LoginManager(cls.app)

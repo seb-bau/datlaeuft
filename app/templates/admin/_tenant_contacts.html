@@ -1,0 +1,31 @@
+<div id="tenantContacts" class="small mt-2 d-none"
+     data-url="{{ url_for('tenant_contacts.tenant_contacts') }}"
+     data-csrf-token="{{ csrf_token() }}"
+     data-commission-id="{{ tenant_contact_commission_id|default('') }}">
+  <div class="d-flex justify-content-between align-items-center gap-2 border-top pt-2">
+    <span class="fw-semibold">Aktuelle Mieterkontakte</span>
+    <button id="tenantContactsRefresh" type="button" class="btn btn-sm btn-link p-0" title="Mieterkontakte neu laden" aria-label="Mieterkontakte neu laden">
+      <i class="bi bi-arrow-clockwise" aria-hidden="true"></i>
+    </button>
+  </div>
+  <div id="tenantContactsStatus" class="mt-2" role="status" aria-live="polite"></div>
+  <div id="tenantContactsList"></div>
+  <div id="tenantPhoneEditor" class="border rounded p-2 mt-2 d-none">
+    <div id="tenantPhoneEditorTitle" class="fw-semibold mb-2"></div>
+    <label for="tenantPhoneType" class="form-label mb-1">Art</label>
+    <select id="tenantPhoneType" class="form-select form-select-sm mb-2">
+      <option value="1">Festnetz</option>
+      <option value="3">Mobil</option>
+    </select>
+    <label for="tenantPhoneNumber" class="form-label mb-1">Rufnummer</label>
+    <input id="tenantPhoneNumber" type="tel" class="form-control form-control-sm mb-2" maxlength="80" autocomplete="off">
+    <label for="tenantPhoneComment" class="form-label mb-1">Kommentar (optional)</label>
+    <textarea id="tenantPhoneComment" class="form-control form-control-sm mb-2" rows="2" maxlength="2000"></textarea>
+    <div class="text-body-secondary mb-2">Änderungen werden sofort in Wowiport gespeichert. Ihr Name wird automatisch im Kommentar ergänzt.</div>
+    <div class="d-flex flex-wrap gap-2">
+      <button id="tenantPhoneSave" type="button" class="btn btn-sm btn-primary">Speichern</button>
+      <button id="tenantPhoneCancel" type="button" class="btn btn-sm btn-outline-secondary">Abbrechen</button>
+      <button id="tenantPhoneDelete" type="button" class="btn btn-sm btn-outline-danger ms-auto">Löschen</button>
+    </div>
+  </div>
+</div>
