@@ -20,6 +20,10 @@ from .offer_layout import validate_offer_layout
 
 T = TypeVar("T")
 
+DEFAULT_COMMISSION_DETAIL_TAB_ORDER = (
+    "order", "time", "infos", "photos", "materials", "history",
+)
+
 LEGACY_TENANT_CHARGE_CLOSING_TEMPLATE = "Mit freundlichen Grüßen\n{seller_name}"
 
 
@@ -37,6 +41,26 @@ SMS_DEBUG_SUPPRESSED_COMMISSION_ID = SettingDefinition[int](
     "sms.debug_suppressed_commission_id", SettingValueType.INT, 0,
     "SMS durch Debug-E-Mail gesperrt bis Auftrag", "SMS",
 )
+
+
+def validate_commission_tab_order(value: Any) -> list[str]:
+    if (
+        not isinstance(value, list)
+        or any(not isinstance(tab_id, str) for tab_id in value)
+        or len(value) != len(DEFAULT_COMMISSION_DETAIL_TAB_ORDER)
+        or set(value) != set(DEFAULT_COMMISSION_DETAIL_TAB_ORDER)
+    ):
+        raise ValueError(
+            "Die Auftragsreiter müssen Auftrag, Zeit, Infos, Fotos, Lager und Verlauf jeweils genau einmal enthalten."
+        )
+    return list(value)
+
+
+def normalize_commission_tab_order(value: Any) -> list[str]:
+    try:
+        return validate_commission_tab_order(value)
+    except ValueError:
+        return list(DEFAULT_COMMISSION_DETAIL_TAB_ORDER)
 
 
 def normalize_external_portal_name(value: Any) -> str:
@@ -685,6 +709,13 @@ class SettingKeys:
         "Zeitbausteine bei Aufträgen in der App aktivieren",
         "Mobile App",
     )
+    MOBILE_COMMISSION_DETAIL_TAB_ORDER = SettingDefinition[list[str]](
+        "mobile.commission_detail_tab_order",
+        SettingValueType.JSON,
+        list(DEFAULT_COMMISSION_DETAIL_TAB_ORDER),
+        "Reihenfolge der Auftragsreiter in der App",
+        "Mobile App",
+    )
     TIME_ALLOW_ON_COMPLETED_COMMISSIONS = SettingDefinition[bool](
         "time.allow_on_completed_commissions",
         SettingValueType.BOOL,
@@ -1118,9 +1149,17 @@ class SettingsService:
             return definition.default
         if row is None or row.value_text is None:
             return definition.default
+        if definition.key == SettingKeys.MOBILE_COMMISSION_DETAIL_TAB_ORDER.key:
+            try:
+                value = self._deserialize(row.value_text, definition.value_type)
+            except (TypeError, ValueError):
+                value = None
+            return cast(T, normalize_commission_tab_order(value))
         return cast(T, self._deserialize(row.value_text, definition.value_type))
 
     def set(self, definition: SettingDefinition[T], value: T) -> None:
+        if definition.key == SettingKeys.MOBILE_COMMISSION_DETAIL_TAB_ORDER.key:
+            value = cast(T, validate_commission_tab_order(value))
         if definition.key in {
             SettingKeys.MAIL_PROVIDER.key, SettingKeys.MAILGUN_REGION.key,
             SettingKeys.MAILGUN_DOMAIN.key, SettingKeys.MAILGUN_API_KEY.key,
@@ -1212,6 +1251,15 @@ class SettingsService:
         definition: SettingDefinition[Any],
         raw_value: str | None,
     ) -> None:
+        if definition.key == SettingKeys.MOBILE_COMMISSION_DETAIL_TAB_ORDER.key:
+            if raw_value is None:
+                return
+            try:
+                value = json.loads(raw_value)
+            except (TypeError, ValueError) as exc:
+                raise ValueError("Die Reihenfolge der Auftragsreiter ist ungültig. Bitte die Einstellungen neu laden.") from exc
+            self.set(definition, value)
+            return
         if raw_value is None and definition.key in {
             SettingKeys.EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL.key,
             SettingKeys.MAIL_PROVIDER.key,

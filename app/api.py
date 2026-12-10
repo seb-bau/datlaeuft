@@ -165,6 +165,7 @@ def mobile_config() -> Any:
         "show_service_target_times": settings.get(SettingKeys.MOBILE_SHOW_SERVICE_TARGET_TIMES),
         "show_work_time_target_times": settings.get(SettingKeys.MOBILE_SHOW_WORK_TIME_TARGET_TIMES),
         "time_components_enabled": settings.get(SettingKeys.MOBILE_TIME_COMPONENTS_ENABLED),
+        "commission_detail_tab_order": settings.get(SettingKeys.MOBILE_COMMISSION_DETAIL_TAB_ORDER),
         "allow_time_on_completed_commissions": settings.get(SettingKeys.TIME_ALLOW_ON_COMPLETED_COMMISSIONS),
         "completed_commission_time_days": settings.get(SettingKeys.TIME_COMPLETED_COMMISSION_DAYS),
         "allow_free_time_changes": settings.get(SettingKeys.TIME_ALLOW_FREE_ENTRY_CHANGES),

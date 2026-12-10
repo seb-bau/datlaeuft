@@ -74,6 +74,24 @@
             Aktuelle Werte, Alarmgründe und Grenzen je Prüfung anzeigen und bearbeiten.
           </div>
         </div>
+        {% elif definition.key == "mobile.commission_detail_tab_order" %}
+        {% set tab_labels = {"order": "Auftrag", "time": "Zeit", "infos": "Infos", "photos": "Fotos", "materials": "Lager", "history": "Verlauf"} %}
+        <div data-commission-tab-order>
+          <input type="hidden" name="{{ definition.key }}" value='{{ value | tojson }}' data-tab-order-value>
+          <ol class="list-group list-group-numbered" aria-label="Reihenfolge der Auftragsreiter" data-tab-order-list>
+            {% for tab_id in value %}
+            <li class="list-group-item d-flex align-items-center gap-2" data-tab-id="{{ tab_id }}">
+              <span class="flex-grow-1" data-tab-title>{{ tab_labels[tab_id] }}</span>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-tab-order-move="up"
+                      aria-label="{{ tab_labels[tab_id] }} nach oben verschieben" {% if loop.first %}disabled{% endif %}>↑</button>
+              <button type="button" class="btn btn-sm btn-outline-secondary" data-tab-order-move="down"
+                      aria-label="{{ tab_labels[tab_id] }} nach unten verschieben" {% if loop.last %}disabled{% endif %}>↓</button>
+            </li>
+            {% endfor %}
+          </ol>
+          <div class="visually-hidden" role="status" aria-live="polite" data-tab-order-status></div>
+        </div>
+        <div class="form-text">Gilt für alle Nutzer dieses Backends. Die App übernimmt die gespeicherte Reihenfolge beim nächsten Laden ihrer Konfiguration, etwa beim Öffnen der App, und behält sie auch offline bei. Alle Reiter bleiben verfügbar.</div>
         {% elif definition.value_type.value == "bool" %}
         <div class="form-check">
           <input class="form-check-input" type="checkbox" name="{{ definition.key }}" value="true" {% if value %}checked{% endif %}>
@@ -141,4 +159,7 @@
     <button class="btn btn-primary" type="submit">Speichern</button>
   </div>
 </form>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/commission_tab_order.js') }}"></script>
 {% endblock %}
