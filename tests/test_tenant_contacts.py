@@ -36,11 +36,12 @@ class TenantContactTests(unittest.TestCase):
         gateway.WowiportService = Mock()
         auth = types.ModuleType(package_name + ".auth")
         source = ast.parse((cls.root / "app/auth.py").read_text())
-        function = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "commission_planning_required")
+        functions = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {"commission_planning_required", "foreman_required"}]
         namespace = {"F": object, "Any": object, "wraps": wraps, "current_user": current_user,
                      "abort": abort, "redirect": redirect, "request": request, "url_for": url_for}
-        exec(compile(ast.Module(body=[function], type_ignores=[]), "auth.py", "exec"), namespace)
+        exec(compile(ast.Module(body=functions, type_ignores=[]), "auth.py", "exec"), namespace)
         auth.commission_planning_required = namespace["commission_planning_required"]
+        auth.foreman_required = namespace["foreman_required"]
         module_patch = patch.dict(sys.modules, {package_name: package, extensions.__name__: extensions,
                                                gateway.__name__: gateway, auth.__name__: auth})
         module_patch.start()
@@ -105,6 +106,118 @@ class TenantContactTests(unittest.TestCase):
         phone = self.client.get(self.url()).json["partners"][0]["phones"][0]
         return {"person_id": 11, "phone_id": phone["id"], "revision": phone["revision"],
                 "number": "0171 1234567", "type_id": 3}
+
+    def order(self, **fields):
+        order = self.models.Commission(license_agreement_id=404, raw_payload={"commission_scope": {"object_type": "license_agreement"}}, **fields)
+        self.db.session.add(order)
+        self.db.session.commit()
+        return order
+
+    def reference(self, phone_id=1, **fields):
+        return {"agreement_id": 404, "person_id": 11, "phone_id": phone_id, **fields}
+
+    def test_preferences_are_multiple_per_order_audited_and_never_written_to_wowiport(self):
+        self.rows[0]["Person"]["Communications"].append(self.phone(2))
+        order = self.order()
+        other = self.order()
+        endpoint = f"/admin/commissions/{order.id}/preferred-contacts"
+        for identity in (1, 2):
+            response = self.client.post(endpoint, json={**self.reference(identity), "preferred": True})
+            self.assertEqual(response.status_code, 200)
+        self.assertEqual(order.preferred_contact_refs, [self.reference(), self.reference(2)])
+        self.assertIsNone(other.preferred_contact_refs)
+        self.assertTrue(all(phone["is_preferred"] for phone in response.json["partners"][0]["phones"]))
+        self.assertEqual(self.models.AuditLog.query.count(), 2)
+        record = self.models.AuditLog.query.first()
+        self.assertEqual(record.action, "tenant_contact.preference")
+        self.assertEqual(record.actor_user_id, self.user.id)
+        response = self.client.post(endpoint, json={**self.reference(), "preferred": False})
+        self.assertEqual(response.json["preferred_contact_refs"], [self.reference(2)])
+        self.assertFalse(response.json["partners"][0]["phones"][0]["is_preferred"])
+        self.gateway.client._rest_adapter.post.assert_not_called()
+        self.gateway.client._rest_adapter.put.assert_not_called()
+        self.gateway.client._rest_adapter.delete.assert_not_called()
+
+    def test_preferences_reject_wrong_contract_person_phone_and_expired_contacts(self):
+        order = self.order()
+        endpoint = f"/admin/commissions/{order.id}/preferred-contacts"
+        for reference in (self.reference(99), self.reference(person_id=99), self.reference(agreement_id=405)):
+            self.assertEqual(self.client.post(endpoint, json={**reference, "preferred": True}).status_code, 409)
+        self.rows[0]["Person"]["Communications"][0]["RelatedAddressId"] = 20
+        self.rows[0]["Person"]["Addresses"] = [{"Id": 20, "ValidTo": "2026-12-09"}]
+        self.assertEqual(self.client.post(endpoint, json={**self.reference(), "preferred": True}).status_code, 409)
+        self.assertIsNone(order.preferred_contact_refs)
+        self.assertEqual(self.models.AuditLog.query.count(), 0)
+
+    def test_preferences_are_filtered_after_deletion_without_selecting_an_equal_number(self):
+        self.rows[0]["Person"]["Communications"] = [self.phone(2)]
+        order = self.order(preferred_contact_refs=[self.reference()])
+        response = self.client.get(self.url(commission_id=order.id))
+        self.assertEqual(response.json["preferred_contact_refs"], [])
+        self.assertFalse(response.json["partners"][0]["phones"][0]["is_preferred"])
+        self.rows[0]["ContractualUseValidTo"] = "2026-12-09"
+        self.assertEqual(self.client.get(self.url(commission_id=order.id)).json["partners"], [])
+
+    def test_preference_writes_require_office_access_valid_input_and_csrf(self):
+        order = self.order()
+        endpoint = f"/admin/commissions/{order.id}/preferred-contacts"
+        for value in ([], {}, {**self.reference(), "preferred": 1}, {**self.reference(phone_id=True), "preferred": True}):
+            self.assertEqual(self.client.post(endpoint, json=value).status_code, 400)
+        self.app.config["WTF_CSRF_ENABLED"] = True
+        self.assertEqual(self.client.post(endpoint, json={**self.reference(), "preferred": True}).status_code, 400)
+        self.app.config["WTF_CSRF_ENABLED"] = False
+        self.user.is_foreman = False
+        self.user.can_manage_offers = True
+        self.db.session.commit()
+        self.assertEqual(self.client.post(endpoint, json={**self.reference(), "preferred": True}).status_code, 403)
+
+    def test_preference_audit_failure_rolls_back_the_selection(self):
+        order = self.order()
+        with patch.object(self.web, "audit", side_effect=RuntimeError("Protokoll nicht verfügbar")):
+            with self.assertLogs(self.app.logger, level="ERROR"):
+                response = self.client.post(f"/admin/commissions/{order.id}/preferred-contacts", json={**self.reference(), "preferred": True})
+        self.assertEqual(response.status_code, 502)
+        self.assertIsNone(order.preferred_contact_refs)
+
+    def test_normalization_and_live_validation_reject_unavailable_draft_preferences(self):
+        helpers = importlib.import_module(self.web.__package__ + ".preferred_contacts")
+        self.assertEqual(helpers.normalize_preferred_contacts(json.dumps([self.reference(2), self.reference(), self.reference()])), [self.reference(), self.reference(2)])
+        for value in ("invalid", {}, [None], [self.reference(phone_id=False)], [self.reference()] * 101):
+            with self.assertRaises(ValueError):
+                helpers.normalize_preferred_contacts(value)
+        gateway = Mock()
+        self.assertEqual(helpers.validate_preferred_contacts([], None, gateway), [])
+        gateway.contacts.assert_not_called()
+        with self.assertRaises(ValueError):
+            helpers.validate_preferred_contacts([self.reference()], None, gateway)
+        gateway.contacts.return_value = self.client.get(self.url()).json
+        self.assertEqual(helpers.validate_preferred_contacts([self.reference()], 404, gateway), [self.reference()])
+        with self.assertRaises(self.service.TenantContactConflict):
+            helpers.validate_preferred_contacts([self.reference(2)], 404, gateway)
+
+    def test_mobile_projection_preserves_dialable_numbers_and_keeps_legacy_hints_out_of_modern_payloads(self):
+        helpers = importlib.import_module(self.web.__package__ + ".preferred_contacts")
+        order = self.order(preferred_contact_refs=[self.reference(), self.reference(3)])
+        source = [{"license_agreement_id": 404, "person_id": 11, "role": "Mieterin", "phone": "0123 456", "phone_id": 1,
+                   "phone_comment": "Abends", "mobile": "0171 123", "mobile_id": 2, "additional_numbers": ["0999"],
+                   "phones": [{"id": 1, "type_id": 1, "number": "0123 456"}, {"id": 2, "type_id": 3, "number": "0171 123"},
+                              {"id": 3, "type_id": 1, "number": "0999"}]}]
+        modern = helpers.mobile_preferred_contacts(order, source, modern=True)
+        self.assertEqual([phone["is_preferred"] for phone in modern[0]["phones"]], [True, False, True])
+        self.assertEqual(modern[0]["role"], "Mieterin")
+        self.assertEqual(modern[0]["phone_comment"], "Abends")
+        legacy = helpers.mobile_preferred_contacts(order, source)[0]
+        self.assertNotIn("phones", legacy)
+        self.assertIn("Festnetz 0999", legacy["role"])
+        self.assertIn("bevorzugt", legacy["phone_comment"])
+        for field in ("phone", "mobile", "additional_numbers"):
+            self.assertEqual(legacy[field], source[0][field])
+        self.assertNotIn("is_preferred", source[0]["phones"][0])
+        other = self.order()
+        self.assertEqual(helpers.mobile_preferred_contacts(other, source, modern=True)[0]["phones"][0]["is_preferred"], False)
+        for metadata in ({"license_agreement_id": 405}, {"person_id": 12}, {"contract_end": "2000-01-01"}, {"is_future_contract": True}):
+            projected = helpers.mobile_preferred_contacts(order, [{**source[0], **metadata}], modern=True)[0]
+            self.assertFalse(any(phone["is_preferred"] for phone in projected["phones"]))
 
     def test_only_current_partners_and_current_or_addressless_phone_numbers_are_disclosed(self):
         self.rows += [

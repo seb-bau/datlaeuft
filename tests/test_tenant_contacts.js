@@ -34,25 +34,28 @@ class Element {
 }
 
 const source = fs.readFileSync(path.join(__dirname, "../app/static/js/tenant_contacts.js"), "utf8");
-const payload = {partners: [{person_id: 11, name: "Erika <Muster>", phones: [
+const payload = {agreement_id: 404, partners: [{person_id: 11, name: "Erika <Muster>", phones: [
     {id: 71, type_id: 1, number: "02306 123", comment: "Nur vormittags", revision: "first-revision"},
     {id: 72, type_id: 3, number: "02306 123", comment: "", revision: "second-revision"},
 ]}, {person_id: 12, name: "Zweite Person", phones: []}], incomplete: false};
 const response = (body, status = 200) => ({ok: status >= 200 && status < 300, status, json: async () => body});
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
-function setup(handler = () => response(payload), commissionId = "") {
+function setup(handler = () => response(payload), commissionId = "", preferences = []) {
     const names = ["tenantContacts", "objectSummary", "tenantContactsList", "tenantContactsStatus", "tenantContactsRefresh",
         "tenantPhoneEditor", "tenantPhoneEditorTitle", "tenantPhoneType", "tenantPhoneNumber", "tenantPhoneComment",
-        "tenantPhoneSave", "tenantPhoneCancel", "tenantPhoneDelete"];
+        "tenantPhoneSave", "tenantPhoneCancel", "tenantPhoneDelete", "preferredContactRefs"];
     const elements = Object.fromEntries(names.map(name => [name, new Element(name.match(/Save|Cancel|Delete|Refresh/) ? "button" : name.match(/Number/) ? "input" : name.match(/Type/) ? "select" : name.match(/Comment/) ? "textarea" : "div")]));
-    elements.tenantContacts.dataset = {url: "/admin/tenant-contacts", csrfToken: "csrf-token", commissionId};
+    elements.tenantContacts.dataset = {url: "/admin/tenant-contacts", csrfToken: "csrf-token", commissionId,
+        preferencesUrl: `/admin/commissions/${commissionId}/preferred-contacts`};
+    elements.preferredContactRefs.value = JSON.stringify(preferences);
+    elements.tenantContacts.appendChild(elements.preferredContactRefs);
     elements.tenantContacts.append(elements.tenantContactsRefresh, elements.tenantContactsStatus, elements.tenantContactsList, elements.tenantPhoneEditor);
     elements.tenantPhoneEditor.append(...["tenantPhoneType", "tenantPhoneNumber", "tenantPhoneComment", "tenantPhoneSave", "tenantPhoneCancel", "tenantPhoneDelete"].map(name => elements[name]));
     const calls = [];
     const sandbox = {document: {getElementById: name => elements[name], createElement: tag => new Element(tag), addEventListener: (name, handler) => handler()},
         window: {location: {origin: "https://example.invalid"}, confirm: () => true}, URL, AbortController, Error, TypeError, SyntaxError,
-        fetch: async (url, options) => {const call = {url: new URL(url), options}; calls.push(call); return handler(call);}};
+        fetch: async (url, options) => {const call = {url: new URL(url, "https://example.invalid"), options}; calls.push(call); return handler(call);}};
     vm.runInNewContext(source, sandbox);
     return {elements, calls, sandbox,
         select: async (objectId = 4, objectType = "license_agreement") => {
@@ -60,7 +63,8 @@ function setup(handler = () => response(payload), commissionId = "") {
             elements.objectSummary.listeners["commission-object-selected"]({detail: {object_id: objectId, object_type: objectType}});
             await settle();
         },
-        buttons: () => elements.tenantContactsList.querySelectorAll("button"),
+        buttons: () => elements.tenantContactsList.querySelectorAll("button").filter(item => item.dataset.preferredContact !== "true"),
+        stars: () => elements.tenantContactsList.querySelectorAll("button").filter(item => item.dataset.preferredContact === "true"),
         async click(name) {await elements[name].click(); await settle();},
     };
 }
@@ -203,4 +207,57 @@ test("validation errors allow corrections and incomplete data is visibly identif
     await state.click("tenantPhoneSave");
     assert.equal(state.elements.tenantPhoneSave.disabled, false);
     assert.match(state.elements.tenantContactsStatus.textContent, /gültige Rufnummer/);
+});
+
+test("multiple draft preferences are stored with the order and cleared on a contract switch", async () => {
+    const state = setup();
+    await state.select();
+    await state.stars()[0].click();
+    await state.stars()[1].click();
+    assert.deepEqual(JSON.parse(state.elements.preferredContactRefs.value), [
+        {agreement_id: 404, person_id: 11, phone_id: 71}, {agreement_id: 404, person_id: 11, phone_id: 72},
+    ]);
+    assert.equal(state.calls.length, 1);
+    assert.equal(state.stars()[0]["aria-pressed"], "true");
+    await state.stars()[0].click();
+    assert.equal(JSON.parse(state.elements.preferredContactRefs.value).length, 1);
+    await state.select(5);
+    assert.deepEqual(JSON.parse(state.elements.preferredContactRefs.value), []);
+});
+
+test("initial draft selections survive loading and refresh without being written to Wowiport", async () => {
+    const state = setup(undefined, "", [{agreement_id: 404, person_id: 11, phone_id: 72}]);
+    await state.select();
+    assert.equal(state.stars()[1]["aria-pressed"], "true");
+    await state.click("tenantContactsRefresh");
+    assert.equal(state.stars()[1]["aria-pressed"], "true");
+    assert.equal(state.calls.some(call => call.options.method), false);
+});
+
+test("saved order preferences use their own endpoint and preserve several selected numbers", async () => {
+    const first = {agreement_id: 404, person_id: 11, phone_id: 71};
+    const second = {agreement_id: 404, person_id: 11, phone_id: 72};
+    const state = setup(call => response({...payload, saved: true,
+        preferred_contact_refs: call.options.method ? [first, second] : [second]}), "123");
+    await settle();
+    assert.equal(state.stars()[1]["aria-pressed"], "true");
+    await state.stars()[0].click();
+    const call = state.calls.at(-1);
+    assert.equal(call.url.pathname, "/admin/commissions/123/preferred-contacts");
+    assert.deepEqual(JSON.parse(call.options.body), {...first, preferred: true});
+    assert.equal(call.options.headers["X-CSRFToken"], "csrf-token");
+    assert.equal(state.stars().every(item => item["aria-pressed"] === "true"), true);
+});
+
+test("favorite controls cannot discard an unsaved phone edit", async () => {
+    const state = setup();
+    await state.select();
+    state.buttons()[1].click();
+    state.elements.tenantPhoneNumber.value = "0171 7777777";
+    assert.equal(state.stars()[0].disabled, true);
+    await state.stars()[0].click();
+    assert.equal(state.elements.tenantPhoneNumber.value, "0171 7777777");
+    assert.deepEqual(JSON.parse(state.elements.preferredContactRefs.value), []);
+    await state.click("tenantPhoneCancel");
+    assert.equal(state.stars()[0].disabled, false);
 });

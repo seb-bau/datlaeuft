@@ -13,19 +13,20 @@ function dialog(initialScope = "mine", selected = false, open = false) {
         setCustomValidity(message) { this.messages.push(message); },
         reportValidity() { this.reported += 1; },
     };
-    const users = {hidden: false, selected};
+    const own = {checked: false};
+    const users = {hidden: false, selected, querySelector() { return own; }};
     const tile = {
         querySelector(selector) {
             if (selector === "[data-dashboard-scope]") return scope;
             if (selector === "[data-dashboard-users]") return users;
-            return users.selected ? {} : null;
+            return users.selected || own.checked ? {} : null;
         },
     };
     const form = {
         resets: 0,
         querySelectorAll(selector) { return selector === "[data-dashboard-tile]" ? [tile] : [scope]; },
         addEventListener(name, callback) { listeners.set(`form:${name}`, callback); },
-        reset() { this.resets += 1; scope.value = initialScope; users.selected = selected; },
+        reset() { this.resets += 1; scope.value = initialScope; users.selected = selected; own.checked = false; },
     };
     const modal = {
         dataset: {open: String(open)}, shown: 0,
@@ -40,7 +41,7 @@ function dialog(initialScope = "mine", selected = false, open = false) {
         document, bootstrap, Event: class { constructor(type) { this.type = type; } },
     });
     listeners.get("document:DOMContentLoaded")();
-    return {scope, users, form, modal, listeners};
+    return {scope, users, own, form, modal, listeners};
 }
 
 test("switching the dashboard scope preserves the selected deputies", () => {
@@ -86,4 +87,29 @@ test("closing the dialog discards edits and restores the saved scope", () => {
 test("a rejected server selection reopens the settings dialog", () => {
     assert.equal(dialog("mine", false, true).modal.shown, 1);
     assert.equal(dialog().modal.shown, 0);
+});
+
+test("switching to selected users always checks the current user while allowing deselection", () => {
+    const state = dialog("mine");
+    state.scope.value = "selected";
+    state.listeners.get("scope:change")();
+    assert.equal(state.own.checked, true);
+    state.own.checked = false;
+    state.listeners.get("scope:change")();
+    assert.equal(state.own.checked, false);
+    state.scope.value = "all";
+    state.listeners.get("scope:change")();
+    state.scope.value = "selected";
+    state.listeners.get("scope:change")();
+    assert.equal(state.own.checked, true);
+});
+
+test("opening or resetting a saved selection does not add an explicitly excluded current user", () => {
+    const state = dialog("selected", true);
+    assert.equal(state.own.checked, false);
+    state.scope.value = "all";
+    state.listeners.get("scope:change")();
+    state.listeners.get("modal:hidden.bs.modal")();
+    assert.equal(state.scope.value, "selected");
+    assert.equal(state.own.checked, false);
 });

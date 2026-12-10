@@ -1,7 +1,9 @@
 <div id="tenantContacts" class="small mt-2 d-none"
      data-url="{{ url_for('tenant_contacts.tenant_contacts') }}"
      data-csrf-token="{{ csrf_token() }}"
+     data-preferences-url="{{ url_for('tenant_contacts.preferred_contacts', commission_id=tenant_contact_commission_id) if tenant_contact_commission_id|default('') else '' }}"
      data-commission-id="{{ tenant_contact_commission_id|default('') }}">
+  <input id="preferredContactRefs" type="hidden" name="preferred_contact_refs" value="{{ form_values.get('preferred_contact_refs', '[]') or '[]' if form_values is defined else '[]' }}">
   <div class="d-flex justify-content-between align-items-center gap-2 border-top pt-2">
     <span class="fw-semibold">Aktuelle Mieterkontakte</span>
     <button id="tenantContactsRefresh" type="button" class="btn btn-sm btn-link p-0" title="Mieterkontakte neu laden" aria-label="Mieterkontakte neu laden">

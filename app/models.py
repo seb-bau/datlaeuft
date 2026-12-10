@@ -1340,6 +1340,7 @@ class Commission(db.Model):
     contact_person: Mapped[str | None] = mapped_column(db.String(255))
     reporter: Mapped[str | None] = mapped_column(db.Text)
     other_affected: Mapped[str | None] = mapped_column(db.Text)
+    preferred_contact_refs: Mapped[list[dict[str, int]] | None] = mapped_column(db.JSON)
     status_id: Mapped[int | None] = mapped_column(db.Integer, index=True)
     status_code: Mapped[str | None] = mapped_column(db.String(120), index=True)
     craftsman_erp_id: Mapped[int | None] = mapped_column(db.Integer, index=True)

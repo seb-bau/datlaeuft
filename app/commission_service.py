@@ -254,6 +254,11 @@ def create_pending_commission(
             selected_company_code.code
         )
 
+    preferred_contact_refs = []
+    if data.get("preferred_contact_refs") is not None:
+        from .preferred_contacts import validate_preferred_contacts
+        preferred_contact_refs = validate_preferred_contacts(data["preferred_contact_refs"], agreement.erp_id if agreement else None)
+
     now = utc_now()
     commission = Commission(
         company_code_erp_id=company_code_erp_id,
@@ -357,6 +362,7 @@ def create_pending_commission(
         ),
         reporter=reporter,
         other_affected=clean_text(data.get("other_affected")) if use_unit is not None else None,
+        preferred_contact_refs=preferred_contact_refs,
         recording_date=now,
         status_changed_at=now,
         completed_at=now if is_retrospective else None,

@@ -85,6 +85,7 @@ class TicketViewTests(unittest.TestCase):
         login_manager.user_loader(lambda user_id: cls.db.session.get(cls.models.User, int(user_id)))
         cls.app.register_blueprint(cls.admin.admin_bp)
         cls.app.add_url_rule("/admin/tenant-contacts", endpoint="tenant_contacts.tenant_contacts", view_func=lambda: "")
+        cls.app.add_url_rule("/admin/commissions/<int:commission_id>/preferred-contacts", endpoint="tenant_contacts.preferred_contacts", view_func=lambda commission_id: "")
         cls.app.add_url_rule("/logout", endpoint="auth.logout", view_func=lambda: "")
         cls.app.jinja_env.globals["csrf_token"] = lambda: "test-token"
         cls.tables = [model.__table__ for model in (
