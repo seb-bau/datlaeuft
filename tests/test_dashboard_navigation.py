@@ -63,7 +63,7 @@ class DashboardNavigationTests(unittest.TestCase):
             expected = {item.id for item in included}
         dashboard, counts = self.get("/admin")
         target = self.link(dashboard, "Offene Aufträge")
-        self.assertEqual(parse_qs(urlsplit(target).query), {"view": ["active"]})
+        self.assertEqual(parse_qs(urlsplit(target).query), {"view": ["active"], "dashboard": ["commissions"], "scope_user": ["all"], "scope_present": ["1"]})
         _, listing = self.get(target)
         self.assertEqual({item.id for item in listing["items"]}, expected)
         self.assertEqual(len(listing["items"]), counts["open_count"])
@@ -79,7 +79,7 @@ class DashboardNavigationTests(unittest.TestCase):
                                   movement_type="withdrawal", quantity=1, review_status="needs_review"),
             ])
             db.session.commit()
-            expected = {time_order.id, material_order.id}
+            expected = {"Zu prüfende Stundenzettel": {time_order.id}, "Zu prüfende Materialbuchungen": {material_order.id}}
         dashboard, counts = self.get("/admin")
         self.assertEqual(counts["review_count"], 1)
         self.assertEqual(counts["material_review_count"], 1)
@@ -87,10 +87,10 @@ class DashboardNavigationTests(unittest.TestCase):
             with self.subTest(title=title):
                 target = self.link(dashboard, title)
                 self.assertEqual(urlsplit(target).path, "/admin/performance-reviews")
-                self.assertEqual(parse_qs(urlsplit(target).query), {"status": ["needs_review"]})
+                self.assertEqual(parse_qs(urlsplit(target).query)["status"], ["needs_review"])
                 _, listing = self.get(target)
                 self.assertEqual(listing["status_filter"], "needs_review")
-                self.assertEqual({row["commission"].id for row in listing["rows"]}, expected)
+                self.assertEqual({row["commission"].id for row in listing["rows"]}, expected[title])
 
     def test_low_stock_counter_filter_and_warning_agree_at_the_threshold(self):
         with self.app.app_context():

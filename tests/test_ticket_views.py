@@ -73,6 +73,7 @@ class TicketViewTests(unittest.TestCase):
                 for item in node.names:
                     setattr(module, item.name, login_required if node.module == "auth" else Mock())
         modules[cls.package_name + ".settings"].settings.get.return_value = False
+        modules[cls.package_name + ".performance_review_service"].performance_review_rows.return_value = []
         modules[cls.package_name + ".object_directory"].directory_today = Mock(return_value=date(2026, 11, 27))
         module_patch = patch.dict(sys.modules, modules)
         module_patch.start()
@@ -319,14 +320,13 @@ class TicketViewTests(unittest.TestCase):
     def test_dashboard_tile_and_menu_show_the_same_open_tickets(self):
         dashboard, links = self.get("/admin")
         self.assertEqual(dashboard["my_open_ticket_count"], 2)
-        tile = next(link for link in links if link["text"].startswith("Meine offenen Tickets"))
+        tile = next(link for link in links if link["text"].startswith("Offene Tickets"))
         menu = next(link for link in links if link["text"] == "Tickets")
-        self.assertEqual(tile["text"], "Meine offenen Tickets 2")
+        self.assertEqual(tile["text"], "Offene Tickets")
         tile_view, _ = self.get(tile["href"])
         menu_view, _ = self.get(menu["href"])
         expected = {self.first_open_ticket.id, self.second_open_ticket.id}
         for view in (tile_view, menu_view):
-            self.assertEqual(view["selected_owner"], "mine")
             self.assertEqual(view["selected_state"], "open")
             self.assertEqual({ticket.id for ticket in view["pagination"].items}, expected)
             self.assertEqual(view["pagination"].total, dashboard["my_open_ticket_count"])

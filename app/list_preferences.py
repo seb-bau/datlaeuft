@@ -19,14 +19,16 @@ def list_filter_args(view, names):
     if request.args.get("reset") == "1":
         return MultiDict()
     explicit = any(name in request.args for name in names)
-    saved = {} if explicit else saved_list_preferences(view).get("filters", {})
+    saved = {} if explicit or request.args.get("dashboard") else saved_list_preferences(view).get("filters", {})
     result = MultiDict()
     for name in names:
         values = request.args.getlist(name) if name in request.args else saved.get(name, []) if isinstance(saved, dict) else []
         if isinstance(values, str):
             values = [values]
         if isinstance(values, list):
-            result.setlist(name, [value[:500] for value in values if isinstance(value, str)])
+            cleaned = [value[:500] for value in values if isinstance(value, str)]
+            if cleaned:
+                result.setlist(name, cleaned)
     return result
 
 
@@ -51,6 +53,8 @@ def save_list_preferences(view, section, value, *, reset=False, version=None):
 
 
 def save_list_filters(view, filters):
+    if request.args.get("dashboard"):
+        return
     if request.args.get("reset") == "1" or any(name in request.args for name in filters):
         save_list_preferences(view, "filters", filters, reset=request.args.get("reset") == "1")
 

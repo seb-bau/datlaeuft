@@ -31,13 +31,10 @@
     </select>
   </div>
   <div>
-    <label class="form-label small" for="invoiceResponsible">Zuständig</label>
-    <select class="form-select form-select-sm" name="responsible" id="invoiceResponsible" onchange="this.form.submit()">
-      <option value="mine" {% if responsible_filter == 'mine' %}selected{% endif %}>Ich bin zuständig</option>
-      <option value="all" {% if responsible_filter == 'all' %}selected{% endif %}>Alle Zuständigkeiten</option>
-      {% if responsible_filter not in ('all', 'mine') and responsible_filter|int not in responsible_choices|map(attribute='id')|list %}<option value="{{ responsible_filter }}" selected>Auswahl ohne Rechnungen</option>{% endif %}
-      {% for user in responsible_choices %}<option value="{{ user.id }}" {% if responsible_filter == user.id|string %}selected{% endif %}>{{ user.display_name }}</option>{% endfor %}
-    </select>
+    {% from "admin/_user_scope_filter.html" import user_selection %}
+    {{ user_selection('responsible', 'Zuständig', responsible_scope.scope_options, responsible_scope.selected_scope_users, responsible_scope.scope_summary) }}
+    <input type="hidden" name="responsible_present" value="1">
+    {% if request.args.get('dashboard') %}<input type="hidden" name="dashboard" value="{{ request.args['dashboard'] }}">{% endif %}
   </div>
   <div>
     <label class="form-label small" for="invoiceStatus">Status</label>
@@ -54,7 +51,7 @@
 
 <div class="card shadow-sm">
   <div class="card-body">
-    <table class="table table-striped datatable align-middle" data-preferences-view="invoices" data-preferences-version="{{ table_version }}" data-preferences-url="{{ url_for('admin.invoice_table_state') }}" data-saved-state="{{ table_state|tojson|forceescape }}" data-csrf="{{ csrf_token() }}">
+    <table class="table table-striped datatable align-middle" {% if not request.args.get("dashboard") %}data-preferences-view="invoices" data-preferences-version="{{ table_version }}" data-preferences-url="{{ url_for('admin.invoice_table_state') }}" data-saved-state="{{ table_state|tojson|forceescape }}" data-csrf="{{ csrf_token() }}"{% endif %}>
       <thead>
         <tr>
           <th>Rechnungsnummer</th>

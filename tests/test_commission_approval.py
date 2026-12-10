@@ -34,7 +34,7 @@ class CommissionApprovalTests(unittest.TestCase):
         real_modules = {
             "models", "extensions", "settings", "utils", "blacklist", "email_templates", "email_layout",
             "object_directory", "commission_service", "wowiport", "api", "tenant_notifications",
-            "commission_approval", "workflow_notifications", "push_service", "push_preferences", "audit", "list_preferences",
+            "commission_approval", "workflow_notifications", "push_service", "push_preferences", "audit", "list_preferences", "dashboard",
         }
         for name in ("audit", "push_preferences", "push_service", "workflow_notifications", "commission_approval"):
             sys.modules.pop(cls.package_name + "." + name, None)
@@ -64,6 +64,7 @@ class CommissionApprovalTests(unittest.TestCase):
             for item in node.names:
                 if not hasattr(module, item.name):
                     setattr(module, item.name, login_required if node.module == "auth" else Mock())
+        sys.modules[cls.package_name + ".performance_review_service"].performance_review_rows.return_value = []
         auth_source = ast.parse((cls.root / "app/auth.py").read_text())
         auth_functions = [node for node in auth_source.body if isinstance(node, ast.FunctionDef) and node.name in {"foreman_required", "office_review_required"}]
         auth_namespace = dict(F=object, Any=object, wraps=wraps, current_user=current_user, abort=abort, redirect=redirect, url_for=url_for, request=request)
@@ -426,11 +427,12 @@ class CommissionApprovalTests(unittest.TestCase):
     def test_dashboard_and_user_form_display_the_approval_policy_without_review_links_for_restricted_users(self):
         with self.app.test_request_context():
             g._login_user = self.creator
-            html = render_template("admin/dashboard.html", open_count=0, low_stock_count=0, my_open_ticket_count=0)
+            dashboard = importlib.import_module(self.package_name + ".dashboard")
+            html = render_template("admin/dashboard.html", **dashboard.dashboard_context())
             self.assertNotIn("commission-reviews", html)
             self.assertNotIn("Zu prüfende Stundenzettel", html)
             g._login_user = self.reviewer
-            html = render_template("admin/dashboard.html", approval_review_count=1, open_count=0, low_stock_count=0, my_open_ticket_count=0)
+            html = render_template("admin/dashboard.html", **dashboard.dashboard_context())
             self.assertIn("waiting_for_approval", html)
             self.assertIn("tenant_charge_review", html)
             self.assertIn("Freigabe ausstehend", html)
