@@ -64,3 +64,9 @@ Vor dem Speichern werden die Stammdaten erneut geprüft. Zwischenzeitliche manue
 
 Für die Sammelaktion ist keine weitere Datenbankmigration und kein App-Update erforderlich. WattNu übernimmt ergänzte Koordinaten beim nächsten Aktualisieren der Prüfungen.
 
+## Aktuelle Geräteposition aus WattNu übernehmen
+
+Die iOS-App kann die aktuelle Geräteposition nach einer ausdrücklichen Rückfrage als Spielplatzstandort speichern. Der Endpunkt `PATCH /api/safety-inspections/<job_id>/playground-coordinates` nimmt `latitude`, `longitude` und den `coordinate_token` aus den aktuellen Spielplatzdaten des Prüfauftrags entgegen. Listen, Detailabrufe und Offline-Details liefern denselben Token. Das Backend muss vor dem App-Update bereitgestellt werden; eine Datenbankmigration ist nicht nötig.
+
+Nur zur Bearbeitung des Prüfauftrags berechtigte Benutzer können über eine offene Prüfung eines aktiven Spielplatzes speichern. Die Koordinaten werden am Spielplatz sowie an passenden offenen Prüfungen geändert. Historische oder abweichende Prüfungsstandorte bleiben erhalten. Prüfungsinhalte, Umfangsversionen und Inventarrevisionen bleiben erhalten. Das Änderungsprotokoll nennt Benutzer, alte und neue Koordinaten, Quelle „ios“ und betroffene Prüfungen. Ein veralteter oder ungültiger Token wird mit HTTP 409 abgewiesen, damit zwischenzeitliche Korrekturen erhalten bleiben.
+

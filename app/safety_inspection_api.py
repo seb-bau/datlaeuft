@@ -30,6 +30,7 @@ from .audit import audit
 from .extensions import db
 from .inspection_category_icons import category_icon_response
 from .models import (
+    Playground,
     SafetyInspectionDefect,
     SafetyInspectionJob,
     SafetyInspectionJobStatus,
@@ -68,6 +69,11 @@ from werkzeug.exceptions import HTTPException
 from .models import SafetyInspectionMobileOperation
 from .wowiport import WowiportService
 from .playground_service import lock_playground_scope, verify_playground_scope
+from .playground_geocoding import (
+    check_playground_coordinate_token,
+    playground_coordinate_token,
+    update_open_playground_coordinates,
+)
 
 
 safety_inspection_api_bp = Blueprint(
@@ -184,6 +190,7 @@ def safety_inspections() -> Any:
     query_started_at = perf_counter()
 
     items = query.options(
+        selectinload(SafetyInspectionJob.playground),
         selectinload(SafetyInspectionJob.group),
         selectinload(SafetyInspectionJob.template_version).selectinload(
             SafetyInspectionTemplateVersion.template
@@ -281,6 +288,64 @@ def safety_inspection_detail(
             )
         }
     )
+
+
+@safety_inspection_api_bp.patch("/safety-inspections/<int:job_id>/playground-coordinates")
+@jwt_required()
+def update_playground_coordinates(job_id):
+    user = current_api_user()
+    job = db.get_or_404(SafetyInspectionJob, job_id)
+    if not can_edit_safety_inspection_job(job, user):
+        abort(403)
+    if job.playground_id is None or job.object_level != "playground":
+        return jsonify(message="Dieser Prüfauftrag gehört zu keinem Spielplatz."), 400
+    if request.headers.get("X-WattNu-Playgrounds") != "1":
+        return jsonify(message="Für diese Funktion ist eine aktuelle WattNu-Version erforderlich."), 409
+
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict):
+        return jsonify(message="Ungültiger JSON-Body."), 400
+    latitude, longitude = data.get("latitude"), data.get("longitude")
+    if (
+        type(latitude) not in (int, float)
+        or type(longitude) not in (int, float)
+        or not (-90 <= latitude <= 90 and -180 <= longitude <= 180)
+    ):
+        return jsonify(message="Bitte gültige GPS-Koordinaten angeben."), 400
+    token = data.get("coordinate_token")
+    if not isinstance(token, str) or not token:
+        return jsonify(message="Bitte die Spielplatzdaten vor der Standortübernahme aktualisieren."), 409
+
+    playground = db.session.get(Playground, job.playground_id, with_for_update=True, populate_existing=True)
+    job = viewable_safety_inspection_job(job_id, user)
+    if playground is None or not playground.active or job.is_terminal or job.playground_id != playground.id:
+        return jsonify(message="Der Standort kann nur über eine offene Prüfung eines aktiven Spielplatzes geändert werden."), 409
+    try:
+        check_playground_coordinate_token(playground, token)
+    except ValueError as exc:
+        return jsonify(message=str(exc)), 409
+
+    previous = playground.latitude, playground.longitude
+    playground.latitude, playground.longitude = float(latitude), float(longitude)
+    updated_ids = update_open_playground_coordinates(playground, previous)
+    if previous != (playground.latitude, playground.longitude):
+        audit("playground.coordinates_updated", "playground", playground.id, {
+            "reason": "Aktuelle GPS-Position aus WattNu übernommen",
+            "source": "ios", "job_id": job.id, "previous": list(previous),
+            "latitude": playground.latitude, "longitude": playground.longitude,
+            "updated_job_ids": updated_ids,
+        }, actor_user_id=user.id)
+    visible_jobs = SafetyInspectionJob.query.filter(SafetyInspectionJob.id.in_(updated_ids))
+    allowed_ids = viewable_safety_inspection_user_ids(user)
+    if allowed_ids is not None:
+        visible_jobs = visible_jobs.filter(SafetyInspectionJob.assigned_user_id.in_(allowed_ids))
+    visible_ids = [item.id for item in visible_jobs.order_by(SafetyInspectionJob.id).all()]
+    item = {
+        "playground_id": playground.id, "latitude": playground.latitude, "longitude": playground.longitude,
+        "coordinate_token": playground_coordinate_token(playground), "updated_job_ids": visible_ids,
+    }
+    db.session.commit()
+    return jsonify(item=item)
 
 
 @safety_inspection_api_bp.get("/safety-inspections/<int:job_id>/contacts")
@@ -1194,6 +1259,7 @@ def serialize_safety_inspection_job(
         supplements = SafetyInspectionJob.query.filter_by(parent_job_id=job.id).all()
         item["playground"] = {
             "id": job.playground_id,
+            "coordinate_token": playground_coordinate_token(job.playground),
             "name": (job.scope_data or {}).get("playground_name", job.object_location),
             "scope_version": job.scope_version,
             "parent_job_id": job.parent_job_id,
@@ -1433,6 +1499,7 @@ def safety_inspection_offline_details() -> Any:
         query = query.filter(SafetyInspectionJob.assigned_user_id.in_(allowed_ids))
 
     items = query.with_for_update().options(
+        selectinload(SafetyInspectionJob.playground),
         selectinload(SafetyInspectionJob.group),
         selectinload(SafetyInspectionJob.template_version).selectinload(
             SafetyInspectionTemplateVersion.template
