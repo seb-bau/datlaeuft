@@ -276,7 +276,7 @@
           </tr>
           <tr>
             <th>Mieter</th>
-            <td>{{ item.tenant_name or "–" }}</td>
+            <td>{% if item.object_type == 'license_agreement' %}<a href="#tenantContacts">Aktuelle Mieterkontakte</a>{% else %}{{ item.tenant_name or "–" }}{% endif %}</td>
             <th>Ansprechpartner</th>
             <td>{{ item.contact_person or "–" }}</td>
           </tr>
@@ -321,6 +321,15 @@
     </div>
   </div>
 </div>
+
+{% if item.object_type == 'license_agreement' %}
+<div class="card shadow-sm mb-4">
+  <div class="card-body">
+    {% set tenant_contact_commission_id = item.id %}
+    {% include 'admin/_tenant_contacts.html' %}
+  </div>
+</div>
+{% endif %}
 
 <div class="card shadow-sm mb-4" id="sachbearbeitung">
   <div class="card-header fw-semibold">Sachbearbeitung</div>
@@ -800,5 +809,9 @@
   </div>
 </div>
 {% include 'admin/_document_preview.html' %}
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/tenant_contacts.js') }}" defer></script>
 {% endblock %}
 

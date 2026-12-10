@@ -364,6 +364,7 @@
               Noch kein Objekt ausgewählt.
             </div>
           </div>
+          {% include 'admin/_tenant_contacts.html' %}
                 </div>
       </div>
     </div>
@@ -1000,6 +1001,7 @@
 {% endblock %}
 
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/tenant_contacts.js') }}" defer></script>
 <script
   src="{{ url_for('static', filename='js/commission_object_history.js') }}"
   defer

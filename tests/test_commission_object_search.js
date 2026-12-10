@@ -98,7 +98,8 @@ test("building search renders future tenants and selects the contract as the ord
     assert.equal(state.objectId.value, "4");
     assert.equal(state.objectSearchContext.value, "address");
     assert.match(state.objectSummary.textContent, /Vertrag ab 01\.01\.2027/);
-    assert.ok(state.objectSummary.children[0].textContent.startsWith("Künftiger Mieter"));
+    assert.ok(state.objectSummary.children[0].textContent.startsWith("Mietvertrag"));
+    assert.doesNotMatch(state.objectSummary.textContent, /Künftiger Mieter/);
     assert.doesNotMatch(state.objectSummary.children[0].textContent, /MV-1/);
     assert.match(state.objectSummary.children[1].textContent, /Vertrag MV-1/);
     assert.equal(state.notifyTenants.disabled, false);
@@ -266,7 +267,8 @@ test("missing numbers and descriptions never promote ancestor numbers or other l
         ...futureContract, license_agreement: {...futureContract.license_agreement, id_num: null},
         use_unit: {...futureContract.use_unit, description: null},
     });
-    assert.match(state.objectSummary.textContent, /Künftiger Mieter/);
+    assert.match(state.objectSummary.textContent, /Mietvertrag/);
+    assert.doesNotMatch(state.objectSummary.textContent, /Künftiger Mieter/);
     assert.match(state.objectSummary.textContent, /Musterstraße 1/);
     assert.doesNotMatch(state.objectSummary.textContent, /1\. OG|links/);
     for (const number of ["NE-1", "GE-1", "WE-1"]) {

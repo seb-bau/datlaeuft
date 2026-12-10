@@ -1,0 +1,211 @@
+document.addEventListener("DOMContentLoaded", () => {
+    const root = document.getElementById("tenantContacts");
+    if (!root) return;
+    const summary = document.getElementById("objectSummary");
+    const list = document.getElementById("tenantContactsList");
+    const status = document.getElementById("tenantContactsStatus");
+    const refresh = document.getElementById("tenantContactsRefresh");
+    const editor = document.getElementById("tenantPhoneEditor");
+    const title = document.getElementById("tenantPhoneEditorTitle");
+    const type = document.getElementById("tenantPhoneType");
+    const number = document.getElementById("tenantPhoneNumber");
+    const comment = document.getElementById("tenantPhoneComment");
+    const save = document.getElementById("tenantPhoneSave");
+    const cancel = document.getElementById("tenantPhoneCancel");
+    const remove = document.getElementById("tenantPhoneDelete");
+    let context = root.dataset.commissionId ? {commission_id: root.dataset.commissionId} : null;
+    let generation = 0;
+    let controller = null;
+    let selected = null;
+    let saving = false;
+    let refreshRequired = false;
+
+    function message(text, error = false) {
+        status.textContent = text;
+        status.className = `mt-2 ${error ? "text-danger" : "text-body-secondary"}`;
+    }
+
+    function closeEditor() {
+        selected = null;
+        editor.classList.add("d-none");
+        root.appendChild(editor);
+    }
+
+    function updateControls() {
+        for (const control of root.querySelectorAll("button, input, select, textarea")) {
+            control.disabled = saving || (refreshRequired && control !== refresh && control !== cancel);
+        }
+        root.setAttribute("aria-busy", String(saving));
+    }
+
+    function endpoint() {
+        const url = new URL(root.dataset.url, window.location.origin);
+        for (const [key, value] of Object.entries(context)) url.searchParams.set(key, value);
+        return url.toString();
+    }
+
+    function edit(partner, phone, container) {
+        if (saving || refreshRequired) return;
+        selected = {partner, phone};
+        title.textContent = `${phone ? "Rufnummer bearbeiten" : "Rufnummer hinzufügen"}: ${partner.name}`;
+        type.value = String(phone?.type_id || 1);
+        number.value = phone?.number || "";
+        comment.value = phone?.comment || "";
+        remove.classList.toggle("d-none", !phone);
+        container.appendChild(editor);
+        editor.classList.remove("d-none");
+        number.focus();
+    }
+
+    function button(label, icon, action) {
+        const control = document.createElement("button");
+        control.type = "button";
+        control.className = "btn btn-sm btn-link p-0 flex-shrink-0";
+        control.title = label;
+        control.setAttribute("aria-label", label);
+        const glyph = document.createElement("i");
+        glyph.className = `bi ${icon}`;
+        glyph.setAttribute("aria-hidden", "true");
+        control.appendChild(glyph);
+        control.addEventListener("click", action);
+        return control;
+    }
+
+    function render(payload) {
+        closeEditor();
+        list.replaceChildren();
+        for (const partner of payload.partners) {
+            const container = document.createElement("div");
+            container.className = "border-top mt-2 pt-2";
+            const heading = document.createElement("div");
+            heading.className = "d-flex justify-content-between align-items-start gap-2";
+            const name = document.createElement("span");
+            name.className = "fw-semibold text-break";
+            name.textContent = partner.name;
+            heading.append(name, button(`Rufnummer für ${partner.name} hinzufügen`, "bi-plus-lg", () => edit(partner, null, container)));
+            container.appendChild(heading);
+            if (!partner.phones.length) {
+                const empty = document.createElement("div");
+                empty.className = "text-body-secondary";
+                empty.textContent = "Keine Rufnummer hinterlegt.";
+                container.appendChild(empty);
+            }
+            for (const phone of partner.phones) {
+                const row = document.createElement("div");
+                row.className = "mt-1";
+                const line = document.createElement("div");
+                line.className = "d-flex justify-content-between align-items-start gap-2";
+                const value = document.createElement("span");
+                value.className = "text-break";
+                value.textContent = `${phone.type_id === 3 ? "Mobil" : "Festnetz"}: ${phone.number}`;
+                line.append(value, button(`Rufnummer ${phone.number} für ${partner.name} bearbeiten`, "bi-pencil", () => edit(partner, phone, container)));
+                row.appendChild(line);
+                if (phone.comment) {
+                    const note = document.createElement("div");
+                    note.className = "text-body-secondary text-break";
+                    note.style.whiteSpace = "pre-wrap";
+                    note.textContent = phone.comment;
+                    row.appendChild(note);
+                }
+                container.appendChild(row);
+            }
+            list.appendChild(container);
+        }
+    }
+
+    async function load(notice = "") {
+        if (!context || saving) return;
+        const current = ++generation;
+        controller?.abort();
+        controller = new AbortController();
+        closeEditor();
+        list.replaceChildren();
+        refresh.disabled = true;
+        message(notice ? `${notice} Mieterkontakte werden aktualisiert …` : "Mieterkontakte werden geladen …");
+        try {
+            const response = await fetch(endpoint(), {signal: controller.signal, cache: "no-store", headers: {Accept: "application/json"}});
+            const payload = await response.json();
+            if (current !== generation) return;
+            if (!response.ok || !Array.isArray(payload.partners)) throw new Error(payload.message || "Die Mieterkontakte konnten nicht geladen werden.");
+            refreshRequired = false;
+            render(payload);
+            const details = payload.incomplete ? "Einige Rufnummern konnten nicht sicher auf ihre Gültigkeit geprüft werden und werden nicht angezeigt." : "";
+            message([notice, payload.partners.length ? details : "Keine aktuell gültigen Vertragspartner vorhanden."].filter(Boolean).join(" "));
+        } catch (error) {
+            if (current !== generation || error.name === "AbortError") return;
+            refreshRequired = true;
+            const details = error instanceof Error && !["TypeError", "SyntaxError"].includes(error.name)
+                ? error.message : "Die Mieterkontakte konnten nicht geladen werden.";
+            message([notice, details, "Bitte neu laden."].filter(Boolean).join(" "), true);
+        } finally {
+            if (current === generation) updateControls();
+        }
+    }
+
+    async function change(method) {
+        if (!selected || saving || refreshRequired) return;
+        if (method === "DELETE" && !window.confirm(`Rufnummer ${selected.phone.number} wirklich in Wowiport löschen?`)) return;
+        const current = generation;
+        const data = {person_id: selected.partner.person_id};
+        if (selected.phone) Object.assign(data, {phone_id: selected.phone.id, revision: selected.phone.revision});
+        if (method !== "DELETE") Object.assign(data, {number: number.value, type_id: Number(type.value), comment: comment.value});
+        saving = true;
+        updateControls();
+        message(method === "DELETE" ? "Rufnummer wird gelöscht …" : "Rufnummer wird gespeichert …");
+        let notice = "";
+        try {
+            const response = await fetch(endpoint(), {
+                method, headers: {"Content-Type": "application/json", Accept: "application/json", "X-CSRFToken": root.dataset.csrfToken},
+                body: JSON.stringify(data),
+            });
+            const payload = await response.json();
+            if (current !== generation) return;
+            if (!response.ok || !payload.saved) {
+                refreshRequired = response.status !== 400 || payload.refresh_required === true;
+                throw new Error(payload.message || "Die Änderung konnte nicht bestätigt werden. Bitte neu laden und den Stand prüfen.");
+            }
+            notice = payload.message || (method === "DELETE" ? "Rufnummer gelöscht." : "Rufnummer gespeichert.");
+            closeEditor();
+        } catch (error) {
+            if (current !== generation) return;
+            const uncertain = !(error instanceof Error) || ["TypeError", "SyntaxError"].includes(error.name);
+            if (uncertain) refreshRequired = true;
+            message(uncertain ? "Die Änderung konnte nicht bestätigt werden. Bitte neu laden und den Stand prüfen." : error.message, true);
+        } finally {
+            if (current === generation) {
+                saving = false;
+                updateControls();
+            }
+        }
+        if (notice && current === generation) await load(notice);
+    }
+
+    function select(item) {
+        generation += 1;
+        controller?.abort();
+        saving = false;
+        refreshRequired = false;
+        closeEditor();
+        list.replaceChildren();
+        context = item?.object_type === "license_agreement" ? {object_id: item.object_id} : null;
+        root.classList.toggle("d-none", !context);
+        if (context) {
+            summary.appendChild(root);
+            updateControls();
+            load();
+        }
+    }
+
+    refresh.addEventListener("click", () => load());
+    save.addEventListener("click", () => change(selected?.phone ? "PUT" : "POST"));
+    remove.addEventListener("click", () => change("DELETE"));
+    cancel.addEventListener("click", closeEditor);
+    root.addEventListener("keydown", event => {
+        if (event.key === "Enter" && ["INPUT", "SELECT"].includes(event.target.tagName)) event.preventDefault();
+    });
+    summary?.addEventListener("commission-object-selected", event => select(event.detail));
+    if (context) {
+        root.classList.remove("d-none");
+        load();
+    }
+});

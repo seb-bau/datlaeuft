@@ -496,7 +496,8 @@ document.addEventListener("DOMContentLoaded", () => {
             "div"
         );
         heading.className = "fw-semibold";
-        heading.textContent = objectHeading(item);
+        heading.textContent = item.object_type === "license_agreement"
+            ? (item.is_vacancy ? "Leerstand" : "Mietvertrag") : objectHeading(item);
         heading.prepend(objectIcon(item));
         const statusBadge = futureContractBadge(item);
         if (statusBadge) {

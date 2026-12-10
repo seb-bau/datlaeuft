@@ -9247,6 +9247,9 @@ def commission_detail(
     }
 
     history_titles = {
+        "tenant_contact.create": "Rufnummer in Wowiport ergänzt",
+        "tenant_contact.update": "Rufnummer in Wowiport geändert",
+        "tenant_contact.delete": "Rufnummer in Wowiport gelöscht",
         "commission.cancel": "Auftragsstorno im Web veranlasst",
         "commission.reject": "Auftrag vom Handwerker abgelehnt",
         "commission.reject.superseded": "Verspätete Ablehnung nach Stornierung als überholt gespeichert",
