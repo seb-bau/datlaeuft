@@ -10,6 +10,52 @@ import pycountry
 from flask import request, url_for
 
 
+def use_unit_usage_values(unit: Any, on_date: date | None = None) -> dict:
+    today = on_date or datetime.now(ZoneInfo("Europe/Berlin")).date()
+    empty = dict.fromkeys(("usage_type_erp_id", "usage_type_name", "usage_type_valid_from", "usage_type_valid_to"))
+
+    def value(record, name):
+        if isinstance(record, dict):
+            key = name.replace("_", "").casefold()
+            return next((item for field, item in record.items() if str(field).replace("_", "").casefold() == key), None)
+        return getattr(record, name, None)
+
+    def boundary(record, name):
+        raw = value(record, name)
+        if raw in (None, ""):
+            return None
+        if isinstance(raw, datetime):
+            return raw.date()
+        if isinstance(raw, date):
+            return raw
+        return date.fromisoformat(str(raw)[:10])
+
+    def usage(record):
+        if record is None:
+            return None
+        try:
+            start, end = boundary(record, "valid_from"), boundary(record, "valid_to")
+            if (start and start > today) or (end and end < today):
+                return None
+            kind = value(record, "use_unit_usage_type")
+            identity = value(kind, "id_")
+            if isinstance(identity, bool) or not str(identity).isdigit() or int(identity) <= 0:
+                return None
+            return {"usage_type_erp_id": int(identity), "usage_type_name": value(kind, "name"),
+                    "usage_type_valid_from": start, "usage_type_valid_to": end}
+        except (TypeError, ValueError):
+            return None
+
+    current = usage(value(unit, "current_use_unit_type"))
+    if current:
+        return current
+    history = value(unit, "use_unit_types")
+    candidates = [candidate for record in history or [] if (candidate := usage(record))] if isinstance(history, (list, tuple)) else []
+    if len({candidate["usage_type_erp_id"] for candidate in candidates}) != 1:
+        return empty
+    return max(candidates, key=lambda candidate: candidate["usage_type_valid_from"] or date.min)
+
+
 def former_tenant_cutoff(today: date) -> date:
     try:
         return today.replace(year=today.year - 1)

@@ -31,7 +31,8 @@ from .models import (
 )
 from .wowiport import WowiportService
 from .blacklist import include_blacklisted, is_blacklisted
-from .utils import contractor_valid_on, former_tenant_cutoff
+from .utils import contractor_valid_on, former_tenant_cutoff, use_unit_usage_values
+from .settings import SettingKeys, settings, normalize_garage_usage_type_ids
 
 
 @dataclass(frozen=True)
@@ -108,7 +109,7 @@ def sync_object_directory() -> dict[str, int]:
     _require_rows(building_rows, "Gebäude")
     use_unit_rows = service.read_all_rows(
         "CommercialInventory/UseUnits",
-        {"showNullValues": "true"},
+        {"showNullValues": "true", "includeUseUnitTypes": "true"},
     )
     _require_rows(use_unit_rows, "Nutzungseinheiten")
     agreement_rows = service.read_all_rows(
@@ -612,6 +613,8 @@ def sync_object_directory() -> dict[str, int]:
             )
         )
         item.address = address
+        for field, value in use_unit_usage_values(row, today).items():
+            setattr(item, field, value)
 
         item.exit_date = None
         item.active = True
@@ -1929,6 +1932,66 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
     return choices
 
 
+def _search_garage_objects(search_text: str, limit: int, include_use_units: bool) -> list[dict[str, Any]]:
+    try:
+        type_ids = normalize_garage_usage_type_ids(settings.get(SettingKeys.WOWI_GARAGE_USE_UNIT_TYPE_IDS))
+    except (TypeError, ValueError):
+        return []
+    if not type_ids or limit <= 0:
+        return []
+    today = directory_today()
+    address_text, house_number = _address_search_parts(search_text)
+    patterns = _search_patterns(address_text)
+    unit_patterns = [_unit_search_pattern(pattern) for pattern in patterns]
+    agreement_match = and_(
+        _available_agreement_filter(today),
+        *(or_(unit_match,
+              _search_patterns_filter([pattern], WowiLicenseAgreement.id_num),
+              WowiLicenseAgreement.contractors.any(and_(
+                  _available_contractor_filter(today), _search_patterns_filter([pattern], WowiContractor.display_name),
+              ))) for pattern, unit_match in zip(patterns, unit_patterns)),
+    )
+    units = WowiUseUnit.query.options(
+        joinedload(WowiUseUnit.economic_unit),
+        joinedload(WowiUseUnit.building).joinedload(WowiBuilding.economic_unit),
+        selectinload(WowiUseUnit.license_agreements).selectinload(WowiLicenseAgreement.contractors),
+    ).filter(
+        WowiUseUnit.active.is_(True), WowiUseUnit.usage_type_erp_id.in_(type_ids),
+        or_(WowiUseUnit.usage_type_valid_from.is_(None), WowiUseUnit.usage_type_valid_from <= today),
+        or_(WowiUseUnit.usage_type_valid_to.is_(None), WowiUseUnit.usage_type_valid_to >= today),
+        WowiUseUnit.building.has(WowiBuilding.active.is_(True)),
+        or_(WowiUseUnit.economic_unit.has(WowiEconomicUnit.active.is_(True)),
+            and_(WowiUseUnit.economic_unit_id.is_(None),
+                 WowiUseUnit.building.has(WowiBuilding.economic_unit.has(WowiEconomicUnit.active.is_(True))))),
+        WowiUseUnit.building.has(_building_house_number_filter(house_number)) if house_number else True,
+        or_(and_(*unit_patterns), WowiUseUnit.license_agreements.any(agreement_match)),
+    ).order_by(WowiUseUnit.id_num, WowiUseUnit.id).limit(limit).all()
+    if not units:
+        return []
+    matching_ids = {identity for (identity,) in WowiLicenseAgreement.query.join(WowiUseUnit).filter(
+        WowiUseUnit.id.in_([unit.id for unit in units]), agreement_match,
+    ).with_entities(WowiLicenseAgreement.id).all()}
+    choices = []
+    seen = set()
+    for unit in units:
+        if len(choices) >= limit:
+            break
+        if include_use_units:
+            before = len(choices)
+            _append_choice(choices, seen, ("use_unit", unit.id))
+            if len(choices) == before:
+                continue
+        agreements = sorted((agreement for agreement in unit.license_agreements if _agreement_is_available(agreement, today)),
+                            key=lambda agreement: (agreement.id not in matching_ids, agreement.start_date or date.min, agreement.id))
+        for agreement in agreements:
+            if len(choices) >= limit:
+                break
+            _append_choice(choices, seen, ("license_agreement", agreement.id))
+    for choice in choices:
+        choice["is_garage"] = True
+    return choices
+
+
 def search_commission_objects(
     search_text: str,
     search_context: str = "tenant",
@@ -1942,6 +2005,8 @@ def search_commission_objects(
 
     if len(normalized) < 2:
         return []
+    if search_context == "garage":
+        return _search_garage_objects(normalized, limit, include_use_units)
 
     original_patterns = _search_patterns(normalized)
     address_text, house_number = _address_search_parts(normalized) if search_context in {"tenant", "address", "use_unit", "all"} else (normalized, None)

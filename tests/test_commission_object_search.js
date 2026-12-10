@@ -302,3 +302,34 @@ test("selecting an object cannot enable submission before the ticket photo selec
     state.selectObject(building);
     assert.equal(state.submitCommission.disabled, false);
 });
+
+test("garage search groups contracts under their garage and keeps both order targets selectable", async () => {
+    const first = {...building, is_garage: true, object_type: "use_unit", object_id: 3, use_unit: futureContract.use_unit};
+    const second = {...first, object_id: 30, use_unit: {...first.use_unit, erp_id: 3030, id_num: "GAR-2"}};
+    const firstContract = {...futureContract, is_garage: true};
+    const secondContract = {...firstContract, object_id: 40, use_unit: second.use_unit, license_agreement: {...firstContract.license_agreement, erp_id: 4040}};
+    const state = form([secondContract, first, firstContract, second]);
+    state.objectSearchContext.value = "garage";
+    await state.loadObjects("Musterstraße", "garage");
+    const buttons = state.objectResults.children;
+    assert.match(buttons[0]["aria-label"], /^Garage:/);
+    assert.match(buttons[1]["aria-label"], /^Garagenvertrag:/);
+    assert.match(buttons[1].className, /commission-object-child/);
+    assert.match(buttons[2]["aria-label"], /GAR-2/);
+    assert.match(buttons[3]["aria-label"], /^Garagenvertrag:/);
+    buttons[0].click();
+    assert.equal(state.objectType.value, "use_unit");
+    assert.equal(state.objectId.value, "3");
+    assert.equal(state.notifyTenants.disabled, true);
+    buttons[3].click();
+    assert.equal(state.objectType.value, "license_agreement");
+    assert.equal(state.objectId.value, "40");
+    assert.equal(state.objectSearchContext.value, "garage");
+    assert.match(state.objectSummary.textContent, /Garagenvertrag/);
+});
+
+test("garage search explains an empty result in German", async () => {
+    const state = form();
+    await state.loadObjects("Musterstraße", "garage");
+    assert.equal(state.objectResults.textContent, "Keine passenden Garagen oder Garagenverträge gefunden.");
+});

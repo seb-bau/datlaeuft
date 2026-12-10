@@ -88,6 +88,12 @@ def normalize_ticket_source_ids(value: Any) -> list[int]:
     return sorted(set(value))
 
 
+def normalize_garage_usage_type_ids(value: Any) -> list[int]:
+    if not isinstance(value, list) or any(type(identity) is not int or identity <= 0 for identity in value):
+        raise ValueError("Garagen-Benutzungsarten müssen als Array positiver Wowiport-IDs angegeben werden.")
+    return sorted(set(value))
+
+
 class SettingKeys:
     HEALTH_RULES = SettingDefinition[dict[str, Any]](
         "health.rules", SettingValueType.JSON, DEFAULT_HEALTH_RULES,
@@ -210,6 +216,10 @@ class SettingKeys:
         "V0",
         "Umsatzsteuercode für interne Handwerker",
         "Wowiport",
+    )
+    WOWI_GARAGE_USE_UNIT_TYPE_IDS = SettingDefinition[list[int]](
+        "wowi.garage_use_unit_type_ids", SettingValueType.JSON, [],
+        "Benutzungsart-IDs für Garagen", "Wowiport",
     )
     WOWI_ALLOWED_COMMISSION_TYPE_IDS = SettingDefinition[list](
         "wowi.allowed_commission_type_ids",
@@ -1225,6 +1235,8 @@ class SettingsService:
                 value = cast(T, validate_debug_email_address(cast(str, value)))
             except ValueError as exc:
                 raise ValueError("Bitte eine gültige mail2ticket-Antwortadresse ohne Anzeigenamen eingeben.") from exc
+        if definition.key == SettingKeys.WOWI_GARAGE_USE_UNIT_TYPE_IDS.key:
+            value = cast(T, normalize_garage_usage_type_ids(value))
         if definition.key == SettingKeys.TENANT_TICKET_WRITEBACK_EXCLUDED_SOURCE_IDS.key:
             value = cast(T, normalize_ticket_source_ids(value))
         if definition.key == SettingKeys.EXTERNAL_PORTAL_NAME.key:

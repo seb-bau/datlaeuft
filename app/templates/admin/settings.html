@@ -140,6 +140,9 @@
           name="{{ definition.key }}"
           placeholder="Leer lassen, um den Wert beizubehalten"
         >
+        {% elif definition.key == "wowi.garage_use_unit_type_ids" %}
+        <textarea class="form-control font-monospace" name="{{ definition.key }}" rows="2" placeholder="[]">{{ value | tojson }}</textarea>
+        <div class="form-text">Wowiport-IDs der Benutzungsarten für Garagen als Zahlenarray, zum Beispiel [101, 102]. Bei [] liefert die Garagensuche keine Treffer. Nach dem Einspielen den Objektabgleich ausführen, damit die Benutzungsarten der vorhandenen Nutzungseinheiten eingelesen werden.</div>
         {% elif definition.value_type.value == "json" %}
         <textarea
           class="form-control font-monospace"

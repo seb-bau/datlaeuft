@@ -336,6 +336,8 @@ document.addEventListener("DOMContentLoaded", () => {
     let objectSearchRequestId = 0;
 
     function objectTypeLabel(item) {
+        if (item.is_garage && item.object_type === "use_unit") return "Garage";
+        if (item.is_garage && item.object_type === "license_agreement") return "Garagenvertrag";
         return {
             license_agreement: "Mietvertrag",
             use_unit: "Wohnung / Nutzungseinheit",
@@ -369,7 +371,7 @@ document.addEventListener("DOMContentLoaded", () => {
     function objectIcon(item) {
         const icon = document.createElement("i");
         icon.className = "bi " + ({
-            license_agreement: "bi-file-earmark-text", use_unit: "bi-door-open",
+            license_agreement: "bi-file-earmark-text", use_unit: item.is_garage ? "bi-car-front" : "bi-door-open",
             building: "bi-house-door", economic_unit: "bi-buildings"
         }[item.object_type] || "bi-geo-alt") + " me-2 text-secondary";
         icon.setAttribute("aria-hidden", "true");
@@ -378,7 +380,7 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function groupedObjectResults(items, searchContext) {
-        const rootType = {address: "building", economic_unit: "economic_unit", use_unit: "use_unit"}[searchContext];
+        const rootType = {address: "building", economic_unit: "economic_unit", use_unit: "use_unit", garage: "use_unit"}[searchContext];
         if (!rootType) return items;
         const grouped = [];
         const included = new Set();
@@ -497,7 +499,7 @@ document.addEventListener("DOMContentLoaded", () => {
         );
         heading.className = "fw-semibold";
         heading.textContent = item.object_type === "license_agreement"
-            ? (item.is_vacancy ? "Leerstand" : "Mietvertrag") : objectHeading(item);
+            ? (item.is_vacancy ? "Leerstand" : objectTypeLabel(item)) : objectHeading(item);
         heading.prepend(objectIcon(item));
         const statusBadge = futureContractBadge(item);
         if (statusBadge) {
@@ -596,7 +598,7 @@ document.addEventListener("DOMContentLoaded", () => {
 
             if (!payload.items.length) {
                 showObjectSearchMessage(
-                    "Keine passenden Objekte gefunden.",
+                    searchContext === "garage" ? "Keine passenden Garagen oder Garagenverträge gefunden." : "Keine passenden Objekte gefunden.",
                     "list-group-item text-muted"
                 );
                 return;
