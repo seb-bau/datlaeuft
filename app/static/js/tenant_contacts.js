@@ -13,6 +13,13 @@ document.addEventListener("DOMContentLoaded", () => {
     const save = document.getElementById("tenantPhoneSave");
     const cancel = document.getElementById("tenantPhoneCancel");
     const remove = document.getElementById("tenantPhoneDelete");
+    const preferenceField = document.getElementById("preferredContactRefs");
+    let preferences = [];
+    try { preferences = JSON.parse(preferenceField?.value || "[]"); } catch { preferences = []; }
+    if (!Array.isArray(preferences)) preferences = [];
+    preferences = preferences.filter(item => item && [item.agreement_id, item.person_id, item.phone_id].every(value => Number.isInteger(value) && value > 0));
+    let agreementId = null;
+    let contactsPayload = null;
     let context = root.dataset.commissionId ? {commission_id: root.dataset.commissionId} : null;
     let generation = 0;
     let controller = null;
@@ -29,11 +36,14 @@ document.addEventListener("DOMContentLoaded", () => {
         selected = null;
         editor.classList.add("d-none");
         root.appendChild(editor);
+        updateControls();
     }
 
     function updateControls() {
         for (const control of root.querySelectorAll("button, input, select, textarea")) {
-            control.disabled = saving || (refreshRequired && control !== refresh && control !== cancel);
+            if (control === preferenceField) continue;
+            control.disabled = saving || (refreshRequired && control !== refresh && control !== cancel)
+                || (selected !== null && control.dataset.preferredContact === "true");
         }
         root.setAttribute("aria-busy", String(saving));
     }
@@ -55,6 +65,7 @@ document.addEventListener("DOMContentLoaded", () => {
         container.appendChild(editor);
         editor.classList.remove("d-none");
         number.focus();
+        updateControls();
     }
 
     function button(label, icon, action) {
@@ -71,7 +82,24 @@ document.addEventListener("DOMContentLoaded", () => {
         return control;
     }
 
+    function storePreferences(values) {
+        preferences = values;
+        if (preferenceField) preferenceField.value = JSON.stringify(values);
+    }
+
+    function isPreferred(partner, phone) {
+        return preferences.some(item => item.agreement_id === agreementId && item.person_id === partner.person_id && item.phone_id === phone.id);
+    }
+
     function render(payload) {
+        contactsPayload = payload;
+        agreementId = payload.agreement_id;
+        if (context?.commission_id) {
+            storePreferences(payload.preferred_contact_refs || []);
+        } else {
+            const available = new Set(payload.partners.flatMap(partner => partner.phones.map(phone => `${agreementId}:${partner.person_id}:${phone.id}`)));
+            storePreferences(preferences.filter(item => available.has(`${item.agreement_id}:${item.person_id}:${item.phone_id}`)));
+        }
         closeEditor();
         list.replaceChildren();
         for (const partner of payload.partners) {
@@ -92,13 +120,19 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             for (const phone of partner.phones) {
                 const row = document.createElement("div");
-                row.className = "border rounded p-2 mt-2";
+                const preferred = isPreferred(partner, phone);
+                row.className = `border rounded p-2 mt-2${preferred ? " border-success bg-success-subtle" : ""}`;
                 const line = document.createElement("div");
                 line.className = "d-flex justify-content-between align-items-start gap-2";
                 const value = document.createElement("span");
-                value.className = "text-break";
+                value.className = "text-break flex-grow-1";
                 value.textContent = `${phone.type_id === 3 ? "Mobil" : "Festnetz"}: ${phone.number}`;
-                line.append(value, button(`Rufnummer ${phone.number} für ${partner.name} bearbeiten`, "bi-pencil", () => edit(partner, phone, container)));
+                const favorite = button(preferred ? "Bevorzugung für diesen Auftrag aufheben" : "Für diesen Auftrag bevorzugen",
+                    preferred ? "bi-star-fill" : "bi-star", () => togglePreference(partner, phone));
+                favorite.dataset.preferredContact = "true";
+                favorite.className = `btn btn-sm p-0 flex-shrink-0 ${preferred ? "text-success" : "text-body-secondary"}`;
+                favorite.setAttribute("aria-pressed", String(preferred));
+                line.append(favorite, value, button(`Rufnummer ${phone.number} für ${partner.name} bearbeiten`, "bi-pencil", () => edit(partner, phone, container)));
                 row.appendChild(line);
                 if (phone.comment) {
                     const note = document.createElement("div");
@@ -110,6 +144,45 @@ document.addEventListener("DOMContentLoaded", () => {
                 container.appendChild(row);
             }
             list.appendChild(container);
+        }
+    }
+
+    async function togglePreference(partner, phone) {
+        if (saving || selected || refreshRequired) return;
+        const preferred = !isPreferred(partner, phone);
+        const reference = {agreement_id: agreementId, person_id: partner.person_id, phone_id: phone.id};
+        if (!context.commission_id) {
+            const values = preferences.filter(item => !(item.agreement_id === agreementId && item.person_id === partner.person_id && item.phone_id === phone.id));
+            if (preferred) values.push(reference);
+            storePreferences(values);
+            render(contactsPayload);
+            message("Die bevorzugten Kontakte werden mit diesem Auftrag gespeichert.");
+            return;
+        }
+        const current = generation;
+        saving = true;
+        updateControls();
+        message("Bevorzugter Kontakt wird gespeichert …");
+        try {
+            const response = await fetch(root.dataset.preferencesUrl, {
+                method: "POST", headers: {"Content-Type": "application/json", Accept: "application/json", "X-CSRFToken": root.dataset.csrfToken},
+                body: JSON.stringify({...reference, preferred}),
+            });
+            const payload = await response.json();
+            if (current !== generation) return;
+            if (!response.ok || !payload.saved || !Array.isArray(payload.partners)) {
+                refreshRequired = response.status !== 400 || payload.refresh_required === true;
+                throw new Error(payload.message || "Die Auswahl konnte nicht bestätigt werden. Bitte erneut laden.");
+            }
+            render(payload);
+            message("Bevorzugte Kontakte für diesen Auftrag gespeichert.");
+        } catch (error) {
+            if (current !== generation) return;
+            const uncertain = !(error instanceof Error) || ["TypeError", "SyntaxError"].includes(error.name);
+            if (uncertain) refreshRequired = true;
+            message(uncertain ? "Die Auswahl konnte nicht bestätigt werden. Bitte erneut laden." : error.message, true);
+        } finally {
+            if (current === generation) { saving = false; updateControls(); }
         }
     }
 
@@ -181,12 +254,15 @@ document.addEventListener("DOMContentLoaded", () => {
     }
 
     function select(item) {
+        if ((context?.object_id && context.object_id !== item?.object_id) || item?.object_type !== "license_agreement") storePreferences([]);
         generation += 1;
         controller?.abort();
         saving = false;
         refreshRequired = false;
         closeEditor();
         list.replaceChildren();
+        contactsPayload = null;
+        agreementId = null;
         context = item?.object_type === "license_agreement" ? {object_id: item.object_id} : null;
         root.classList.toggle("d-none", !context);
         if (context) {

@@ -51,11 +51,11 @@
             <option value="all" {% if tile.scope == 'all' %}selected{% endif %}>Alle sichtbaren Vorgänge</option>
           </select>
           <div class="mt-2" data-dashboard-users>
-            <div class="small text-muted mb-2">Benutzer auswählen; die eigene Person kann mit ausgewählt werden.</div>
+            <div class="small text-muted mb-2">Beim Wechsel ist die eigene Person vorausgewählt und kann abgewählt werden.</div>
             <div class="border rounded p-2 overflow-auto" style="max-height: 12rem">
               {% for user_id, user_name in tile.user_choices.items() %}
               <label class="form-check d-block">
-                <input class="form-check-input" type="checkbox" name="users_{{ tile.definition.key }}" value="{{ user_id }}" {% if user_id in tile.user_ids %}checked{% endif %}>
+                <input class="form-check-input" type="checkbox" name="users_{{ tile.definition.key }}" value="{{ user_id }}" {% if user_id == current_user.id %}data-dashboard-current-user{% endif %} {% if user_id in tile.user_ids %}checked{% endif %}>
                 <span class="form-check-label">{{ user_name }}</span>
               </label>
               {% endfor %}

@@ -9250,6 +9250,7 @@ def commission_detail(
         "tenant_contact.create": "Rufnummer in Wowiport ergänzt",
         "tenant_contact.update": "Rufnummer in Wowiport geändert",
         "tenant_contact.delete": "Rufnummer in Wowiport gelöscht",
+        "tenant_contact.preference": "Bevorzugte Kontaktwege geändert",
         "commission.cancel": "Auftragsstorno im Web veranlasst",
         "commission.reject": "Auftrag vom Handwerker abgelehnt",
         "commission.reject.superseded": "Verspätete Ablehnung nach Stornierung als überholt gespeichert",
@@ -13867,6 +13868,7 @@ def read_commission_form() -> dict[str, Any]:
         "reporter_agreement_id": request.form.get("reporter_agreement_id"),
         "reporter_contractor_id": request.form.get("reporter_contractor_id"),
         "other_affected": request.form.get("other_affected"),
+        "preferred_contact_refs": request.form.get("preferred_contact_refs"),
         "execution_from": request.form.get(
             "execution_from"
         ),

@@ -36,7 +36,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
         extensions.jwt = JWTManager(cls.app)
         modules = {cls.package_name: package, extensions.__name__: extensions}
         sources = ("object_directory", "commission_service", "wowiport", "location_sync", "tenant_notifications", "api")
-        real_modules = {"models", "extensions", "settings", "utils", "blacklist", "email_templates", *sources}
+        real_modules = {"models", "extensions", "settings", "utils", "blacklist", "email_templates", "preferred_contacts", "tenant_contacts", *sources}
         for source_name in sources:
             source = ast.parse((cls.root / "app" / (source_name + ".py")).read_text())
             for node in ast.walk(source):
@@ -155,6 +155,56 @@ class CommissionObjectLevelTests(unittest.TestCase):
         }, self.creator, self.models.CommissionSource.WEB)
         self.db.session.commit()
         return commission
+
+    def test_creating_an_order_validates_and_persists_only_its_own_preferred_contacts(self):
+        helpers = importlib.import_module(self.package_name + ".preferred_contacts")
+        reference = {"agreement_id": 4004, "person_id": 50, "phone_id": 1}
+        payload = {"agreement_id": 4004, "partners": [{"person_id": 50, "phones": [{"id": 1}]}]}
+        with patch.object(helpers, "TenantContactService") as service:
+            service.return_value.contacts.return_value = payload
+            order = self.create_order("license_agreement", self.agreement.id, preferred_contact_refs=[reference])
+            self.db.session.expire(order)
+            self.assertEqual(order.preferred_contact_refs, [reference])
+            other = self.create_order("license_agreement", self.agreement.id)
+            self.assertEqual(other.preferred_contact_refs, [])
+            with self.assertRaises(ValueError):
+                self.create_order("building", self.building.id, preferred_contact_refs=[reference])
+            service.return_value.contacts.return_value = {"agreement_id": 4004, "partners": []}
+            with self.assertRaises(helpers.TenantContactConflict):
+                self.create_order("license_agreement", self.agreement.id, preferred_contact_refs=[reference])
+
+    def test_mobile_contacts_project_preferences_for_old_and_new_apps_and_support_local_orders(self):
+        order = self.create_order("license_agreement", self.agreement.id)
+        order.preferred_contact_refs = [{"agreement_id": 4004, "person_id": 50, "phone_id": 1}]
+        self.db.session.commit()
+        service = Mock()
+        service.get_agreement_contact_items.return_value = [{"person_id": 50, "license_agreement_id": 4004,
+            "phone_id": 1, "phone": "0123 456", "role": "Mieter", "additional_numbers": [],
+            "phones": [{"id": 1, "type_id": 1, "number": "0123 456"}]}]
+        with patch.object(self.api, "current_api_user", return_value=self.creator), patch.object(self.api, "viewable_commission", return_value=order), patch.object(self.api, "WowiportService", return_value=service):
+            with self.app.test_request_context("?contact_format=2"):
+                modern = self.api.commission_contacts.__wrapped__(order.id)[0].json["contact_items"][0]
+            with self.app.test_request_context():
+                legacy = self.api.commission_contacts.__wrapped__(order.id)[0].json["contact_items"][0]
+        self.assertTrue(modern["phones"][0]["is_preferred"])
+        self.assertEqual(modern["role"], "Mieter")
+        self.assertIn("bevorzugt", legacy["role"])
+        self.assertEqual(legacy["phone"], "0123 456")
+        service.get_agreement_contact_items.assert_called_with(4004)
+        service.get_commission_contact_items.assert_not_called()
+
+    def test_structured_phone_items_preserve_ids_and_filter_expired_and_unknown_address_bindings(self):
+        tenant = self.contact_tenant(50)
+        tenant.person.addresses = [types.SimpleNamespace(id_=10, valid_to="2000-01-01"), types.SimpleNamespace(id_=11)]
+        def phone(identity, address_id=None):
+            return types.SimpleNamespace(id_=identity, content="0123", explanation="Hinweis", related_address_id=address_id,
+                                         communication_type=types.SimpleNamespace(id_=1))
+        tenant.person.communications = [phone(1), phone(2), phone(3, 10), phone(4, 11), phone(5, 999)]
+        tenant.person.first_landline_phone_communication = phone(3, 10)
+        item = self.gateway._build_contact_item(tenant)
+        self.assertEqual([entry["id"] for entry in item["phones"]], [1, 2, 4])
+        self.assertEqual(item["phone_id"], 1)
+        self.assertTrue(all(entry["comment"] == "Hinweis" and not entry["is_preferred"] for entry in item["phones"]))
 
     def test_economic_search_exposes_the_first_address_without_changing_the_order_scope(self):
         choice = self.directory.get_commission_object_choice("economic_unit", self.economic.id)

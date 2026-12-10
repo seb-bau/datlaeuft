@@ -1211,15 +1211,20 @@ def commission_contacts(commission_id: int) -> Any:
     commission = viewable_commission(commission_id, user)
 
     object_contacts = commission.object_type in {"use_unit", "building"}
-    if commission.object_type == "economic_unit" or (commission.erp_id is None and not object_contacts):
+    if commission.object_type == "economic_unit" or (commission.erp_id is None and not object_contacts and not commission.license_agreement_id):
         return jsonify({"contact_items": []}), 200
 
     try:
         service = WowiportService()
         if object_contacts:
             contact_items = service.get_object_contact_items(commission)
-        else:
+        elif commission.erp_id is not None:
             contact_items = service.get_commission_contact_items(commission.erp_id)
+        else:
+            contact_items = service.get_agreement_contact_items(commission.license_agreement_id)
+        if commission.preferred_contact_refs or request.args.get("contact_format") == "2":
+            from .preferred_contacts import mobile_preferred_contacts
+            contact_items = mobile_preferred_contacts(commission, contact_items, modern=request.args.get("contact_format") == "2")
     except Exception:
         current_app.logger.exception(
             "commission_contacts_failed commission_id=%s erp_id=%s",

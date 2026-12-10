@@ -68,7 +68,7 @@ class TenantContactService:
         if agreement is None:
             raise TenantContactConflict("Der Mietvertrag ist in Wowiport nicht mehr verfügbar. Bitte erneut laden.")
         restriction = agreement.get("RestrictionOfUse") or {}
-        result = {"partners": [], "incomplete": False}
+        result = {"agreement_id": agreement_id, "partners": [], "incomplete": False}
         if (restriction.get("IsVacancy") or not valid_on(agreement, "StartContract", "EndOfContract", today)):
             return result, {}
 

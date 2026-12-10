@@ -8,10 +8,13 @@ from flask import Blueprint, abort, current_app, jsonify, request
 from flask_login import current_user
 
 from .audit import audit
-from .auth import commission_planning_required
+from .auth import commission_planning_required, foreman_required
 from .extensions import db
 from .models import Commission, WowiLicenseAgreement
 from .tenant_contacts import TenantContactConflict, TenantContactService, positive_id
+from .preferred_contacts import (
+    active_contact_references, contact_identity, mark_preferred_contacts, normalize_preferred_contacts,
+)
 
 
 tenant_contacts_bp = Blueprint("tenant_contacts", __name__)
@@ -52,7 +55,8 @@ def tenant_contacts():
     try:
         service = TenantContactService()
         if request.method == "GET":
-            response = jsonify(service.contacts(agreement_id))
+            preferences = db.session.get(Commission, commission_id).preferred_contact_refs if commission_id else []
+            response = jsonify(mark_preferred_contacts(service.contacts(agreement_id), preferences))
             response.headers["Cache-Control"] = "no-store, private"
             return response
         metadata = service.change(agreement_id, request.method, data, current_user.display_name)
@@ -80,3 +84,44 @@ def tenant_contacts():
         current_app.logger.exception("tenant_contact_audit_failed action=%s agreement_id=%s", action, agreement_id)
         return jsonify(saved=True, message="Die Rufnummer wurde in Wowiport gespeichert. Das zusätzliche Datenbankprotokoll konnte nicht gespeichert werden.")
     return jsonify(saved=True), 201 if request.method == "POST" else 200
+
+
+@tenant_contacts_bp.post("/admin/commissions/<int:commission_id>/preferred-contacts")
+@foreman_required
+def preferred_contacts(commission_id):
+    commission = db.get_or_404(Commission, commission_id)
+    if commission.object_type != "license_agreement" or not commission.license_agreement_id:
+        return jsonify(message="Diesem Auftrag ist kein eindeutiger Mietvertrag zugeordnet."), 400
+    data = request.get_json(silent=True)
+    if not isinstance(data, dict) or type(data.get("preferred")) is not bool:
+        return jsonify(message="Die Auswahl des bevorzugten Kontakts ist ungültig."), 400
+    try:
+        target = normalize_preferred_contacts([data])[0]
+        payload = TenantContactService().contacts(commission.license_agreement_id)
+        available = active_contact_references(payload)
+        if contact_identity(target) not in available:
+            raise TenantContactConflict("Die Rufnummer ist für diesen Auftrag nicht mehr verfügbar. Bitte erneut laden.")
+        commission = Commission.query.filter_by(id=commission_id).populate_existing().with_for_update().one()
+        if commission.license_agreement_id != payload["agreement_id"] or commission.object_type != "license_agreement":
+            raise TenantContactConflict("Der Mietvertrag des Auftrags wurde geändert. Bitte erneut laden.")
+        previous = normalize_preferred_contacts(commission.preferred_contact_refs)
+        selected = {contact_identity(item) for item in previous} & available
+        if data["preferred"]:
+            selected.add(contact_identity(target))
+        else:
+            selected.discard(contact_identity(target))
+        references = [dict(zip(("agreement_id", "person_id", "phone_id"), identity)) for identity in sorted(selected)]
+        commission.preferred_contact_refs = references
+        audit("tenant_contact.preference", "commission", commission.id, {"before": previous, "after": references})
+        db.session.commit()
+        return jsonify(saved=True, **mark_preferred_contacts(payload, references))
+    except TenantContactConflict as exc:
+        db.session.rollback()
+        return jsonify(message=str(exc), refresh_required=True), 409
+    except ValueError as exc:
+        db.session.rollback()
+        return jsonify(message=str(exc)), 400
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("preferred_contact_failed commission_id=%s", commission_id)
+        return jsonify(message="Die Kontaktauswahl konnte nicht gespeichert werden. Bitte erneut laden.", refresh_required=True), 502

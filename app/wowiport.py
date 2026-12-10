@@ -200,6 +200,18 @@ def _get_comm_items_of_type(
     return items
 
 
+def _contact_communication_valid(person, communication) -> bool:
+    address_id = _attr(communication, "related_address_id")
+    if address_id is None:
+        return True
+    address_id = _as_int(address_id)
+    if address_id is None or address_id <= 0:
+        return False
+    address = next((item for item in _attr(person, "addresses") or []
+                    if _as_int(_attr(item, "id_")) == address_id), None)
+    return address is not None and contractor_valid_on(address, datetime.now(ZoneInfo("Europe/Berlin")).date())
+
+
 def _build_contact_item(contractor: Contractor) -> dict[str, Any] | None:
     person = _attr(contractor, "person")
     if person is None:
@@ -233,14 +245,17 @@ def _build_contact_item(contractor: Contractor) -> dict[str, Any] | None:
         fallback_items=_get_comm_items_of_type([5], communications),
     )
 
+    phone_communications = [item for item in _get_comm_items_of_type([1, 3], communications)
+                            if _contact_communication_valid(person, item)]
+    preferred_phone = _attr(person, "first_landline_phone_communication")
+    preferred_mobile = _attr(person, "first_mobile_phone_communication")
     phone_entry = _first_communication(
-        preferred=_attr(person, "first_landline_phone_communication"),
-        fallback_items=_get_comm_items_of_type([1], communications),
+        preferred=preferred_phone if preferred_phone is not None and _contact_communication_valid(person, preferred_phone) else None,
+        fallback_items=_get_comm_items_of_type([1], phone_communications),
     )
-
     mobile_entry = _first_communication(
-        preferred=_attr(person, "first_mobile_phone_communication"),
-        fallback_items=_get_comm_items_of_type([3], communications),
+        preferred=preferred_mobile if preferred_mobile is not None and _contact_communication_valid(person, preferred_mobile) else None,
+        fallback_items=_get_comm_items_of_type([3], phone_communications),
     )
 
     phone = _attr(phone_entry, "content")
@@ -248,12 +263,20 @@ def _build_contact_item(contractor: Contractor) -> dict[str, Any] | None:
 
     additional_numbers = []
 
-    for communication in _get_comm_items_of_type([1, 3], communications):
+    for communication in phone_communications:
         content = _attr(communication, "content")
         if content and content not in {phone, mobile}:
             additional_numbers.append(content)
 
     contractor_type = _attr(contractor, "contractor_type")
+    phones = {}
+    candidates = [(item, _as_int(_attr(_attr(item, "communication_type"), "id_"))) for item in phone_communications]
+    candidates.extend(((phone_entry, 1), (mobile_entry, 3)))
+    for entry, type_id in candidates:
+        identity = _as_int(_attr(entry, "id_"))
+        if identity is not None and _attr(entry, "content"):
+            phones.setdefault(identity, {"id": identity, "type_id": type_id, "number": str(_attr(entry, "content")),
+                                         "comment": _prepare_comment_for_display(_attr(entry, "explanation")), "is_preferred": False})
 
     return {
         "person_id": _attr(person, "id_"),
@@ -271,6 +294,7 @@ def _build_contact_item(contractor: Contractor) -> dict[str, Any] | None:
         "mobile_comment": _prepare_comment_for_display(_attr(mobile_entry, "explanation")),
         "birth_date": birth_date,
         "additional_numbers": additional_numbers,
+        "phones": list(phones.values()),
     }
 
 
@@ -2537,6 +2561,21 @@ class WowiportService:
                 contact_items.append(contact_item)
 
         return contact_items
+
+    def get_agreement_contact_items(self, agreement_id: int) -> list[dict[str, Any]]:
+        agreement = self._get_license_agreement(agreement_id, None)
+        if agreement is None or _as_int(_attr(agreement, "id_")) != agreement_id or _is_vacancy(agreement):
+            return []
+        today = datetime.now(ZoneInfo("Europe/Berlin")).date()
+        start = _contact_date(_attr(agreement, "start_contract"))
+        end = _contact_date(_attr(agreement, "end_of_contract"))
+        if start is not None and start > today or end is not None and end < today:
+            return []
+        return [{**item, "license_agreement_id": agreement_id,
+                 "contract_start": start.isoformat() if start else None,
+                 "contract_end": end.isoformat() if end else None, "is_future_contract": False}
+                for contractor in self._get_contractors_from_license_agreement(agreement, agreement_id)
+                if (item := _build_contact_item(contractor)) is not None]
 
     def get_object_contact_items(self, commission: Commission, *, on_date: date | None = None) -> list[dict[str, Any]]:
         if commission.object_type == "use_unit":
