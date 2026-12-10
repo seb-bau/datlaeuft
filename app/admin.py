@@ -372,19 +372,8 @@ def root() -> Any:
 
 
 def commission_review_query():
-    query = Commission.query.filter(
-        Commission.deleted_at.is_(None),
-        Commission.local_status != CommissionLocalStatus.CANCELED.value,
-        Commission.review_resolved_at.is_(None),
-        or_(Commission.local_status.in_([
-            CommissionLocalStatus.COMPLETION_REVIEW.value,
-            CommissionLocalStatus.TENANT_CHARGE_REVIEW.value,
-        ]), overdue_commission_filter(), Commission.approval_state == "pending"),
-    )
-
-    if not current_user.can_review_work:
-        return query.filter(Commission.id.is_(None))
-    return query
+    from .dashboard import commission_review_query as query
+    return query()
 
 
 def safe_next_url(
@@ -407,115 +396,22 @@ def safe_next_url(
 @admin_bp.get("/admin")
 @login_required
 def dashboard() -> Any:
-    my_invoice_count = 0
-    if current_user.is_admin or current_user.can_manage_invoices:
-        my_invoice_count = Invoice.query.filter(
-            Invoice.responsible_user_id == current_user.id,
-            Invoice.status.in_((InvoiceStatus.DRAFT.value, InvoiceStatus.FINALIZED.value)),
-            Invoice.completed_at.is_(None),
-        ).count()
-    my_open_ticket_count = 0
-    if current_user.is_admin or current_user.is_foreman:
-        my_open_ticket_count = open_tickets_query(TicketMirror.query).filter(
-            TicketMirror.assigned_user_erp_id.in_(ticket_owner_erp_ids(current_user))
-        ).count()
+    from .dashboard import dashboard_context
+    return render_template("admin/dashboard.html", **dashboard_context())
 
-    open_count = Commission.query.filter(
-        Commission.deleted_at.is_(None),
-        Commission.review_resolved_at.is_(None),
-        Commission.local_status.notin_([
-            CommissionLocalStatus.DONE.value, CommissionLocalStatus.CANCELED.value, CommissionLocalStatus.DELETED.value,
-        ]),
-    ).count()
 
-    review_count = TimeEntry.query.filter_by(
-        review_status=TimeReviewStatus.NEEDS_REVIEW.value
-    ).count()
-
-    material_review_count = InventoryMovement.query.filter_by(
-        review_status=TimeReviewStatus.NEEDS_REVIEW.value
-    ).count()
-
-    low_stock_count = InventoryItem.query.filter(
-        InventoryItem.reorder_level > 0,
-        InventoryItem.stock_quantity
-        < InventoryItem.reorder_level
-    ).count()
-
-    commission_reviews = commission_review_query()
-
-    completion_review_count = commission_reviews.filter(
-        Commission.rejected_at.is_(None),
-        Commission.local_status
-        == CommissionLocalStatus.COMPLETION_REVIEW.value
-    ).count()
-    rejected_review_count = commission_reviews.filter(Commission.rejected_at.is_not(None)).count()
-
-    tenant_charge_review_count = commission_reviews.filter(
-        Commission.local_status
-        == CommissionLocalStatus.TENANT_CHARGE_REVIEW.value
-    ).count()
-    overdue_review_count = commission_reviews.filter(overdue_commission_filter()).count()
-    approval_review_count = commission_reviews.filter(Commission.approval_state == "pending").count()
-
-    sync_problem_count = 0
-
-    if current_user.is_admin:
-        failed_outbox_count = (
-            ErpOutboxOperation.query
-            .filter(
-                ErpOutboxOperation.state
-                == ErpOutboxState.FAILED.value
-            )
-            .count()
-        )
-
-        failed_webhook_count = (
-            WebhookEvent.query
-            .filter(
-                WebhookEvent.processed.is_(False),
-                WebhookEvent.attempt_count > 0,
-            )
-            .count()
-        )
-
-        commission_sync_error_count = (
-            Commission.query
-            .filter(
-                or_(
-                    Commission.erp_sync_state
-                    == CommissionSyncState.FAILED.value,
-                    Commission.media_sync_error.isnot(None),
-                    Commission.document_sync_error.isnot(None),
-                )
-            )
-            .count()
-        )
-
-        sync_problem_count = (
-            failed_outbox_count
-            + failed_webhook_count
-            + commission_sync_error_count
-            + CommissionTenantNotification.query.filter_by(
-                state="failed"
-            ).count()
-        )
-
-    return render_template(
-        "admin/dashboard.html",
-        my_invoice_count=my_invoice_count,
-        my_open_ticket_count=my_open_ticket_count,
-        open_count=open_count,
-        rejected_review_count=rejected_review_count,
-        review_count=review_count,
-        material_review_count=material_review_count,
-        low_stock_count=low_stock_count,
-        completion_review_count=completion_review_count,
-        tenant_charge_review_count=tenant_charge_review_count,
-        overdue_review_count=overdue_review_count,
-        approval_review_count=approval_review_count,
-        sync_problem_count=sync_problem_count,
-    )
+@admin_bp.post("/admin/dashboard/preferences")
+@login_required
+def dashboard_preferences():
+    from .dashboard import save_dashboard_preferences
+    try:
+        save_dashboard_preferences(request.form)
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+        return redirect(url_for("admin.dashboard", configure=1))
+    flash("Dashboard-Einstellungen gespeichert.", "success")
+    return redirect(url_for("admin.dashboard"))
 
 
 TENANT_SYNC_FILTERS = {
@@ -4365,69 +4261,8 @@ def ticket_owner_sort_key(name: str) -> tuple[str, str]:
 
 
 def ticket_owner_erp_ids(user: User) -> set[int]:
-    person_ids = {
-        mapping.jurisdiction_person_erp_id
-        for mapping in user.jurisdiction_person_mappings
-        if mapping.active
-    }
-
-    if user.person_erp_id is not None:
-        manual_mapping = (
-            UserJurisdictionPersonMapping.query
-            .filter_by(
-                jurisdiction_person_erp_id=user.person_erp_id,
-                active=True,
-            )
-            .one_or_none()
-        )
-        if manual_mapping is None or manual_mapping.user_id == user.id:
-            person_ids.add(user.person_erp_id)
-
-    if not person_ids:
-        return set()
-
-    jurisdiction_ids = db.session.execute(
-        select(
-            WowiEconomicUnitJurisdiction.responsible_user_erp_id
-        )
-        .join(
-            WowiEconomicUnit,
-            WowiEconomicUnit.id
-            == WowiEconomicUnitJurisdiction.economic_unit_id,
-        )
-        .where(
-            WowiEconomicUnit.active.is_(True),
-            WowiEconomicUnit.universal_responsibility.is_(False),
-            WowiEconomicUnitJurisdiction.active.is_(True),
-            WowiEconomicUnitJurisdiction.responsible_person_erp_id.in_(
-                person_ids
-            ),
-        )
-    ).scalars().all()
-
-    universal_ids = db.session.execute(
-        select(WowiEconomicUnit.universal_responsible_user_erp_id)
-        .where(
-            WowiEconomicUnit.active.is_(True),
-            WowiEconomicUnit.universal_responsibility.is_(True),
-            WowiEconomicUnit.universal_responsible_person_erp_id.in_(
-                person_ids
-            ),
-        )
-    ).scalars().all()
-
-    directory_ids = db.session.execute(
-        select(WowiResponsibleOfficial.user_erp_id).where(
-            WowiResponsibleOfficial.active.is_(True),
-            WowiResponsibleOfficial.person_erp_id.in_(person_ids),
-        )
-    ).scalars().all()
-
-    return {
-        user_id
-        for user_id in (*jurisdiction_ids, *universal_ids, *directory_ids)
-        if user_id is not None
-    }
+    from .dashboard import ticket_owner_erp_ids as owner_ids
+    return owner_ids(user)
 
 
 def ticket_filter_options(query: Any) -> dict[str, dict[str, str]]:
@@ -4514,7 +4349,7 @@ def ticket_filter_options(query: Any) -> dict[str, dict[str, str]]:
 def tickets() -> Any:
     from .list_preferences import list_filter_args, save_list_filters
 
-    filter_args = list_filter_args("tickets", ("owner", "state", "priority", "department", "ai_state", "q"))
+    filter_args = list_filter_args("tickets", ("owner", "state", "priority", "department", "ai_state", "q", "scope_user", "scope_present"))
     search_text = filter_args.get(
         "q",
         "",
@@ -4540,6 +4375,11 @@ def tickets() -> Any:
         )
     )
 
+    from .dashboard import apply_user_scope, parse_user_selection, scope_context
+    scope_selection = parse_user_selection(
+        filter_args.getlist("scope_user") if "scope_user" in filter_args or "scope_present" in filter_args else None
+    )
+    query = apply_user_scope(query, "ticket", scope_selection)
     filter_options = ticket_filter_options(query)
     defaults = {
         "owner": "mine",
@@ -4562,6 +4402,8 @@ def tickets() -> Any:
         for value in filter_args.getlist("owner")
         if value.strip() in filter_options["owner"]
     )) or ["mine"]
+    if scope_selection != ["all"]:
+        selected_owners = ["all"]
     if "all" in selected_owners:
         selected_owners = ["all"]
     selected_owner = selected_owners[0] if len(selected_owners) == 1 else "multiple"
@@ -4634,6 +4476,9 @@ def tickets() -> Any:
     if pagination.page > max(pagination.pages, 1):
         pagination = ordered_query.paginate(page=max(pagination.pages, 1), per_page=50, error_out=False)
     pagination_filters = {**selected_filters, "owner": selected_owners, "q": search_text}
+    pagination_filters.update(scope_user=scope_selection, scope_present=1)
+    if request.args.get("dashboard"):
+        pagination_filters["dashboard"] = request.args["dashboard"]
     save_list_filters("tickets", pagination_filters)
     ticket_list_url = url_for("admin.tickets", page=pagination.page, **pagination_filters)
 
@@ -4659,6 +4504,7 @@ def tickets() -> Any:
     ).order_by(WorkflowNotification.id).all() if pagination.items else []
     return render_template(
         "admin/tickets.html",
+        **scope_context("ticket", scope_selection),
         ticket_reply_notifications={item.ticket_id: item for item in reply_notifications},
         ticket_object_details=ticket_list_object_details(pagination.items),
         pagination=pagination,
@@ -7350,30 +7196,26 @@ def invoices() -> Any:
         "active": "Offene Rechnungen", "draft": "Entwurf", "finalized": "Rechnung erstellt",
         "sent": "Versendet", "canceled": "Storniert",
     }
-    filter_args = list_filter_args("invoices", ("creator", "responsible", "status"))
+    filter_args = list_filter_args("invoices", ("creator", "responsible", "responsible_present", "status"))
     creator_filter = filter_args.get("creator", "all").strip()
-    responsible_filter = filter_args.get("responsible", "mine").strip()
+    from .dashboard import active_invoices_query, apply_user_scope, parse_user_selection, scope_context
+    selected_responsibles = parse_user_selection(filter_args.getlist("responsible") if "responsible" in filter_args or "responsible_present" in filter_args else None, "mine")
+    responsible_filter = selected_responsibles[0] if len(selected_responsibles) == 1 else "multiple"
     status_filter = filter_args.get("status", "active").strip()
     if creator_filter not in {"all", "mine"} and not (creator_filter.isdecimal() and len(creator_filter) <= 18):
         creator_filter = "all"
-    if responsible_filter not in {"all", "mine"} and not (responsible_filter.isdecimal() and len(responsible_filter) <= 18):
-        responsible_filter = "mine"
     if status_filter not in {"all", *status_labels}:
         status_filter = "active"
-    save_list_filters("invoices", {"creator": creator_filter, "responsible": responsible_filter, "status": status_filter})
+    save_list_filters("invoices", {"creator": creator_filter, "responsible": selected_responsibles, "responsible_present": "1", "status": status_filter})
     query = Invoice.query.options(
         selectinload(Invoice.created_by), selectinload(Invoice.responsible_user),
         selectinload(Invoice.commission_links),
     )
     if creator_filter != "all":
         query = query.filter(Invoice.created_by_user_id == (current_user.id if creator_filter == "mine" else int(creator_filter)))
-    if responsible_filter != "all":
-        query = query.filter(Invoice.responsible_user_id == (current_user.id if responsible_filter == "mine" else int(responsible_filter)))
+    query = apply_user_scope(query, "invoice", selected_responsibles)
     if status_filter == "active":
-        query = query.filter(
-            Invoice.status.in_((InvoiceStatus.DRAFT.value, InvoiceStatus.FINALIZED.value)),
-            Invoice.completed_at.is_(None),
-        )
+        query = active_invoices_query(query)
     elif status_filter in {"finalized", "sent"}:
         query = query.filter(
             Invoice.status == InvoiceStatus.FINALIZED.value,
@@ -7387,6 +7229,7 @@ def invoices() -> Any:
         "admin/invoices.html", table_state=saved_list_preferences("invoices").get("table"), table_version=saved_list_preferences("invoices").get("table_version", ""), items=query.order_by(Invoice.created_at.desc(), Invoice.id.desc()).all(),
         status_labels=status_labels, creator_filter=creator_filter, responsible_filter=responsible_filter,
         status_filter=status_filter, creator_choices=creator_choices, responsible_choices=responsible_choices,
+        responsible_scope=scope_context("invoice", selected_responsibles),
     )
 
 
@@ -9047,6 +8890,8 @@ def commission_craftsman_labels(items, external_craftsmen):
 @admin_bp.get("/admin/commissions")
 @foreman_required
 def commissions() -> Any:
+    from .dashboard import apply_user_scope, request_user_selection, scope_context
+    scope_selection = request_user_selection()
     local_status_labels = {
         "recorded": "Erfasst",
         "waiting_for_approval": "Wartet auf Freigabe",
@@ -9109,6 +8954,7 @@ def commissions() -> Any:
         selectinload(Commission.created_by),
     )
 
+    query = apply_user_scope(query, "official", scope_selection)
     creator_choices = User.query.join(Commission, Commission.created_by_user_id == User.id).distinct().order_by(User.display_name, User.id).all()
     if creator_filter != "all":
         query = query.filter(Commission.created_by_user_id == (current_user.id if creator_filter == "mine" else int(creator_filter)))
@@ -9234,6 +9080,7 @@ def commissions() -> Any:
 
     return render_template(
         "admin/commissions.html",
+        **scope_context("official", scope_selection),
         format_execution_datetime=format_local_datetime,
         items=items,
         creator_filter=creator_filter,
@@ -9573,19 +9420,12 @@ def commission_reviews() -> Any:
             conditions.append(Commission.created_by_user_id.is_(None))
         query = query.filter(or_(*conditions))
 
-    if selected_status == "rejected":
-        query = query.filter(Commission.rejected_at.is_not(None))
-    elif selected_status == "overdue":
-        query = query.filter(overdue_commission_filter())
-    elif selected_status in status_labels:
-        query = query.filter(
-            Commission.local_status
-            == selected_status
-        )
-        if selected_status == CommissionLocalStatus.COMPLETION_REVIEW.value:
-            query = query.filter(Commission.rejected_at.is_(None))
-    else:
+    from .dashboard import apply_user_scope, filter_review_status, request_user_selection, scope_context
+    if selected_status not in status_labels:
         selected_status = ""
+    scope_kind = "approver" if selected_status == "waiting_for_approval" else "official"
+    scope_selection = request_user_selection()
+    query = apply_user_scope(filter_review_status(query, selected_status), scope_kind, scope_selection)
 
     items = query.order_by(
         (Commission.approval_state == "pending").desc(),
@@ -9595,6 +9435,7 @@ def commission_reviews() -> Any:
 
     return render_template(
         "admin/commission_reviews.html",
+        **scope_context(scope_kind, scope_selection),
         format_execution_datetime=format_local_datetime,
         items=items,
         selected_status=selected_status,
@@ -9603,7 +9444,8 @@ def commission_reviews() -> Any:
         selected_creators=selected_creators,
         selected_creator_label=(creator_options[selected_creators[0]]
                                 if len(selected_creators) == 1 else f"{len(selected_creators)} ausgewählt"),
-        review_list_url=url_for("admin.commission_reviews", status=selected_status, owner=selected_creators),
+        review_list_url=url_for("admin.commission_reviews", status=selected_status, owner=selected_creators,
+                                scope_user=scope_selection, scope_present=1, **({"dashboard": request.args["dashboard"]} if request.args.get("dashboard") else {})),
         can_handle_commission_review=can_handle_commission_review,
         tenant_charge_type_ids=Commission.tenant_charge_type_ids(),
     )
@@ -11429,6 +11271,12 @@ def time_template_edit(item_id: int) -> Any:
 @admin_bp.get("/admin/performance-reviews")
 @office_review_required
 def performance_reviews() -> Any:
+    from .dashboard import apply_user_scope, pending_booking_ids, request_user_selection, scope_context, selected_user_ids
+    scope_selection = request_user_selection()
+    scope_ids = selected_user_ids(scope_selection)
+    booking_kind = request.args.get("booking_kind", "all")
+    if booking_kind not in {"all", "time", "material"}:
+        abort(400)
     address_filter = request.args.get("address", "").strip()[:500]
     address_sort = request.args.get("address_sort", "").strip()
     status_filter = request.args.get(
@@ -11449,6 +11297,21 @@ def performance_reviews() -> Any:
         )
         .order_by(TimeEntry.service_date.desc(), TimeEntry.id.desc())
     )
+
+    inspection_times = apply_user_scope(inspection_times, "time", scope_selection)
+    if booking_kind == "material":
+        inspection_times = inspection_times.where(TimeEntry.id.is_(None))
+    if booking_kind != "all" and status_filter == "needs_review":
+        pending_ids = pending_booking_ids(booking_kind, scope_selection, rows)
+        collection = "entries" if booking_kind == "time" else "movements"
+        rows = [row for row in rows if any(item.id in pending_ids for item in row[collection])]
+        inspection_times = inspection_times.where(TimeEntry.id.in_(pending_ids)) if booking_kind == "time" else inspection_times
+    elif scope_ids is not None or booking_kind != "all":
+        rows = [row for row in rows if any(
+            scope_ids is None or item.user_id in scope_ids
+            for name in (("entries",) if booking_kind == "time" else ("movements",) if booking_kind == "material" else ("entries", "movements"))
+            for item in row[name]
+        )]
 
     if address_filter:
         rows = [row for row in rows if address_filter.casefold() in (row["commission"].apartment_address or "").casefold()]
@@ -11534,6 +11397,8 @@ def performance_reviews() -> Any:
 
     return render_template(
         "admin/performance_reviews.html",
+        **scope_context("booking", scope_selection),
+        booking_kind=booking_kind,
         rows=rows,
         inspection_times=db.paginate(
             inspection_times,
@@ -11598,6 +11463,9 @@ def performance_review_decision(
             q=request.form.get("q", ""),
             address=request.form.get("address", ""),
             address_sort=request.form.get("address_sort", ""),
+            booking_kind=request.form.get("booking_kind", "all"),
+            scope_user=request.form.getlist("scope_user") if "scope_present" in request.form else ["all"], scope_present=1,
+            dashboard=request.form.get("dashboard", ""),
         )
     )
 

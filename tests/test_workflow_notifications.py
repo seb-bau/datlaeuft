@@ -42,7 +42,7 @@ class WorkflowNotificationTests(unittest.TestCase):
             "models", "extensions", "settings", "utils", "blacklist", "email_templates", "email_layout",
             "mail_service", "workflow_notifications", "commission_links", "push_preferences", "ticket_replies",
             "tenant_notifications", "tenant_sms_notifications", "sms_service", "completion_notifications",
-            "push_service", "external_craftsman_service", "admin", "api",
+            "push_service", "external_craftsman_service", "admin", "api", "dashboard",
         }
         for source_name in real_modules - {"extensions"}:
             source = ast.parse((cls.root / "app" / (source_name + ".py")).read_text())

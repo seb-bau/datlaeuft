@@ -76,8 +76,12 @@
 </div>
 
 <form id="ticketFilters" method="get" action="{{ url_for('admin.tickets') }}" data-state-key="ticket-filters-{{ current_user.id }}" data-server-state="true" data-current-url="{{ ticket_list_url }}" class="d-flex flex-wrap align-items-center gap-1 mb-3">
+  {% include "admin/_user_scope_filter.html" %}
   {% for filter_key, filter_label, filter_value, filter_choices in ticket_filters %}
   {% if filter_key == "owner" %}
+  {% if selected_scope_users != ['all'] %}
+  <input type="hidden" name="owner" value="all">
+  {% else %}
   <details id="ticketOwnerFilter" class="ticket-owner-filter">
     <summary class="form-select form-select-sm" aria-label="Tickets nach Sachbearbeitern filtern">
       {{ selected_owner_label }}
@@ -100,6 +104,7 @@
       </fieldset>
     </div>
   </details>
+  {% endif %}
   {% else %}
   <select
     class="form-select form-select-sm"
@@ -125,9 +130,7 @@
     placeholder="Ticket, Betreff oder Inhalt"
     aria-label="Tickets durchsuchen"
   >
-  <noscript>
-    <button class="btn btn-sm btn-outline-primary" type="submit">Suchen</button>
-  </noscript>
+  <button class="btn btn-sm btn-outline-primary" type="submit">Filtern</button>
   <a id="ticketFilterReset" class="btn btn-sm btn-outline-secondary" href="{{ url_for('admin.tickets', reset=1) }}">
     Filter zurücksetzen
   </a>

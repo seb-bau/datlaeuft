@@ -482,34 +482,35 @@ def review_row(
     }
 
 
-def performance_review_rows() -> list[dict]:
-    commission_ids = {
-        value
-        for value, in (
-            db.session.query(
-                TimeEntry.commission_id
+def performance_review_rows(commission_ids: set[int] | None = None) -> list[dict]:
+    if commission_ids is None:
+        commission_ids = {
+            value
+            for value, in (
+                db.session.query(
+                    TimeEntry.commission_id
+                )
+                .filter(
+                    TimeEntry.commission_id.isnot(None)
+                )
+                .distinct()
+                .all()
             )
-            .filter(
-                TimeEntry.commission_id.isnot(None)
+        }
+        commission_ids.update(
+            value
+            for value, in (
+                db.session.query(
+                    InventoryMovement.commission_id
+                )
+                .filter(
+                    InventoryMovement
+                    .commission_id.isnot(None)
+                )
+                .distinct()
+                .all()
             )
-            .distinct()
-            .all()
         )
-    }
-    commission_ids.update(
-        value
-        for value, in (
-            db.session.query(
-                InventoryMovement.commission_id
-            )
-            .filter(
-                InventoryMovement
-                .commission_id.isnot(None)
-            )
-            .distinct()
-            .all()
-        )
-    )
 
     if not commission_ids:
         return []

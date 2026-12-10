@@ -407,7 +407,7 @@ class InvoiceWorkflowTests(unittest.TestCase):
         foreign = self.draft("invoice")
         foreign.responsible_user = self.reviewer
         self.db.session.commit()
-        with patch.object(self.admin, "render_template", side_effect=lambda template, **values: str(values["my_invoice_count"])):
+        with patch.object(self.admin, "render_template", side_effect=lambda template, **values: str(values["my_invoice_count"])) as render:
             response = self.client.get("/admin")
         self.assertEqual(response.data, b"1")
         name = b"Abgeschlossene Beispielrechnung"
@@ -416,10 +416,9 @@ class InvoiceWorkflowTests(unittest.TestCase):
         sent_list = self.client.get("/admin/invoices?status=sent").data
         self.assertIn(name, sent_list)
         self.assertNotIn(b"<th>d.velop</th>", sent_list)
-        with self.app.test_request_context():
-            html = render_template("admin/dashboard.html", my_invoice_count=1)
-        self.assertIn("responsible=mine", html)
-        self.assertIn("status=active", html)
+        tile = next(item for item in render.call_args.kwargs["dashboard_tiles"] if item["definition"].key == "invoices")
+        self.assertIn("responsible=mine", tile["url"])
+        self.assertIn("status=active", tile["url"])
 
     def test_standard_letter_step_saves_the_edited_cover_letter_and_continues_to_dispatch(self):
         invoice = self.rendered_invoice()

@@ -1,0 +1,21 @@
+{% macro user_selection(name, label, options, selected, summary) %}
+<div class="user-selection">
+  <div class="form-label small">{{ label }}</div>
+  <details class="position-relative" data-user-selection>
+    <summary class="form-select form-select-sm" aria-label="{{ label }} filtern">{{ summary }}</summary>
+    <div class="card shadow p-3 position-absolute overflow-auto" style="z-index: 20; min-width: 16rem; max-height: 18rem">
+      {% for value, text in options.items() %}
+      <label class="form-check d-block mb-2 text-nowrap">
+        <input class="form-check-input" type="checkbox" name="{{ name }}" value="{{ value }}" {% if value in selected %}checked{% endif %}>
+        <span class="form-check-label">{{ text }}</span>
+      </label>
+      {% endfor %}
+    </div>
+  </details>
+</div>
+{% endmacro %}
+{% if scope_options is defined %}
+<input type="hidden" name="scope_present" value="1">
+{{ user_selection('scope_user', scope_label, scope_options, selected_scope_users, scope_summary) }}
+{% endif %}
+{% if request.args.get('dashboard') %}<input type="hidden" name="dashboard" value="{{ request.args['dashboard'] }}">{% endif %}

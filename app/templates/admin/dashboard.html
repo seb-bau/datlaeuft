@@ -1,163 +1,83 @@
 {% extends "base.html" %}
 {% block title %}Dashboard{% endblock %}
 {% block content %}
-<h1 class="h3 mb-4">Dashboard</h1>
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-4">
+  <h1 class="h3 mb-0">Dashboard</h1>
+  <button class="btn btn-outline-primary" type="button" data-bs-toggle="modal" data-bs-target="#dashboardSettings">Dashboard anpassen</button>
+</div>
 <div class="row g-3">
-  {% if current_user.is_admin or current_user.can_manage_invoices %}
-  <div class="col-md-4">
-    <a class="card shadow-sm text-decoration-none text-body h-100" href="{{ url_for('admin.invoices', responsible='mine', status='active') }}">
-      <div class="card-body">
-        <div class="text-muted">Meine Rechnungen</div>
-        <div class="display-6">{{ my_invoice_count }}</div>
-        <div class="small text-muted">Entwürfe und festgeschriebene Rechnungen in meiner Zuständigkeit</div>
-      </div>
-    </a>
-  </div>
-  {% endif %}
-  {% if current_user.is_admin or current_user.is_foreman %}
-  <div class="col-md-4">
-    <a
-      class="card shadow-sm text-decoration-none text-body h-100"
-      href="{{ url_for('admin.tickets', owner='mine', state='open') }}"
-    >
-      <div class="card-body">
-        <div class="text-muted">Meine offenen Tickets</div>
-        <div class="display-6">{{ my_open_ticket_count }}</div>
-      </div>
-    </a>
-  </div>
-  {% endif %}
-
-  {% if current_user.can_review_work %}
-  <div class="col-md-4">
-    <a class="card shadow-sm text-decoration-none text-body h-100" href="{{ url_for('admin.commission_reviews', status='rejected') }}">
-      <div class="card-body">
-        <div class="text-muted">Abgelehnte Aufträge</div>
-        <div class="display-6 text-danger">{{ rejected_review_count }}</div>
-      </div>
-    </a>
-  </div>
-  <div class="col-md-4">
-    <a
-      class="card shadow-sm text-decoration-none text-body h-100"
-      href="{{ url_for('admin.commission_reviews', status='completion_review') }}"
-    >
-      <div class="card-body">
-        <div class="text-muted">
-          Nicht abgeschlossene Aufträge
-        </div>
-        <div class="display-6 text-danger">
-          {{ completion_review_count }}
-        </div>
-      </div>
-    </a>
-  </div>
-
-  {% endif %}
-  {% if current_user.can_review_work %}
-  <div class="col-md-4">
-    <a class="card shadow-sm text-decoration-none text-body h-100" href="{{ url_for('admin.commission_reviews', status='overdue') }}">
-      <div class="card-body">
-        <div class="text-muted">Durchführungszeitraum überschritten</div>
-        <div class="display-6 text-warning">{{ overdue_review_count }}</div>
-      </div>
-    </a>
-  </div>
-  <div class="col-md-4">
-    <a class="card shadow-sm text-decoration-none text-body h-100" href="{{ url_for('admin.commission_reviews', status='waiting_for_approval') }}">
-      <div class="card-body">
-        <div class="text-muted">Freigabe ausstehend</div>
-        <div class="display-6 text-warning">{{ approval_review_count }}</div>
-      </div>
-    </a>
-  </div>
-  {% endif %}
-  {% if current_user.is_admin %}
-  <div class="col-md-4">
-    <a
-      class="card shadow-sm text-decoration-none text-body h-100"
-      href="{{ url_for('admin.sync_health') }}"
-    >
-      <div class="card-body">
-        <div class="text-muted">
-          Synchronisierungsprobleme
-        </div>
-        <div
-          class="display-6 {% if sync_problem_count %}text-danger{% else %}text-success{% endif %}"
-        >
-          {{ sync_problem_count }}
-        </div>
-      </div>
-    </a>
-  </div>
-  {% endif %}
-
-  {% if current_user.can_review_work %}
-  <div class="col-md-4">
-    <a
-      class="card shadow-sm text-decoration-none text-body h-100"
-      href="{{ url_for('admin.commission_reviews', status='tenant_charge_review') }}"
-    >
-      <div class="card-body">
-        <div class="text-muted">
-          Mieterbelastungen
-        </div>
-        <div class="display-6 text-warning">
-          {{ tenant_charge_review_count }}
-        </div>
-      </div>
-    </a>
-  </div>
-  {% endif %}
+  {% for tile in dashboard_tiles if tile.visible %}
   <div class="col-md-4">
     <div class="card shadow-sm h-100 dashboard-card">
       <div class="card-body">
         <div class="text-muted">
-          {% if current_user.is_admin or current_user.is_foreman %}
-          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.commissions', view='active') }}">Offene Aufträge</a>
+          {% if tile.url %}
+          <a class="stretched-link text-decoration-none text-reset" href="{{ tile.url }}">{{ tile.definition.title }}</a>
+          {% else %}{{ tile.definition.title }}{% endif %}
+        </div>
+        <div class="display-6{% if tile.definition.color %} text-{{ tile.definition.color }}{% elif tile.definition.key == 'sync' %} text-{{ 'danger' if tile.count else 'success' }}{% endif %}">{{ tile.count }}</div>
+        <div class="small text-muted">{% if tile.definition.scope %}{{ tile.scope_label }}: {% endif %}{{ tile.scope_text }}</div>
+        {% if tile.definition.key == 'invoices' %}<div class="small text-muted">Offene Entwürfe und festgeschriebene Rechnungen</div>{% endif %}
+        {% if tile.definition.key in ('time', 'material') %}<div class="small text-muted">Buchungen; die Prüfliste gruppiert nach Leistungsposition</div>{% endif %}
+      </div>
+    </div>
+  </div>
+  {% else %}
+  <div class="col-12"><div class="alert alert-info">Alle Kacheln sind ausgeblendet. Über „Dashboard anpassen“ können Sie Kacheln einblenden.</div></div>
+  {% endfor %}
+</div>
+<div class="modal fade" id="dashboardSettings" tabindex="-1" aria-labelledby="dashboardSettingsTitle" aria-hidden="true" data-open="{{ 'true' if request.args.get('configure') == '1' else 'false' }}">
+  <div class="modal-dialog modal-lg modal-dialog-scrollable">
+    <form class="modal-content" method="post" action="{{ url_for('admin.dashboard_preferences') }}" id="dashboardSettingsForm">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="modal-header">
+        <h2 class="modal-title h5" id="dashboardSettingsTitle">Dashboard anpassen</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+      </div>
+      <div class="modal-body">
+        <p class="text-muted">Diese Einstellungen gelten für Ihr Benutzerkonto auf allen Geräten. Die Reihenfolge der Kacheln bleibt fest.</p>
+        {% for tile in dashboard_tiles %}
+        <fieldset class="border rounded p-3 mb-3" data-dashboard-tile>
+          <legend class="float-none w-auto fs-6 px-1">{{ tile.definition.title }}</legend>
+          <label class="form-check form-switch mb-2">
+            <input class="form-check-input" type="checkbox" name="visible" value="{{ tile.definition.key }}" {% if tile.visible %}checked{% endif %}>
+            <span class="form-check-label">Anzeigen</span>
+          </label>
+          {% if tile.configurable_scope %}
+          <label class="form-label" for="scope-{{ tile.definition.key }}">{{ tile.scope_label }}</label>
+          <select class="form-select" name="scope_{{ tile.definition.key }}" id="scope-{{ tile.definition.key }}" data-dashboard-scope>
+            <option value="mine" {% if tile.scope == 'mine' %}selected{% endif %}>Nur ich</option>
+            <option value="selected" {% if tile.scope == 'selected' %}selected{% endif %}>Ausgewählte Benutzer</option>
+            <option value="all" {% if tile.scope == 'all' %}selected{% endif %}>Alle sichtbaren Vorgänge</option>
+          </select>
+          <div class="mt-2" data-dashboard-users>
+            <div class="small text-muted mb-2">Benutzer auswählen; die eigene Person kann mit ausgewählt werden.</div>
+            <div class="border rounded p-2 overflow-auto" style="max-height: 12rem">
+              {% for user_id, user_name in tile.user_choices.items() %}
+              <label class="form-check d-block">
+                <input class="form-check-input" type="checkbox" name="users_{{ tile.definition.key }}" value="{{ user_id }}" {% if user_id in tile.user_ids %}checked{% endif %}>
+                <span class="form-check-label">{{ user_name }}</span>
+              </label>
+              {% endfor %}
+            </div>
+          </div>
           {% else %}
-          Offene Aufträge
+          <div class="small text-muted">Diese Kachel zeigt den Gesamtbestand.</div>
           {% endif %}
-        </div>
-        <div class="display-6">{{ open_count }}</div>
+        </fieldset>
+        {% endfor %}
       </div>
-    </div>
-  </div>
-  {% if current_user.can_review_work %}
-  <div class="col-md-4">
-    <div class="card shadow-sm h-100 dashboard-card">
-      <div class="card-body">
-        <div class="text-muted">
-          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.performance_reviews', status='needs_review') }}">Zu prüfende Stundenzettel</a>
+      <div class="modal-footer justify-content-between">
+        <button class="btn btn-outline-secondary" type="submit" name="action" value="reset">Auf Standard zurücksetzen</button>
+        <div class="d-flex gap-2">
+          <button class="btn btn-secondary" type="button" data-bs-dismiss="modal">Abbrechen</button>
+          <button class="btn btn-primary" type="submit" name="action" value="save">Speichern</button>
         </div>
-        <div class="display-6">{{ review_count }}</div>
       </div>
-    </div>
-  </div>
-  <div class="col-md-4">
-    <div class="card shadow-sm h-100 dashboard-card">
-      <div class="card-body">
-        <div class="text-muted">
-          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.performance_reviews', status='needs_review') }}">Zu prüfende Materialbuchungen</a>
-        </div>
-        <div class="display-6">{{ material_review_count }}</div>
-      </div>
-    </div>
-  </div>
-  {% endif %}
-  <div class="col-md-4">
-    <div class="card shadow-sm h-100 dashboard-card">
-      <div class="card-body">
-        <div class="text-muted">
-          {% if current_user.is_admin or current_user.is_foreman %}
-          <a class="stretched-link text-decoration-none text-reset" href="{{ url_for('admin.inventory', stock='low') }}">Artikel unter Mindestbestand</a>
-          {% else %}
-          Artikel unter Mindestbestand
-          {% endif %}
-        </div>
-        <div class="display-6">{{ low_stock_count }}</div>
-      </div>
-    </div>
+    </form>
   </div>
 </div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/dashboard.js') }}"></script>
 {% endblock %}

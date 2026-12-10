@@ -63,6 +63,15 @@ on:
       - app/ticket_service.py
       - app/ticket_filters.py
       - app/admin.py
+      - app/dashboard.py
+      - app/list_preferences.py
+      - app/templates/admin/dashboard.html
+      - app/templates/admin/_user_scope_filter.html
+      - app/templates/admin/invoices.html
+      - app/static/js/dashboard.js
+      - app/static/js/user_selection.js
+      - migrations/versions/*dashboard_preferences.py
+      - tests/test_dashboard*
       - app/api.py
       - app/templates/admin/free_time_entries.html
       - tests/test_free_time*.py
@@ -200,6 +209,15 @@ on:
       - app/ticket_service.py
       - app/ticket_filters.py
       - app/admin.py
+      - app/dashboard.py
+      - app/list_preferences.py
+      - app/templates/admin/dashboard.html
+      - app/templates/admin/_user_scope_filter.html
+      - app/templates/admin/invoices.html
+      - app/static/js/dashboard.js
+      - app/static/js/user_selection.js
+      - migrations/versions/*dashboard_preferences.py
+      - tests/test_dashboard*
       - app/api.py
       - app/templates/admin/free_time_entries.html
       - tests/test_free_time*.py
@@ -342,6 +360,7 @@ jobs:
           python -m unittest discover -s tests -p test_external_portal_light.py -v
           python -m unittest discover -s tests -p test_invoice_delivery_migration.py -v
           python -m unittest discover -s tests -p test_invoice_workflow_migration.py -v
+          python -m unittest discover -s tests -p test_dashboard_preferences.py -k DashboardPreferenceMigrationTests -v
           python -m unittest discover -s tests -p test_commission_followup_migration.py -v
           python -m unittest discover -s tests -p test_commission_followup.py -v
           python -m unittest discover -s tests -p test_approval_migration_recovery.py -v

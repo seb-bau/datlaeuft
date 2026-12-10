@@ -13,6 +13,15 @@
       method="get"
       class="row g-3 align-items-end"
     >
+      <div class="col-md-4">{% include "admin/_user_scope_filter.html" %}</div>
+      <div class="col-md-3">
+        <label class="form-label" for="bookingKind">Buchungen</label>
+        <select class="form-select" name="booking_kind" id="bookingKind">
+          <option value="all" {% if booking_kind == 'all' %}selected{% endif %}>Zeit und Material</option>
+          <option value="time" {% if booking_kind == 'time' %}selected{% endif %}>Zeitbuchungen</option>
+          <option value="material" {% if booking_kind == 'material' %}selected{% endif %}>Materialbuchungen</option>
+        </select>
+      </div>
       <div class="col-md-5">
         <label class="form-label">
           Suche
@@ -73,6 +82,9 @@
   </div>
 </div>
 
+{% if selected_scope_users != ['all'] or booking_kind != 'all' %}
+<div class="alert alert-info">Die Auswahl zeigt Leistungspositionen mit passenden Buchungen. Prüfentscheidungen gelten für die gesamte Leistungsposition.</div>
+{% endif %}
 <div class="card shadow-sm">
   <div class="card-body">
     <div class="table-responsive">
@@ -221,6 +233,10 @@
                   >
                   <input type="hidden" name="address" value="{{ address_filter }}">
                   <input type="hidden" name="address_sort" value="{{ address_sort }}">
+                  <input type="hidden" name="booking_kind" value="{{ booking_kind }}">
+                  <input type="hidden" name="scope_present" value="1">
+                  {% for value in selected_scope_users %}<input type="hidden" name="scope_user" value="{{ value }}">{% endfor %}
+                  {% if request.args.get('dashboard') %}<input type="hidden" name="dashboard" value="{{ request.args['dashboard'] }}">{% endif %}
                   <button
                     class="btn btn-sm btn-success"
                     type="submit"
@@ -255,6 +271,10 @@
                   >
                   <input type="hidden" name="address" value="{{ address_filter }}">
                   <input type="hidden" name="address_sort" value="{{ address_sort }}">
+                  <input type="hidden" name="booking_kind" value="{{ booking_kind }}">
+                  <input type="hidden" name="scope_present" value="1">
+                  {% for value in selected_scope_users %}<input type="hidden" name="scope_user" value="{{ value }}">{% endfor %}
+                  {% if request.args.get('dashboard') %}<input type="hidden" name="dashboard" value="{{ request.args['dashboard'] }}">{% endif %}
                   <button
                     class="btn btn-sm btn-outline-danger"
                     type="submit"
@@ -319,13 +339,13 @@
       {% if inspection_times.has_prev %}
       <a
         class="btn btn-sm btn-outline-secondary"
-        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, address=address_filter, address_sort=address_sort, inspection_page=inspection_times.prev_num, _anchor='inspection-times') }}"
+        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, address=address_filter, address_sort=address_sort, inspection_page=inspection_times.prev_num, booking_kind=booking_kind, scope_user=selected_scope_users, scope_present=1, dashboard=request.args.get('dashboard', ''), _anchor='inspection-times') }}"
       >Zurück</a>
       {% endif %}
       {% if inspection_times.has_next %}
       <a
         class="btn btn-sm btn-outline-secondary"
-        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, address=address_filter, address_sort=address_sort, inspection_page=inspection_times.next_num, _anchor='inspection-times') }}"
+        href="{{ url_for('admin.performance_reviews', status=status_filter, q=search_text, address=address_filter, address_sort=address_sort, inspection_page=inspection_times.next_num, booking_kind=booking_kind, scope_user=selected_scope_users, scope_present=1, dashboard=request.args.get('dashboard', ''), _anchor='inspection-times') }}"
       >Weiter</a>
       {% endif %}
     </nav>

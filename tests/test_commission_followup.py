@@ -234,7 +234,7 @@ class CommissionFollowupTests(unittest.TestCase):
         self.assertEqual(context["selected_creators"], [first, second])
         self.assertEqual(context["selected_creator_label"], "2 ausgewählt")
         self.assertIn(f'data-state-key="commission-review-filters-{self.reviewer.id}"', response.get_data(as_text=True))
-        self.assertIn('data-filter-names="owner,status"', response.get_data(as_text=True))
+        self.assertIn('data-filter-names="owner,status,scope_user,scope_present"', response.get_data(as_text=True))
         _, context = self.view(f"/admin/commission-reviews?owner={first}&owner={second}&status=rejected")
         self.assertEqual([item.id for item in context["items"]], [self.source.id])
         _, context = self.view(f"/admin/commission-reviews?owner={second}&status=completion_review")

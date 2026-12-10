@@ -40,10 +40,11 @@
 </div>
 
 <form id="commissionReviewFilters" method="get" action="{{ url_for('admin.commission_reviews') }}"
-      data-state-key="commission-review-filters-{{ current_user.id }}" data-current-url="{{ review_list_url }}"
-      data-filter-names="owner,status" data-owner-label="Aufträge nach Erstellern filtern" class="card shadow-sm mb-3">
+      data-state-key="commission-review-filters-{{ current_user.id }}" {% if request.args.get("dashboard") %}data-server-state="true"{% endif %} data-current-url="{{ review_list_url }}"
+      data-filter-names="owner,status,scope_user,scope_present" data-owner-label="Aufträge nach Erstellern filtern" class="card shadow-sm mb-3">
   <div class="card-body">
     <div class="row g-3 align-items-end">
+      <div class="col-md-4">{% include "admin/_user_scope_filter.html" %}</div>
       <div class="col-md-4">
         <label class="form-label" for="status">
           Prüfgrund

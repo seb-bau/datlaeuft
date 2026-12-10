@@ -776,6 +776,7 @@ class User(UserMixin, db.Model):
         nullable=False,
     )
     web_list_preferences: Mapped[dict | None] = mapped_column(db.JSON, nullable=True)
+    dashboard_preferences: Mapped[dict | None] = mapped_column(db.JSON, nullable=True)
 
     push_event_preferences: Mapped[
         dict[str, bool] | None

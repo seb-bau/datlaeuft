@@ -23,6 +23,7 @@
       method="get"
       class="d-flex flex-wrap align-items-center gap-1"
     >
+      {% include "admin/_user_scope_filter.html" %}
       <select
         class="form-select form-select-sm"
         name="creator"
@@ -200,7 +201,7 @@
 </div>
 <div class="card shadow-sm">
   <div class="card-body">
-    <table class="table table-striped datatable" data-state-key="commission-list-{{ current_user.id }}-v3">
+    <table class="table table-striped datatable" {% if not request.args.get("dashboard") %}data-state-key="commission-list-{{ current_user.id }}-v3"{% endif %}>
       <thead>
         <tr>
           <th>Nummer</th>
