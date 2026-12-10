@@ -92,7 +92,7 @@ document.addEventListener("DOMContentLoaded", () => {
             }
             for (const phone of partner.phones) {
                 const row = document.createElement("div");
-                row.className = "mt-1";
+                row.className = "border rounded p-2 mt-2";
                 const line = document.createElement("div");
                 line.className = "d-flex justify-content-between align-items-start gap-2";
                 const value = document.createElement("span");
@@ -102,9 +102,9 @@ document.addEventListener("DOMContentLoaded", () => {
                 row.appendChild(line);
                 if (phone.comment) {
                     const note = document.createElement("div");
-                    note.className = "text-body-secondary text-break";
+                    note.className = "small text-body-secondary text-break mt-1 ps-2 border-start";
                     note.style.whiteSpace = "pre-wrap";
-                    note.textContent = phone.comment;
+                    note.textContent = `Kommentar: ${phone.comment}`;
                     row.appendChild(note);
                 }
                 container.appendChild(row);
