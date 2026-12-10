@@ -1,3 +1,9 @@
+# Urheberrecht und Lizenzabgrenzung
+
+Copyright (c) 2026 Sebastian Bauhaus. Alle Rechte vorbehalten, soweit die anwendbaren Lizenzbedingungen und gesetzlichen Befugnisse dies zulassen.
+
+Der [Copyright-Hinweis](COPYRIGHT.md) kennzeichnet die eigenen Projektbeiträge von Sebastian Bauhaus. Das Backend bindet unter anderem GPL-3.0-Bibliotheken ein; deren Rechte werden nicht eingeschränkt. Dieser Hinweis ist keine Freigabe für eine vollständig proprietäre Weitergabe des kombinierten Backends. Die bekannten Abhängigkeiten und die noch zu klärende Gesamtlizenz sind in [docs/licensing.md](docs/licensing.md) beschrieben.
+
 # Installation
 ```
 git clone git@github.com:seb-bau/datlaeuft.git wattnu-test
