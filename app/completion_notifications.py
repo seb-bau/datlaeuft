@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from datetime import timedelta
 from email.message import EmailMessage
+from email.utils import getaddresses
 from typing import Any
 
 from flask import current_app
@@ -35,6 +37,53 @@ def completion_is_reported(commission: Commission) -> bool:
             commission.status_id == 11 and commission.completion_successful is True
         )
     )
+
+
+def completion_report_notification(commission: Commission) -> CommissionCompletionNotification:
+    if commission.completion_submitted_at is None:
+        raise ValueError("Für die Statusbenachrichtigung fehlt die Rückmeldung zum Auftrag.")
+    query = CommissionCompletionNotification.query.filter_by(
+        commission_id=commission.id,
+        notification_key="incomplete:" + ensure_utc(commission.completion_submitted_at).isoformat(),
+    )
+    item = query.one_or_none()
+    if item is None:
+        try:
+            with db.session.begin_nested():
+                item = CommissionCompletionNotification(
+                    commission=commission,
+                    notification_key="incomplete:" + ensure_utc(commission.completion_submitted_at).isoformat(),
+                    report_submitted_at=commission.completion_submitted_at,
+                )
+                db.session.add(item)
+                db.session.flush()
+        except IntegrityError:
+            db.session.commit()
+            item = query.populate_existing().one()
+    return item
+
+
+def send_report_email(item: CommissionCompletionNotification, message: EmailMessage, *, smtp_host: str, smtp_port: int) -> None:
+    item_id = item.id
+    db.session.commit()
+    item = CommissionCompletionNotification.query.filter_by(id=item_id).populate_existing().with_for_update().one()
+    payload = dict(item.payload or {})
+    sent_recipients = {address.casefold() for address in payload.get("sent_recipients", [])}
+    if item.state == "sent" and payload.get("recipient"):
+        sent_recipients.add(payload["recipient"].strip().casefold())
+    recipients = []
+    for _, address in getaddresses([str(value) for value in message.get_all("To", [])]):
+        address = address.strip()
+        if address and address.casefold() not in sent_recipients:
+            recipients.append(address)
+            sent_recipients.add(address.casefold())
+    if recipients:
+        outgoing = deepcopy(message)
+        del outgoing["To"]
+        outgoing["To"] = ", ".join(recipients)
+        send_email(outgoing, smtp_host=smtp_host, smtp_port=smtp_port)
+        item.payload = {**payload, "sent_recipients": sorted(sent_recipients)}
+    db.session.commit()
 
 
 def ensure_completion_notifications(limit: int = 200) -> int:
@@ -166,8 +215,8 @@ def execute_completion_notification(item_id: int) -> None:
         return
     if not incomplete and commission.erp_sync_state != CommissionSyncState.SYNCED.value:
         raise RuntimeError("Der Abschluss wurde noch nicht vollständig an Wowiport übertragen.")
-    if item.payload is None:
-        item.payload = completion_notification_payload(commission, incomplete=incomplete)
+    if item.payload is None or (incomplete and not item.payload.get("recipient")):
+        item.payload = {**(item.payload or {}), **completion_notification_payload(commission, incomplete=incomplete)}
         db.session.commit()
     smtp_host = settings.get(SettingKeys.SMTP_HOST).strip()
     smtp_sender = settings.get(SettingKeys.SMTP_SENDER).strip()
@@ -177,7 +226,10 @@ def execute_completion_notification(item_id: int) -> None:
     message["From"] = smtp_sender
     message["To"] = item.payload["recipient"]
     set_email_content(message, item.payload["subject"], item.payload["body"])
-    send_email(message, smtp_host=smtp_host, smtp_port=settings.get(SettingKeys.SMTP_PORT))
+    if incomplete:
+        send_report_email(item, message, smtp_host=smtp_host, smtp_port=settings.get(SettingKeys.SMTP_PORT))
+    else:
+        send_email(message, smtp_host=smtp_host, smtp_port=settings.get(SettingKeys.SMTP_PORT))
     item.state = "sent"
     item.sent_at = utc_now()
     item.locked_at = None

@@ -828,6 +828,20 @@ class MobileSynchronizationTests(unittest.TestCase):
         self.assertEqual(row.payload, {"info_id": "message"})
         self.assertEqual(row.error, "Wowiport nicht erreichbar")
 
+    def test_status_delivery_passes_the_original_report_timestamp_and_accepts_legacy_payloads(self):
+        service = types.ModuleType(self.package_name + ".process_info_service")
+        service.send_commission_status_email = Mock()
+        for index, timestamp in enumerate(("2026-12-11T09:00:00+00:00", None)):
+            payload = {"commission_id": 10, "event_name": "Auftrag abgelehnt", "reason": "Nicht zuständig", "submitted_by_name": "Handwerker"}
+            if timestamp is not None:
+                payload["report_submitted_at"] = timestamp
+            self.db.session.add(self.models.MobileSyncDelivery(id=f"status-{index}", user_id=1, kind="commission_status", payload=payload))
+            self.db.session.commit()
+            with patch.dict(sys.modules, {service.__name__: service}):
+                self.assertEqual(self.sync.process_mobile_deliveries(), 1)
+            self.assertEqual(service.send_commission_status_email.call_args.kwargs, {key: value for key, value in payload.items() if key != "commission_id"})
+            self.assertEqual(self.db.session.get(self.models.MobileSyncDelivery, f"status-{index}").state, "sent")
+
     def test_interrupted_delivery_is_reclaimed_after_lease_expires(self):
         service = types.ModuleType(self.package_name + ".process_info_service")
         service.write_outgoing_info = Mock()

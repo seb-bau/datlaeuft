@@ -1366,7 +1366,16 @@ def send_commission_status_email(
     event_name: str,
     reason: str,
     submitted_by_name: str,
+    report_submitted_at: str | None = None,
 ) -> None:
+    from .completion_notifications import completion_report_notification, send_report_email
+    from .utils import ensure_utc
+
+    if report_submitted_at is not None and (
+        commission.completion_submitted_at is None
+        or ensure_utc(commission.completion_submitted_at).isoformat() != report_submitted_at
+    ):
+        return
     recipients = commission_notification_emails(
         [commission]
     )
@@ -1403,7 +1412,8 @@ def send_commission_status_email(
     message["To"] = ", ".join(recipients)
     apply_email_template(message, template_key, context)
 
-    send_email(
+    send_report_email(
+        completion_report_notification(commission),
         message,
         smtp_host=smtp_host,
         smtp_port=smtp_port,

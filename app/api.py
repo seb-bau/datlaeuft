@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from .mobile_transaction import commit_mobile_changes, defer_mobile_delivery, record_mobile_photo_references
+from .mobile_transaction import commit_mobile_changes, defer_mobile_delivery, mobile_transaction_active, record_mobile_photo_references
 
 from typing import Any
 
@@ -1351,7 +1351,14 @@ def send_commission_status_notification(
     reason: str,
     submitted_by_name: str,
 ) -> None:
-    if defer_mobile_delivery("commission_status", {"commission_id": commission.id, "event_name": event_name, "reason": reason, "submitted_by_name": submitted_by_name}):
+    report_submitted_at = commission.completion_submitted_at
+    if mobile_transaction_active():
+        report_submitted_at = db.session.scalar(db.select(Commission.completion_submitted_at).where(Commission.id == commission.id))
+    if defer_mobile_delivery("commission_status", {
+        "commission_id": commission.id, "event_name": event_name, "reason": reason,
+        "submitted_by_name": submitted_by_name,
+        "report_submitted_at": ensure_utc(report_submitted_at).isoformat() if report_submitted_at else None,
+    }):
         return
     try:
         send_commission_status_email(
