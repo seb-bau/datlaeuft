@@ -71,12 +71,21 @@ class MailServiceTests(unittest.TestCase):
                                                    value_type="string", label="Debug", group="E-Mail"))
         self.db.session.commit()
 
+    def configure_sender(self, name="MachMa! – Service, Lünen", envelope="bounces@example.invalid"):
+        for definition, value in (
+            (self.settings.SettingKeys.SMTP_SENDER_NAME, name),
+            (self.settings.SettingKeys.SMTP_ENVELOPE_SENDER, envelope),
+        ):
+            self.settings.settings.set(definition, value)
+        self.db.session.commit()
+
     def external_craftsman(self):
         self.db.session.add(self.models.ExternalCraftsman(craftsman_erp_id=900, display_name="Externe Firma",
                                                           email="external@example.invalid"))
         self.db.session.commit()
 
     def test_external_debug_redirects_known_external_recipients_including_copies(self):
+        self.configure_sender()
         self.external_craftsman()
         self.set_debug("external-debug@example.invalid")
         for header in ("To", "Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc"):
@@ -91,16 +100,20 @@ class MailServiceTests(unittest.TestCase):
                 self.assertEqual(result, "external-debug@example.invalid")
                 self.assertEqual(str(sent["To"]), result)
                 self.assertEqual(self.smtp.sendmail.call_args.args[1], [result])
+                self.assertEqual(self.smtp.sendmail.call_args.args[0], "bounces@example.invalid")
+                self.assertEqual(sent["From"].addresses[0].display_name, "MachMa! – Service, Lünen")
                 self.assertFalse(any(name.lower() in {"cc", "bcc", "return-receipt-to"} or name.lower().startswith("resent-")
                                      for name in sent.keys()))
 
     def test_external_debug_can_identify_an_explicit_external_message_without_a_registered_address(self):
+        self.configure_sender()
         self.set_debug("external-debug@example.invalid")
         result = self.mail.send_email(self.message(), smtp_host="smtp.example.invalid", smtp_port=25, external_craftsman=True)
         self.assertEqual(result, "external-debug@example.invalid")
         self.assertEqual(self.smtp.sendmail.call_args.args[1], [result])
 
     def test_external_debug_leaves_internal_and_tenant_messages_unchanged(self):
+        self.configure_sender()
         self.external_craftsman()
         self.set_debug("external-debug@example.invalid")
         message = self.message()
@@ -111,6 +124,7 @@ class MailServiceTests(unittest.TestCase):
         self.assertEqual(self.smtp.sendmail.call_args.args[1], ["tenant@example.invalid"])
 
     def test_global_debug_has_priority_even_when_the_external_debug_value_is_invalid(self):
+        self.configure_sender()
         self.set_debug("invalid-external-address")
         self.set_debug("global-debug@example.invalid", external=False)
         result, sent = self.send(self.message())
@@ -119,6 +133,7 @@ class MailServiceTests(unittest.TestCase):
         self.assertEqual(self.smtp.sendmail.call_args.args[1], [result])
 
     def test_invalid_external_debug_stops_smtp_and_cannot_be_saved_through_settings(self):
+        self.configure_sender()
         self.set_debug("invalid-external-address")
         with self.assertRaises(RuntimeError):
             self.mail.send_email(self.message(), smtp_host="smtp.example.invalid", smtp_port=25, external_craftsman=True)
@@ -138,6 +153,93 @@ class MailServiceTests(unittest.TestCase):
             self.assertFalse(message[name].defects)
         self.assertRegex(str(message["Message-ID"]), r"^<[^\s<>@]+@[^\s<>@]+>$")
         self.assertIsNotNone(parsedate_to_datetime(str(message["Date"])).tzinfo)
+
+    def test_smtp_sender_address_name_and_envelope_are_independent(self):
+        self.configure_sender()
+        self.settings.settings.set(self.settings.SettingKeys.SMTP_SENDER, "service@example.invalid")
+        self.db.session.commit()
+        message = self.message()
+        message.replace_header("From", self.settings.settings.get(self.settings.SettingKeys.SMTP_SENDER))
+        message["Sender"] = "original-envelope@example.invalid"
+        message["Reply-To"] = "replies@example.invalid"
+        before = message.as_bytes()
+        _, sent = self.send(message)
+        self.assertEqual(sent["From"].addresses[0].addr_spec, "service@example.invalid")
+        self.assertEqual(sent["From"].addresses[0].display_name, "MachMa! – Service, Lünen")
+        self.assertEqual(self.smtp.sendmail.call_args.args[0], "bounces@example.invalid")
+        self.assertEqual(str(sent["Reply-To"]), "replies@example.invalid")
+        self.assertNotIn("Return-Path", sent)
+        self.assertEqual(message.as_bytes(), before)
+
+    def test_sender_name_without_envelope_keeps_the_existing_envelope_address(self):
+        self.configure_sender(envelope="")
+        _, sent = self.send(self.message())
+        self.assertEqual(sent["From"].addresses[0].display_name, "MachMa! – Service, Lünen")
+        self.assertEqual(self.smtp.sendmail.call_args.args[0], "handwerker@example.invalid")
+
+    def test_envelope_override_without_sender_name_keeps_the_legacy_from_header(self):
+        self.configure_sender(name="")
+        message = self.message()
+        _, sent = self.send(message)
+        self.assertEqual(str(sent["From"]), str(message["From"]))
+        self.assertEqual(self.smtp.sendmail.call_args.args[0], "bounces@example.invalid")
+
+    def test_empty_sender_options_restore_the_legacy_sender(self):
+        self.configure_sender()
+        for definition in (self.settings.SettingKeys.SMTP_SENDER_NAME, self.settings.SettingKeys.SMTP_ENVELOPE_SENDER):
+            self.settings.settings.set_from_form(definition, "")
+        self.db.session.commit()
+        message = self.message()
+        _, sent = self.send(message)
+        self.assertEqual(str(sent["From"]), str(message["From"]))
+        self.assertEqual(self.smtp.sendmail.call_args.args[0], "handwerker@example.invalid")
+
+    def test_sender_options_are_retained_when_omitted_from_a_settings_form(self):
+        self.configure_sender()
+        for definition in (self.settings.SettingKeys.SMTP_SENDER_NAME, self.settings.SettingKeys.SMTP_ENVELOPE_SENDER):
+            self.settings.settings.set_from_form(definition, None)
+        self.db.session.commit()
+        self.assertEqual(self.settings.settings.get(self.settings.SettingKeys.SMTP_SENDER_NAME), "MachMa! – Service, Lünen")
+        self.assertEqual(self.settings.settings.get(self.settings.SettingKeys.SMTP_ENVELOPE_SENDER), "bounces@example.invalid")
+
+    def test_invalid_sender_options_cannot_be_saved(self):
+        for value in ("invalid", "Name <bounce@example.invalid>", "a@example.invalid,b@example.invalid", "bounce@example.invalid\r\n", "\tbounce@example.invalid"):
+            with self.subTest(envelope=value), self.assertRaises(ValueError):
+                self.settings.settings.set(self.settings.SettingKeys.SMTP_ENVELOPE_SENDER, value)
+        for value in ("MachMa!\nBcc: other@example.invalid", "\rMachMa!", "MachMa!\x7f", "N" * 201):
+            with self.subTest(name=value), self.assertRaises(ValueError):
+                self.settings.settings.set(self.settings.SettingKeys.SMTP_SENDER_NAME, value)
+
+    def test_sender_name_does_not_hide_an_ambiguous_from_address(self):
+        self.configure_sender()
+        message = self.message()
+        message.replace_header("From", "first@example.invalid, second@example.invalid")
+        duplicate = BytesParser(policy=policy.default).parsebytes(b"From: extra@example.invalid\n" + self.message().as_bytes())
+        for item in (message, duplicate):
+            with self.subTest(sender=item.get_all("From")), self.assertRaisesRegex(RuntimeError, "Absenderadresse"):
+                self.mail.send_email(item, smtp_host="smtp.example.invalid", smtp_port=25)
+        self.smtp_factory.assert_not_called()
+        self.http.assert_not_called()
+
+    def test_invalid_stored_sender_options_block_both_transports(self):
+        for provider in ("smtp", "mailgun"):
+            if provider == "mailgun":
+                self.configure_mailgun()
+            for definition, value in (
+                (self.settings.SettingKeys.SMTP_ENVELOPE_SENDER, "invalid"),
+                (self.settings.SettingKeys.SMTP_SENDER_NAME, "MachMa!\nBcc: other@example.invalid"),
+            ):
+                with self.subTest(provider=provider, key=definition.key):
+                    self.settings.settings.set(definition, "")
+                    row = self.models.AppSetting.query.filter_by(key=definition.key).one()
+                    row.value_text = value
+                    self.db.session.commit()
+                    with self.assertRaisesRegex(RuntimeError, "Versandkonfiguration"):
+                        self.mail.send_email(self.message(), smtp_host="smtp.example.invalid", smtp_port=25)
+                    self.smtp_factory.assert_not_called()
+                    self.http.assert_not_called()
+                    row.value_text = ""
+                    self.db.session.commit()
 
     def test_missing_headers_are_added_to_smtp_data_without_changing_the_original(self):
         message = self.message()
@@ -214,6 +316,7 @@ class MailServiceTests(unittest.TestCase):
         self.assert_valid_headers(sent)
 
     def test_debug_redirection_retains_valid_headers_and_does_not_expose_original_recipients(self):
+        self.configure_sender()
         self.db.session.add(self.models.AppSetting(
             key=self.settings.SettingKeys.SMTP_DEBUG_RECIPIENT.key,
             value_text="debug@example.invalid", value_type="string", label="Debug", group="SMTP",
@@ -234,11 +337,14 @@ class MailServiceTests(unittest.TestCase):
         self.assertEqual(str(sent["To"]), "debug@example.invalid")
         self.assertEqual(str(sent["Subject"]), "[DEBUG] Information zu Ihrem Auftrag")
         self.assertEqual(self.smtp.sendmail.call_args.args[1], ["debug@example.invalid"])
+        self.assertEqual(self.smtp.sendmail.call_args.args[0], "bounces@example.invalid")
+        self.assertEqual(sent["From"].addresses[0].display_name, "MachMa! – Service, Lünen")
         self.assertFalse(any(name.lower() in {"cc", "bcc", "disposition-notification-to", "return-receipt-to"}
                              or name.lower().startswith("resent-") for name in sent.keys()))
         self.assertEqual(message.as_bytes(), before)
 
     def test_normal_recipients_and_hidden_envelope_recipients_are_preserved(self):
+        self.configure_sender()
         message = self.message()
         message["Cc"] = "copy@example.invalid"
         message["Bcc"] = "hidden@example.invalid"
@@ -264,6 +370,7 @@ class MailServiceTests(unittest.TestCase):
         self.assertEqual(attachment.get_payload(decode=True), calendar)
 
     def test_database_failure_blocks_smtp_without_changing_the_message(self):
+        self.configure_sender()
         message = self.message()
         before = message.as_bytes()
         with patch.object(self.db.engine, "connect", side_effect=SQLAlchemyError("unavailable")):
@@ -273,6 +380,7 @@ class MailServiceTests(unittest.TestCase):
         self.assertEqual(message.as_bytes(), before)
 
     def test_invalid_debug_recipient_blocks_smtp(self):
+        self.configure_sender()
         self.db.session.add(self.models.AppSetting(
             key=self.settings.SettingKeys.SMTP_DEBUG_RECIPIENT.key,
             value_text="not-an-address", value_type="string", label="Debug", group="SMTP",
@@ -309,6 +417,7 @@ class MailServiceTests(unittest.TestCase):
         return result, BytesParser(policy=policy.default).parsebytes(data)
 
     def test_mailgun_regions_use_mime_and_preserve_hidden_recipients_attachments_and_headers(self):
+        self.configure_sender()
         for region, host in (("eu", "api.eu.mailgun.net"), ("us", "api.mailgun.net"), ("au", "api.au.mailgun.net")):
             with self.subTest(region=region):
                 self.configure_mailgun(region)
@@ -332,6 +441,9 @@ class MailServiceTests(unittest.TestCase):
                 self.assertEqual(values["timeout"], (10, 30))
                 self.assertFalse(values["allow_redirects"])
                 self.assert_valid_headers(sent)
+                self.assertEqual(sent["From"].addresses[0].display_name, "MachMa! – Service, Lünen")
+                self.assertEqual(sent["From"].addresses[0].addr_spec, "handwerker@example.invalid")
+                self.assertNotIn("Return-Path", sent)
                 self.assertNotIn("Bcc", sent)
                 self.assertEqual(str(sent["Cc"]), "Kopie <copy@example.invalid>")
                 self.assertEqual(str(sent["Reply-To"]), "reply@example.invalid")
@@ -342,6 +454,7 @@ class MailServiceTests(unittest.TestCase):
 
     def test_mailgun_global_debug_removes_all_real_delivery_and_receipt_recipients(self):
         self.configure_mailgun()
+        self.configure_sender()
         self.set_debug("debug@example.invalid", external=False)
         self.set_debug("invalid-external-address")
         message = self.message()
@@ -355,11 +468,14 @@ class MailServiceTests(unittest.TestCase):
         self.assertEqual(self.http.call_args.kwargs["data"], [("to", result)])
         self.assertEqual(str(sent["To"]), result)
         self.assertEqual(str(sent["Subject"]), "[DEBUG] Information zu Ihrem Auftrag")
+        self.assertEqual(sent["From"].addresses[0].display_name, "MachMa! – Service, Lünen")
+        self.assertEqual(sent["From"].addresses[0].addr_spec, "handwerker@example.invalid")
         self.assertFalse(any(name.lower() in {"cc", "bcc", "disposition-notification-to", "return-receipt-to"} or name.lower().startswith("resent-") for name in sent.keys()))
         self.assertEqual(message.as_bytes(), before)
 
     def test_mailgun_external_debug_recognizes_every_recipient_header_and_explicit_external_mail(self):
         self.configure_mailgun()
+        self.configure_sender()
         self.external_craftsman()
         self.set_debug("external-debug@example.invalid")
         for header in ("To", "Cc", "Bcc", "Resent-To", "Resent-Cc", "Resent-Bcc", None):
@@ -373,10 +489,12 @@ class MailServiceTests(unittest.TestCase):
                 self.assertEqual(result, "external-debug@example.invalid")
                 self.assertEqual(self.http.call_args.kwargs["data"], [("to", result)])
                 self.assertEqual(str(sent["To"]), result)
+                self.assertEqual(sent["From"].addresses[0].display_name, "MachMa! – Service, Lünen")
                 self.assertNotIn("Cc", sent)
 
     def test_mailgun_external_debug_does_not_redirect_internal_or_tenant_messages(self):
         self.configure_mailgun()
+        self.configure_sender()
         self.set_debug("external-debug@example.invalid")
         result, sent = self.send_mailgun(self.message())
         self.assertIsNone(result)
