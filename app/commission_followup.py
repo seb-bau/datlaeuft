@@ -9,13 +9,14 @@ from .models import Commission, ExternalCraftsman, CraftActivity, WowiLicenseAgr
 from .utils import format_local_datetime
 
 
-def can_handle_commission_review(commission, user):
+def can_handle_commission_review(commission, user, *, require_assignment=True):
     return bool(user.can_review_work and (
-        user.is_admin or commission.created_by_user_id in (None, user.id) or commission.local_official_user_id == user.id
+        not require_assignment or user.is_admin
+        or commission.created_by_user_id in (None, user.id) or commission.local_official_user_id == user.id
     ))
 
 
-def review_commission(commission_id, user, *, lock=False, require_open=True):
+def review_commission(commission_id, user, *, lock=False, require_open=True, require_assignment=True):
     query = Commission.query.filter_by(id=commission_id).populate_existing()
     if lock:
         query = query.with_for_update()
@@ -28,7 +29,7 @@ def review_commission(commission_id, user, *, lock=False, require_open=True):
             error_code = exc.orig.args[0] if exc.orig.args else None
             if not lock or error_code not in (1020, 1205, 1213) or attempt == 2:
                 raise
-    if commission is None or not can_handle_commission_review(commission, user):
+    if commission is None or not can_handle_commission_review(commission, user, require_assignment=require_assignment):
         raise ValueError("Der Auftrag ist für Ihre Auftragsprüfung nicht verfügbar.")
     if require_open and (not commission.requires_office_review or commission.deleted_at is not None):
         raise ValueError("Dieser Prüfauftrag wurde bereits bearbeitet oder ist nicht mehr verfügbar.")

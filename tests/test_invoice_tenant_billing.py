@@ -744,6 +744,93 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         ))
         return former
 
+    def foreign_tenant_charge_review(self):
+        former = self.configure_tenant_charge_contracts()
+        review_service = importlib.import_module(self.package_name + ".commission_followup")
+        for name in ("review_commission", "can_handle_commission_review"):
+            self.start_patch(patch.object(self.admin, name, getattr(review_service, name)))
+        commission = self.post_order(self.form((), tenant_charge_current="on"))
+        commission.local_status = "tenant_charge_review"
+        commission.local_official = self.creator
+        self.db.session.commit()
+        self.login(self.reviewer)
+        return commission, f"/admin/commissions/{commission.id}/tenant-charge", former
+
+    def test_tenant_charge_recipient_can_be_edited_without_order_assignment(self):
+        commission, url, former = self.foreign_tenant_charge_review()
+        self.assertNotEqual(commission.created_by_user_id, self.reviewer.id)
+        self.assertNotEqual(commission.local_official_user_id, self.reviewer.id)
+        response = self.client.get("/admin/commission-reviews?status=tenant_charge_review&scope_user=all&scope_present=1")
+        self.assertEqual(response.status_code, 200)
+        page = etree.HTML(response.data)
+        self.assertTrue(page.xpath("//a[@href=$target]", target=url))
+        self.assertFalse(page.xpath("//form[@action=$target]", target=f"/admin/commissions/{commission.id}/acknowledge"))
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.data[:350])
+        self.assertIn(former["name"], response.get_data(as_text=True))
+        response = self.client.post(url, data={"tenant_charge_recipient": "9000:8101"})
+        self.assertEqual(response.status_code, 302)
+        self.db.session.refresh(commission)
+        self.assertEqual(commission.tenant_charge_target["person_id"], former["person_id"])
+        self.assertEqual(commission.created_by_user_id, self.creator.id)
+        self.assertEqual(commission.local_official_user_id, self.creator.id)
+        self.assertIsNone(commission.review_resolved_at)
+        entry = self.models.AuditLog.query.filter_by(action="commission.tenant_charge.update", entity_id=str(commission.id)).one()
+        self.assertEqual(entry.actor_user_id, self.reviewer.id)
+
+    def test_tenant_charge_recipient_still_requires_review_permissions(self):
+        commission, url, _ = self.foreign_tenant_charge_review()
+        original_target = dict(commission.tenant_charge_target)
+        self.reviewer.can_manage_invoices = True
+        for is_admin, is_foreman, internal_approver, external_approver in (
+            (False, False, None, None),
+            (False, True, self.creator.id, None),
+            (False, True, None, self.creator.id),
+            (True, False, self.creator.id, None),
+            (True, False, None, self.creator.id),
+        ):
+            with self.subTest(admin=is_admin, foreman=is_foreman, internal=internal_approver, external=external_approver):
+                self.reviewer.is_admin = is_admin
+                self.reviewer.is_foreman = is_foreman
+                self.reviewer.internal_commission_approver_user_id = internal_approver
+                self.reviewer.external_commission_approver_user_id = external_approver
+                self.db.session.commit()
+                self.assertEqual(self.client.get(url).status_code, 403)
+                self.assertEqual(self.client.post(url, data={"tenant_charge_recipient": "9000:8101"}).status_code, 403)
+                self.db.session.refresh(commission)
+                self.assertEqual(commission.tenant_charge_target, original_target)
+        self.assertEqual(self.models.AuditLog.query.filter_by(action="commission.tenant_charge.update").count(), 0)
+
+    def test_tenant_charge_recipient_keeps_order_and_invoice_locks(self):
+        commission, url, _ = self.foreign_tenant_charge_review()
+        original_target = dict(commission.tenant_charge_target)
+        for changes in (
+            {"local_status": "done"},
+            {"deleted_at": self.models.utc_now()},
+            {"review_resolved_at": self.models.utc_now()},
+        ):
+            with self.subTest(changes=changes):
+                previous = {name: getattr(commission, name) for name in changes}
+                for name, value in changes.items():
+                    setattr(commission, name, value)
+                self.db.session.commit()
+                self.assertEqual(self.client.get(url).status_code, 302)
+                self.assertEqual(self.client.post(url, data={"tenant_charge_recipient": "9000:8101"}).status_code, 302)
+                self.db.session.refresh(commission)
+                self.assertEqual(commission.tenant_charge_target, original_target)
+                for name, value in previous.items():
+                    setattr(commission, name, value)
+                self.db.session.commit()
+        self.invoice_service.create_commission_invoice_draft([commission], self.creator)
+        self.db.session.commit()
+        response = self.client.get(url)
+        self.assertEqual(response.status_code, 200, response.data[:350])
+        self.assertTrue(etree.HTML(response.data).xpath("//select[@name='tenant_charge_recipient' and @disabled]"))
+        self.assertEqual(self.client.post(url, data={"tenant_charge_recipient": "9000:8101"}).status_code, 302)
+        self.db.session.refresh(commission)
+        self.assertEqual(commission.tenant_charge_target, original_target)
+        self.assertEqual(self.models.AuditLog.query.filter_by(action="commission.tenant_charge.update").count(), 0)
+
     def test_commission_keeps_its_contact_and_bills_the_selected_former_tenant(self):
         former = self.configure_tenant_charge_contracts()
         review_service = importlib.import_module(self.package_name + ".commission_followup")
