@@ -1932,11 +1932,71 @@ def search_invoice_contracts(search_text: str, company_erp_ids: list[int], limit
     return choices
 
 
-def _search_garage_objects(search_text: str, limit: int, include_use_units: bool) -> list[dict[str, Any]]:
+def _garage_usage_type_ids() -> list[int]:
     try:
-        type_ids = normalize_garage_usage_type_ids(settings.get(SettingKeys.WOWI_GARAGE_USE_UNIT_TYPE_IDS))
+        return normalize_garage_usage_type_ids(settings.get(SettingKeys.WOWI_GARAGE_USE_UNIT_TYPE_IDS))
     except (TypeError, ValueError):
         return []
+
+
+def _garage_unit_filter(today: date, type_ids: list[int]):
+    return and_(
+        WowiUseUnit.usage_type_erp_id.in_(type_ids),
+        or_(WowiUseUnit.usage_type_valid_from.is_(None), WowiUseUnit.usage_type_valid_from <= today),
+        or_(WowiUseUnit.usage_type_valid_to.is_(None), WowiUseUnit.usage_type_valid_to >= today),
+    )
+
+
+def _search_agreements(search_text: str, context: str, today: date, limit: int, garage_priority):
+    if limit <= 0:
+        return []
+    original_patterns = _search_patterns(search_text)
+    address_text, house_number = _address_search_parts(search_text)
+    patterns = _search_patterns(address_text)
+    terms = address_text.split()
+    unit_matches = [WowiLicenseAgreement.use_unit.has(_unit_search_pattern(pattern)) for pattern in patterns]
+    text_matches = [or_(unit_match, _search_patterns_filter([pattern], WowiLicenseAgreement.id_num))
+                    for pattern, unit_match in zip(patterns, unit_matches)]
+    partner_match = WowiLicenseAgreement.contractors.any(and_(
+        _available_contractor_filter(today),
+        *(or_(text_match, _search_patterns_filter([pattern], WowiContractor.display_name))
+          for pattern, text_match in zip(patterns, text_matches)),
+    ))
+    vacancy_match = and_(WowiLicenseAgreement.is_vacancy.is_(True),
+                         *(or_(text_match, "leerstand".startswith(term.casefold()))
+                           for term, text_match in zip(terms, text_matches)))
+    reference_match = or_(
+        _search_patterns_filter(original_patterns, WowiLicenseAgreement.id_num),
+        WowiLicenseAgreement.use_unit.has(_search_patterns_filter(original_patterns, WowiUseUnit.id_num)),
+    )
+    house_match = WowiLicenseAgreement.use_unit.has(
+        WowiUseUnit.building.has(_building_house_number_filter(house_number))) if house_number else True
+    first_partner = db.session.query(func.min(WowiContractor.display_name)).filter(
+        WowiContractor.license_agreement_id == WowiLicenseAgreement.id,
+        _available_contractor_filter(today),
+    ).correlate(WowiLicenseAgreement).scalar_subquery()
+    query = WowiLicenseAgreement.query.options(
+        joinedload(WowiLicenseAgreement.use_unit).joinedload(WowiUseUnit.economic_unit),
+        joinedload(WowiLicenseAgreement.use_unit).joinedload(WowiUseUnit.building).joinedload(WowiBuilding.economic_unit),
+        selectinload(WowiLicenseAgreement.contractors),
+    ).filter(
+        _available_agreement_filter(today),
+        WowiLicenseAgreement.use_unit.has(and_(
+            WowiUseUnit.active.is_(True), WowiUseUnit.building.has(WowiBuilding.active.is_(True)),
+            or_(WowiUseUnit.economic_unit.has(WowiEconomicUnit.active.is_(True)),
+                and_(WowiUseUnit.economic_unit_id.is_(None),
+                     WowiUseUnit.building.has(WowiBuilding.economic_unit.has(WowiEconomicUnit.active.is_(True))))),
+        )),
+        or_(reference_match, and_(house_match, or_(and_(*text_matches), partner_match, vacancy_match))),
+    )
+    ordering = [case((func.lower(WowiLicenseAgreement.id_num) == search_text.lower(), 0), else_=1), garage_priority]
+    if context != "agreement":
+        ordering.extend((WowiLicenseAgreement.is_vacancy.asc(), func.coalesce(first_partner, WowiLicenseAgreement.id_num, "")))
+    return query.order_by(*ordering, WowiLicenseAgreement.id_num, WowiLicenseAgreement.id).limit(limit).all()
+
+
+def _search_garage_objects(search_text: str, limit: int, include_use_units: bool) -> list[dict[str, Any]]:
+    type_ids = _garage_usage_type_ids()
     if not type_ids or limit <= 0:
         return []
     today = directory_today()
@@ -1956,9 +2016,7 @@ def _search_garage_objects(search_text: str, limit: int, include_use_units: bool
         joinedload(WowiUseUnit.building).joinedload(WowiBuilding.economic_unit),
         selectinload(WowiUseUnit.license_agreements).selectinload(WowiLicenseAgreement.contractors),
     ).filter(
-        WowiUseUnit.active.is_(True), WowiUseUnit.usage_type_erp_id.in_(type_ids),
-        or_(WowiUseUnit.usage_type_valid_from.is_(None), WowiUseUnit.usage_type_valid_from <= today),
-        or_(WowiUseUnit.usage_type_valid_to.is_(None), WowiUseUnit.usage_type_valid_to >= today),
+        WowiUseUnit.active.is_(True), _garage_unit_filter(today, type_ids),
         WowiUseUnit.building.has(WowiBuilding.active.is_(True)),
         or_(WowiUseUnit.economic_unit.has(WowiEconomicUnit.active.is_(True)),
             and_(WowiUseUnit.economic_unit_id.is_(None),
@@ -2014,93 +2072,18 @@ def search_commission_objects(
     patterns = _search_patterns(address_text)
     house_match = _building_house_number_filter(house_number)
     unit_house_match = WowiUseUnit.building.has(house_match) if house_number else True
-    agreement_house_match = WowiLicenseAgreement.use_unit.has(unit_house_match) if house_number else True
     today = directory_today()
     choices = []
     seen = set()
 
     unit_match = and_(*(_unit_search_pattern(pattern) for pattern in patterns), unit_house_match)
 
-    if search_context in {
-        "tenant",
-        "all",
-    }:
-        contractors = (
-            WowiContractor.query
-            .join(WowiLicenseAgreement)
-            .filter(
-                _available_contractor_filter(today),
-                _available_agreement_filter(today),
-                agreement_house_match,
-                and_(*(or_(
-                    _search_patterns_filter([pattern], WowiContractor.display_name),
-                    WowiLicenseAgreement.use_unit.has(_unit_search_pattern(pattern)),
-                ) for pattern in patterns)),
-            )
-            .order_by(
-                WowiContractor.display_name.asc()
-            )
-            .limit(limit)
-            .all()
-        )
-
-        for contractor in contractors:
-            agreement = contractor.license_agreement
-
-            if agreement is None:
-                continue
-
-            key = (
-                "license_agreement",
-                agreement.id,
-            )
-            _append_choice(
-                choices,
-                seen,
-                key,
-            )
-
-    vacancy_match = and_(*(or_(
-        _search_patterns_filter([pattern], WowiLicenseAgreement.id_num),
-        WowiLicenseAgreement.use_unit.has(_unit_search_pattern(pattern)),
-        "leerstand".startswith(term.casefold()),
-    ) for term, pattern in zip(terms, patterns)))
-
+    garage_unit = _garage_unit_filter(today, _garage_usage_type_ids())
+    garage_unit_priority = case((garage_unit, 1), else_=0)
+    garage_agreement_priority = case((WowiLicenseAgreement.use_unit.has(garage_unit), 1), else_=0)
     if search_context in {"tenant", "agreement", "all"}:
-        vacancies = WowiLicenseAgreement.query.filter(
-            _available_agreement_filter(today), WowiLicenseAgreement.is_vacancy.is_(True), vacancy_match, agreement_house_match,
-        ).order_by(WowiLicenseAgreement.id_num.asc()).limit(limit).all()
-        for agreement in vacancies:
+        for agreement in _search_agreements(normalized, search_context, today, limit, garage_agreement_priority):
             _append_choice(choices, seen, ("license_agreement", agreement.id))
-
-    if search_context in {
-        "agreement",
-        "all",
-    }:
-        agreements = (
-            WowiLicenseAgreement.query
-            .filter(
-                _available_agreement_filter(today),
-                _search_patterns_filter(original_patterns, WowiLicenseAgreement.id_num),
-                agreement_house_match,
-            )
-            .order_by(
-                WowiLicenseAgreement.id_num.asc()
-            )
-            .limit(limit)
-            .all()
-        )
-
-        for agreement in agreements:
-            key = (
-                "license_agreement",
-                agreement.id,
-            )
-            _append_choice(
-                choices,
-                seen,
-                key,
-            )
 
     if search_context in {
         "use_unit",
@@ -2116,7 +2099,8 @@ def search_commission_objects(
                 unit_match,
             )
             .order_by(
-                WowiUseUnit.id_num.asc()
+                case((func.lower(WowiUseUnit.id_num) == normalized.lower(), 0), else_=1),
+                garage_unit_priority, WowiUseUnit.id_num.asc(), WowiUseUnit.id,
             )
             .limit(limit)
             .all()
@@ -2164,7 +2148,7 @@ def search_commission_objects(
                 _available_agreement_filter(today), WowiUseUnit.active.is_(True),
                 WowiUseUnit.building_id.in_(building_ids),
             ).order_by(
-                WowiUseUnit.id_num.asc(), WowiLicenseAgreement.start_date.asc(), WowiLicenseAgreement.id.asc(),
+                garage_agreement_priority, WowiUseUnit.id_num.asc(), WowiLicenseAgreement.start_date.asc(), WowiLicenseAgreement.id.asc(),
             ).limit(limit).all()
             for agreement in agreements:
                 _append_choice(choices, seen, ("license_agreement", agreement.id))
@@ -2178,7 +2162,7 @@ def search_commission_objects(
         vacant_units = WowiUseUnit.query.filter(
             WowiUseUnit.active.is_(True), WowiUseUnit.building.has(WowiBuilding.active.is_(True)),
             ~WowiUseUnit.license_agreements.any(_current_agreement_filter(today)), vacancy_unit_match, unit_house_match,
-        ).order_by(WowiUseUnit.id_num.asc()).limit(limit).all()
+        ).order_by(garage_unit_priority, WowiUseUnit.id_num.asc(), WowiUseUnit.id).limit(limit).all()
         for use_unit in vacant_units:
             _append_choice(choices, seen, ("use_unit", use_unit.id))
 

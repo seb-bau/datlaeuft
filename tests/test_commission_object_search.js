@@ -333,3 +333,32 @@ test("garage search explains an empty result in German", async () => {
     await state.loadObjects("Musterstraße", "garage");
     assert.equal(state.objectResults.textContent, "Keine passenden Garagen oder Garagenverträge gefunden.");
 });
+
+test("switching from garage search to tenant and contract search sends the new context and selects the normal contract", async () => {
+    const garage = {...futureContract, is_garage: true};
+    const normal = {...futureContract, object_id: 40, tenant_name: "Wohnungsmieter", is_future: false,
+        use_unit: {...futureContract.use_unit, erp_id: 3030, id_num: "NE-WOHNUNG"},
+        license_agreement: {...futureContract.license_agreement, erp_id: 4040, id_num: "MV-WOHNUNG"}};
+    const state = form();
+    const contexts = [];
+    state.fetch = async url => {
+        const context = new URL(url).searchParams.get("context");
+        contexts.push(context);
+        return {ok: true, json: async () => ({items: [context === "garage" ? garage : normal]})};
+    };
+    for (const context of ["garage", "tenant", "agreement"]) {
+        state.objectSearchContext.value = context;
+        await state.loadObjects("Mieter", context);
+        const button = state.objectResults.children[0];
+        if (context === "garage") {
+            assert.match(button["aria-label"], /^Garagenvertrag:/);
+        } else {
+            assert.match(button.textContent, /Wohnungsmieter/);
+            assert.doesNotMatch(button["aria-label"], /Garagenvertrag/);
+            button.click();
+            assert.equal(state.objectType.value, "license_agreement");
+            assert.equal(state.objectId.value, "40");
+        }
+    }
+    assert.deepEqual(contexts, ["garage", "tenant", "agreement"]);
+});

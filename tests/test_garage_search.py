@@ -44,6 +44,85 @@ class GarageSearchTests(unittest.TestCase):
     def usage(self, identity=71, **fields):
         return {"Id": 999, "UseUnitUsageType": {"Id": identity, "Name": "Garage"}, "ValidFrom": "2020-01-01", **fields}
 
+    def normal_contract(self, identity=4999, name="Max Normal", number="MV-NORMAL"):
+        unit = self.models.WowiUseUnit(erp_id=identity + 10000, id_num="NE-Z-NORMAL-" + str(identity), usage_type_erp_id=1,
+            address=self.unit.address, building=self.building, economic_unit=self.economic)
+        agreement = self.models.WowiLicenseAgreement(erp_id=identity, id_num=number, use_unit=unit)
+        tenant = self.models.WowiContractor(erp_id=identity + 20000, license_agreement=agreement,
+            license_agreement_erp_id=identity, display_name=name)
+        self.db.session.add_all([unit, agreement, tenant])
+        self.db.session.commit()
+        return agreement
+
+    def test_normal_contracts_remain_searchable_by_name_address_and_number_with_garage_filter_configured(self):
+        normal = self.normal_contract()
+        for context in ("tenant", "agreement"):
+            for text in ("Max Normal", "MV-NORMAL", "COMMON Straße 1"):
+                with self.subTest(context=context, text=text):
+                    choices = self.directory.search_commission_objects(text, context)
+                    self.assertIn(normal.id, [item["object_id"] for item in choices if item["object_type"] == "license_agreement"])
+        self.assertEqual(self.search("Max Normal"), [])
+        self.assertEqual(self.search("MV-NORMAL"), [])
+
+    def test_garage_contracts_cannot_fill_the_limit_before_normal_contracts_and_units(self):
+        for index in range(35):
+            unit = self.models.WowiUseUnit(erp_id=3200 + index, id_num=f"NE-COMMON-GAR-{index:02}", usage_type_erp_id=71,
+                address=self.unit.address, building=self.building, economic_unit=self.economic)
+            agreement = self.models.WowiLicenseAgreement(erp_id=4200 + index, id_num=f"MV-COMMON-GAR-{index:02}", use_unit=unit)
+            tenant = self.models.WowiContractor(erp_id=5200 + index, license_agreement=agreement,
+                license_agreement_erp_id=4200 + index, display_name="Erika COMMON")
+            self.db.session.add_all([unit, agreement, tenant])
+        self.db.session.commit()
+        normal = self.normal_contract(name="Erika COMMON", number="MV-COMMON-Z-WOHNUNG")
+        for context in ("tenant", "agreement", "use_unit"):
+            with self.subTest(context=context):
+                choices = self.directory.search_commission_objects("COMMON", context, limit=3)
+                self.assertIn(normal.id, [item["object_id"] for item in choices if item["object_type"] == "license_agreement"])
+        garage_choices = self.search("COMMON")
+        self.assertTrue(garage_choices)
+        self.assertTrue(all(item["use_unit"]["erp_id"] != normal.use_unit.erp_id for item in garage_choices))
+
+    def test_result_limit_counts_contracts_instead_of_multiple_contract_partners(self):
+        first = self.normal_contract(identity=4800, name="AA COMMON", number="MV-COMMON-FIRST")
+        for index in range(35):
+            self.db.session.add(self.models.WowiContractor(erp_id=7000 + index, license_agreement=first,
+                license_agreement_erp_id=first.erp_id, display_name=f"AA COMMON {index:02}"))
+        self.db.session.commit()
+        second = self.normal_contract(identity=4801, name="ZZ COMMON", number="MV-COMMON-SECOND")
+        choices = self.directory.search_commission_objects("COMMON", "tenant", limit=2)
+        self.assertEqual([item["object_id"] for item in choices], [first.id, second.id])
+
+    def test_normal_reference_search_handles_number_suffixes_and_keeps_explicit_garage_contracts_findable(self):
+        normal = self.normal_contract(number="MV 7")
+        normal.use_unit.id_num = "NE 8"
+        self.db.session.commit()
+        for context in ("tenant", "agreement"):
+            for text in ("MV 7", "NE 8"):
+                with self.subTest(context=context, text=text):
+                    choices = self.directory.search_commission_objects(text, context)
+                    self.assertIn(normal.id, [item["object_id"] for item in choices])
+            choices = self.directory.search_commission_objects("MV-COMMON", context, limit=1)
+            self.assertEqual([item["object_id"] for item in choices], [self.agreement.id])
+
+    def test_normal_search_excludes_expired_partners_and_filters_inactive_units_before_the_limit(self):
+        first = self.normal_contract(identity=4800, name="AA COMMON", number="MV-COMMON-FIRST")
+        former = self.models.WowiContractor(erp_id=7999, license_agreement=first,
+            license_agreement_erp_id=4800, display_name="Ausgeschiedene Wohnungsmieterin", contractual_use_to=date(2026, 11, 12))
+        self.db.session.add(former)
+        self.db.session.commit()
+        for context in ("tenant", "agreement"):
+            self.assertEqual(self.directory.search_commission_objects("Ausgeschiedene", context), [])
+        first.use_unit.active = False
+        self.db.session.commit()
+        second = self.normal_contract(identity=4801, name="ZZ COMMON", number="MV-COMMON-SECOND")
+        for context in ("tenant", "agreement"):
+            choices = self.directory.search_commission_objects("COMMON", context, limit=1)
+            self.assertEqual([item["object_id"] for item in choices], [second.id])
+        second.end_date = date(2026, 11, 12)
+        self.db.session.commit()
+        for context in ("tenant", "agreement"):
+            self.assertEqual(self.directory.search_commission_objects("MV-COMMON-SECOND", context), [])
+
     def test_settings_accept_a_numeric_array_and_reject_invalid_values_without_overwriting_it(self):
         definition = self.settings.SettingKeys.WOWI_GARAGE_USE_UNIT_TYPE_IDS
         self.settings.settings.set_from_form(definition, "[72, 71, 72]")
