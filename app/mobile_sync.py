@@ -512,7 +512,10 @@ def process_mobile_deliveries(limit=20):
                 commission = db.session.get(Commission, row.payload["commission_id"])
                 if commission is None:
                     raise ValueError("Der Auftrag ist nicht mehr verfügbar.")
-                send_commission_status_email(commission, **{key: row.payload[key] for key in ("event_name", "reason", "submitted_by_name")})
+                send_commission_status_email(commission, **{
+                    key: row.payload[key] for key in ("event_name", "reason", "submitted_by_name", "report_submitted_at")
+                    if key in row.payload
+                })
                 row.state = "sent"
             row.error = None
             if row.state in {"sent", "cancelled"}:
