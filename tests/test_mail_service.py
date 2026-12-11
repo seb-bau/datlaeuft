@@ -216,8 +216,9 @@ class MailServiceTests(unittest.TestCase):
         message.replace_header("From", "first@example.invalid, second@example.invalid")
         duplicate = BytesParser(policy=policy.default).parsebytes(b"From: extra@example.invalid\n" + self.message().as_bytes())
         for item in (message, duplicate):
-            with self.subTest(sender=item.get_all("From")), self.assertRaisesRegex(RuntimeError, "Absenderadresse"):
+            with self.subTest(sender=item.get_all("From")), self.assertRaisesRegex(RuntimeError, "Absenderadresse") as caught:
                 self.mail.send_email(item, smtp_host="smtp.example.invalid", smtp_port=25)
+            self.assertIsInstance(caught.exception.__cause__, ValueError)
         self.smtp_factory.assert_not_called()
         self.http.assert_not_called()
 

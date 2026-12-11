@@ -118,7 +118,8 @@ def send_email(
     if sender_name := configuration[SettingKeys.SMTP_SENDER_NAME.key]:
         sender = policy.default.header_factory("From", str(outgoing_message.get("From", "")))
         if len(outgoing_message.get_all("From", [])) != 1 or sender.defects or len(sender.addresses) != 1:
-            raise RuntimeError("Die E-Mail enthält keine eindeutige gültige Absenderadresse.")
+            error = "Die E-Mail enthält keine eindeutige gültige Absenderadresse."
+            raise RuntimeError(error) from ValueError(error)
         del outgoing_message["From"]
         outgoing_message["From"] = Address(display_name=sender_name, addr_spec=sender.addresses[0].addr_spec)
     if not _valid_single_header(outgoing_message, "Message-ID"):
