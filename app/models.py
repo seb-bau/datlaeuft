@@ -7782,6 +7782,11 @@ class WowiBuilding(db.Model):
 class WowiUseUnit(db.Model):
     __tablename__ = "wowi_use_unit"
 
+    usage_type_erp_id: Mapped[int | None] = mapped_column(db.Integer, index=True)
+    usage_type_name: Mapped[str | None] = mapped_column(db.String(255))
+    usage_type_valid_from: Mapped[date | None] = mapped_column(db.Date)
+    usage_type_valid_to: Mapped[date | None] = mapped_column(db.Date)
+
     id: Mapped[int] = mapped_column(primary_key=True)
     erp_id: Mapped[int] = mapped_column(db.Integer, unique=True, index=True, nullable=False)
     id_num: Mapped[str | None] = mapped_column(db.String(100), index=True)

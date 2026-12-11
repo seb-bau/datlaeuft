@@ -5905,6 +5905,7 @@ def commission_object_search() -> Any:
         "address",
         "agreement",
         "use_unit",
+        "garage",
         "economic_unit",
         "all",
     }

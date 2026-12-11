@@ -7,7 +7,7 @@ from flask import current_app
 from .extensions import db
 from .geocoding import geocode_address
 from .models import WowiBuilding, WowiUseUnit, utc_now
-from .utils import parse_datetime
+from .utils import parse_datetime, use_unit_usage_values
 from .wowiport import WowiportService
 
 
@@ -31,7 +31,7 @@ def sync_wowi_buildings() -> dict[str, int]:
     }
 
     for building in service.client.get_building_lands(
-        fetch_all=True
+        building_land_type="Building", fetch_all=True
     ):
         result["seen"] += 1
         erp_id = _as_int(
@@ -243,6 +243,8 @@ def upsert_wowi_use_unit(
             None,
         )
     )
+    for field, value in use_unit_usage_values(use_unit).items():
+        setattr(item, field, value)
     item.exit_date = None
     item.active = True
     if db.session.is_modified(item, include_collections=False):
@@ -252,20 +254,7 @@ def upsert_wowi_use_unit(
 
 
 def _skip_building(building: Any) -> bool:
-    if getattr(building, "exit_date", None):
-        return True
-
-    id_num = str(getattr(building, "id_num", "") or "")
-
-    if not id_num.startswith("20") and not id_num.startswith("00"):
-        return True
-
-    try:
-        building_number = int(id_num.split(".")[1])
-    except (IndexError, ValueError):
-        return False
-
-    return building_number > 600
+    return bool(getattr(building, "exit_date", None))
 
 
 def _format_address(estate_address: Any) -> str | None:
