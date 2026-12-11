@@ -9464,7 +9464,9 @@ def commission_tenant_charge(commission_id: int) -> Any:
     back_url = url_for("admin.commission_reviews", status=CommissionLocalStatus.TENANT_CHARGE_REVIEW.value)
     try:
         saving = request.method == "POST"
-        commission = review_commission(commission_id, current_user, lock=saving, require_open=False)
+        commission = review_commission(
+            commission_id, current_user, lock=saving, require_open=False, require_assignment=False,
+        )
         if (
             commission.local_status != CommissionLocalStatus.TENANT_CHARGE_REVIEW.value
             or commission.review_resolved_at is not None or commission.deleted_at is not None

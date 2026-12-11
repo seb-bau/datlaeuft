@@ -170,7 +170,7 @@
               {% else %}
               <div>{{ item.tenant_name or 'Kein Mieter zugeordnet' }}</div>
               {% endif %}
-              {% if can_handle_commission_review(item, current_user) %}
+              {% if can_handle_commission_review(item, current_user, require_assignment=False) %}
               <a href="{{ url_for('admin.commission_tenant_charge', commission_id=item.id) }}">Belastungsempfänger bearbeiten</a>
               {% endif %}
               {% endif %}
