@@ -486,8 +486,16 @@ class SettingKeys:
         "smtp.sender",
         SettingValueType.STRING,
         "",
-        "Absenderadresse",
+        "Angezeigte Absenderadresse",
         "E-Mail",
+    )
+    SMTP_SENDER_NAME = SettingDefinition[str](
+        "smtp.sender_name", SettingValueType.STRING, "",
+        "Angezeigter Absendername", "E-Mail",
+    )
+    SMTP_ENVELOPE_SENDER = SettingDefinition[str](
+        "smtp.envelope_sender", SettingValueType.STRING, "",
+        "Envelope-Absenderadresse (SMTP)", "E-Mail",
     )
     SMTP_DEBUG_RECIPIENT = SettingDefinition[str](
         "smtp.debug_recipient",
@@ -1098,7 +1106,18 @@ def validate_debug_email_address(value: str) -> str:
 def validate_mail_transport_setting(key: str, value: str) -> str:
     if not isinstance(value, str):
         raise ValueError("Die E-Mail-Einstellung muss als Text angegeben werden.")
+    if key in {SettingKeys.SMTP_SENDER_NAME.key, SettingKeys.SMTP_ENVELOPE_SENDER.key} and any(
+        ord(character) < 32 or ord(character) == 127 for character in value
+    ):
+        raise ValueError("Die Absenderangaben dürfen keine Zeilenumbrüche oder Steuerzeichen enthalten.")
     value = value.strip()
+    if key == SettingKeys.SMTP_SENDER_NAME.key and len(value) > 200:
+        raise ValueError("Der Absendername darf höchstens 200 Zeichen lang sein.")
+    if key == SettingKeys.SMTP_ENVELOPE_SENDER.key:
+        try:
+            value = validate_debug_email_address(value)
+        except ValueError as exc:
+            raise ValueError("Bitte genau eine gültige Envelope-Absenderadresse ohne Anzeigenamen eingeben oder das Feld leer lassen.") from exc
     if key == SettingKeys.MAIL_PROVIDER.key and value not in {"smtp", "mailgun"}:
         raise ValueError("Bitte SMTP oder Mailgun als Versanddienst auswählen.")
     if key == SettingKeys.MAILGUN_REGION.key and value not in {"eu", "us", "au"}:
@@ -1123,7 +1142,8 @@ def validate_mail_transport_setting(key: str, value: str) -> str:
 
 def _transport_configuration(connection) -> dict[str, str]:
     definitions = (SettingKeys.MAIL_PROVIDER, SettingKeys.MAILGUN_REGION,
-                   SettingKeys.MAILGUN_DOMAIN, SettingKeys.MAILGUN_API_KEY)
+                   SettingKeys.MAILGUN_DOMAIN, SettingKeys.MAILGUN_API_KEY,
+                   SettingKeys.SMTP_SENDER_NAME, SettingKeys.SMTP_ENVELOPE_SENDER)
     values = dict(connection.execute(select(AppSetting.key, AppSetting.value_text).where(
         AppSetting.key.in_([definition.key for definition in definitions]),
     )).all())
@@ -1173,6 +1193,7 @@ class SettingsService:
         if definition.key in {
             SettingKeys.MAIL_PROVIDER.key, SettingKeys.MAILGUN_REGION.key,
             SettingKeys.MAILGUN_DOMAIN.key, SettingKeys.MAILGUN_API_KEY.key,
+            SettingKeys.SMTP_SENDER_NAME.key, SettingKeys.SMTP_ENVELOPE_SENDER.key,
         }:
             value = cast(T, validate_mail_transport_setting(definition.key, value))
         if definition.key == SettingKeys.DMS_RECHARGE_IMPORT_FIELDS.key and (
@@ -1277,6 +1298,8 @@ class SettingsService:
             SettingKeys.MAIL_PROVIDER.key,
             SettingKeys.MAILGUN_REGION.key,
             SettingKeys.MAILGUN_DOMAIN.key,
+            SettingKeys.SMTP_SENDER_NAME.key,
+            SettingKeys.SMTP_ENVELOPE_SENDER.key,
             SettingKeys.SMTP_DEBUG_RECIPIENT.key,
             SettingKeys.SMTP_EXTERNAL_DEBUG_RECIPIENT.key,
             SettingKeys.INVOICE_TENANT_CHARGE_CUTOFF_DAY.key,

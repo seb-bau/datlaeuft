@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from copy import deepcopy
 from email import policy
+from email.headerregistry import Address
 from email.message import EmailMessage
 from email.utils import formatdate, getaddresses, make_msgid, parseaddr
 import smtplib
@@ -114,6 +115,13 @@ def send_email(
         raise RuntimeError(error) from ValueError(error)
 
     outgoing_message = deepcopy(message)
+    if sender_name := configuration[SettingKeys.SMTP_SENDER_NAME.key]:
+        sender = policy.default.header_factory("From", str(outgoing_message.get("From", "")))
+        if len(outgoing_message.get_all("From", [])) != 1 or sender.defects or len(sender.addresses) != 1:
+            error = "Die E-Mail enthält keine eindeutige gültige Absenderadresse."
+            raise RuntimeError(error) from ValueError(error)
+        del outgoing_message["From"]
+        outgoing_message["From"] = Address(display_name=sender_name, addr_spec=sender.addresses[0].addr_spec)
     if not _valid_single_header(outgoing_message, "Message-ID"):
         del outgoing_message["Message-ID"]
         sender_domain = parseaddr(str(outgoing_message.get("From", "")))[1].rpartition("@")[2]
@@ -153,7 +161,11 @@ def send_email(
             _send_mailgun(outgoing_message, configuration, recipients)
         else:
             with smtplib.SMTP(smtp_host, smtp_port, timeout=20) as smtp:
-                smtp.send_message(outgoing_message, to_addrs=recipients)
+                smtp.send_message(
+                    outgoing_message,
+                    from_addr=configuration[SettingKeys.SMTP_ENVELOPE_SENDER.key] or None,
+                    to_addrs=recipients,
+                )
     except ValueError as exc:
         raise RuntimeError(f"Die E-Mail konnte nicht versendet werden: {exc}") from exc
     except (OSError, smtplib.SMTPException) as exc:

@@ -24,7 +24,16 @@
           <option value="smtp" {% if value == "smtp" %}selected{% endif %}>SMTP-Server</option>
           <option value="mailgun" {% if value == "mailgun" %}selected{% endif %}>Mailgun-API</option>
         </select>
-        <div class="form-text">Die Absenderadresse und beide Debug-Einstellungen gelten für beide Versanddienste. Bei Mailgun wird kein SMTP-Server benötigt.</div>
+        <div class="form-text">Die angezeigte Absenderadresse, der Absendername und beide Debug-Einstellungen gelten für beide Versanddienste. Bei Mailgun wird kein SMTP-Server benötigt.</div>
+        {% elif definition.key == "smtp.sender" %}
+        <input class="form-control" type="text" name="{{ definition.key }}" value="{{ value }}" placeholder="service@beispiel.de">
+        <div class="form-text">Diese E-Mail-Adresse sehen die Empfänger als Absender. Bereits gespeicherte Angaben im Format „Name &lt;adresse@beispiel.de&gt;“ bleiben gültig.</div>
+        {% elif definition.key == "smtp.sender_name" %}
+        <input class="form-control" type="text" name="{{ definition.key }}" value="{{ value }}" maxlength="200" placeholder="MachMa!">
+        <div class="form-text">Dieser Name wird neben der Absenderadresse angezeigt, zum Beispiel „MachMa! &lt;service@beispiel.de&gt;“. Leer lassen, um die bisherige Absenderangabe zu verwenden.</div>
+        {% elif definition.key == "smtp.envelope_sender" %}
+        <input class="form-control" type="email" name="{{ definition.key }}" value="{{ value }}" placeholder="ruecklaeufer@beispiel.de">
+        <div class="form-text">Technische Absenderadresse für SMTP und Unzustellbarkeitsmeldungen. Ohne Anzeigenamen eingeben. Leer lassen, um die bisherige Absenderadresse zu verwenden. Bei Mailgun wird die technische Absenderdomain über die Mailgun-Versanddomain bestimmt; dieses Feld gilt nur für SMTP.</div>
         {% elif definition.key == "mailgun.region" %}
         <select class="form-select" name="{{ definition.key }}">
           <option value="eu" {% if value == "eu" %}selected{% endif %}>Europa (EU)</option>
