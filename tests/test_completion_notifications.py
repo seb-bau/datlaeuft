@@ -1,3 +1,4 @@
+import ast
 import importlib
 import importlib.util
 import json
@@ -6,8 +7,12 @@ import sys
 import types
 import unittest
 from datetime import datetime, timedelta, timezone
+from email import policy
+from email.parser import BytesParser
 from pathlib import Path
-from unittest.mock import patch
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event
+from unittest.mock import Mock, patch
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
@@ -36,6 +41,8 @@ class CompletionNotificationTests(unittest.TestCase):
         cls.addClassCleanup(module_patch.stop)
         cls.models = importlib.import_module(cls.package_name + ".models")
         cls.notifications = importlib.import_module(cls.package_name + ".completion_notifications")
+        cls.status_service = importlib.import_module(cls.package_name + ".process_info_service")
+        cls.mail_service = importlib.import_module(cls.package_name + ".mail_service")
         cls.settings = importlib.import_module(cls.package_name + ".settings")
         cls.templates = importlib.import_module(cls.package_name + ".email_templates")
         cls.tables = [model.__table__ for model in (
@@ -83,6 +90,168 @@ class CompletionNotificationTests(unittest.TestCase):
 
     def process(self):
         return self.notifications.process_completion_notification_batch()
+
+    def send_status(self, commission, recipients=None, **values):
+        with patch.object(self.status_service, "commission_notification_emails", return_value=recipients or [self.creator.email]):
+            self.status_service.send_commission_status_email(
+                commission,
+                event_name="Auftrag abgelehnt" if commission.rejected_at else "Auftrag nicht erfolgreich abgeschlossen",
+                reason=commission.completion_reason,
+                submitted_by_name=self.craftsman.display_name,
+                **values,
+            )
+
+    def test_status_and_review_mail_share_delivery_for_both_failure_types_in_either_order(self):
+        for rejected in (False, True):
+            for status_first in (False, True):
+                with self.subTest(rejected=rejected, status_first=status_first):
+                    commission = self.commission(rejected_at=self.now if rejected else None)
+                    self.send_email.reset_mock()
+                    if status_first:
+                        self.send_status(commission)
+                    self.process()
+                    if not status_first:
+                        self.send_status(commission)
+                    self.process()
+                    self.send_email.assert_called_once()
+                    self.assertEqual(str(self.send_email.call_args.args[0]["To"]), self.creator.email)
+                    item = self.models.CommissionCompletionNotification.query.filter_by(commission_id=commission.id).one()
+                    self.assertEqual(item.state, "sent")
+                    self.assertEqual(item.payload["sent_recipients"], [self.creator.email])
+
+    def test_different_official_and_creator_still_receive_their_own_mail_in_either_order(self):
+        for status_first in (False, True):
+            with self.subTest(status_first=status_first):
+                commission = self.commission(rejected_at=self.now)
+                self.send_email.reset_mock()
+                if status_first:
+                    self.send_status(commission, [self.assigned.email])
+                self.process()
+                if not status_first:
+                    self.send_status(commission, [self.assigned.email])
+                self.process()
+                messages = {str(call.args[0]["To"]): str(call.args[0]["Subject"]) for call in self.send_email.call_args_list}
+                self.assertEqual(self.send_email.call_count, 2)
+                self.assertIn("abgelehnt", messages[self.assigned.email])
+                self.assertIn("nicht abgeschlossen", messages[self.creator.email])
+
+    def test_overlapping_recipient_lists_and_case_differences_do_not_send_again(self):
+        commission = self.commission(rejected_at=self.now)
+        self.process()
+        self.send_status(commission, [self.creator.email.upper(), self.assigned.email, self.assigned.email.upper()])
+        self.send_status(commission, [self.creator.email, self.assigned.email])
+        self.assertEqual(self.send_email.call_count, 2)
+        self.assertEqual(str(self.send_email.call_args.args[0]["To"]), self.assigned.email)
+        item = self.models.CommissionCompletionNotification.query.one()
+        self.assertEqual(set(item.payload["sent_recipients"]), {self.creator.email, self.assigned.email})
+
+    def test_failed_status_mail_does_not_suppress_the_review_mail_or_duplicate_its_retry(self):
+        commission = self.commission(rejected_at=self.now)
+        self.send_email.side_effect = RuntimeError("SMTP nicht erreichbar")
+        with self.assertRaises(RuntimeError):
+            self.send_status(commission)
+        self.db.session.rollback()
+        self.send_email.side_effect = None
+        self.send_email.reset_mock()
+        self.process()
+        self.send_status(commission)
+        self.send_email.assert_called_once()
+
+    def test_status_mail_can_recover_a_failed_review_delivery_without_a_second_mail(self):
+        commission = self.commission(rejected_at=self.now)
+        self.send_email.side_effect = RuntimeError("SMTP nicht erreichbar")
+        with self.assertLogs(self.app.logger, level="ERROR"):
+            self.process()
+        self.send_email.side_effect = None
+        self.send_email.reset_mock()
+        self.send_status(commission)
+        item = self.models.CommissionCompletionNotification.query.one()
+        item.available_at = self.now - timedelta(days=1)
+        self.db.session.commit()
+        self.process()
+        self.send_email.assert_called_once()
+        self.assertEqual(item.state, "sent")
+
+    def test_a_later_report_to_the_same_person_is_a_new_notification(self):
+        commission = self.commission(rejected_at=self.now)
+        self.send_status(commission)
+        self.process()
+        commission.completion_submitted_at = self.now + timedelta(days=1)
+        commission.rejected_at = commission.completion_submitted_at
+        self.db.session.commit()
+        self.send_status(commission)
+        self.process()
+        self.assertEqual(self.send_email.call_count, 2)
+        self.assertEqual(self.models.CommissionCompletionNotification.query.filter_by(state="sent").count(), 2)
+
+    def test_old_queued_status_does_not_send_or_claim_the_current_report(self):
+        commission = self.commission(rejected_at=self.now)
+        self.send_status(commission, report_submitted_at=(self.now - timedelta(days=1)).isoformat())
+        self.send_email.assert_not_called()
+        self.assertEqual(self.models.CommissionCompletionNotification.query.count(), 0)
+        self.process()
+        self.send_email.assert_called_once()
+
+    def test_mobile_status_queue_captures_the_persisted_report_timestamp(self):
+        commission = self.commission(rejected_at=self.now)
+        sa.orm.attributes.set_committed_value(commission, "completion_submitted_at", self.now + timedelta(microseconds=123456))
+        source = ast.parse((self.root / "app/api.py").read_text())
+        function = next(node for node in source.body if isinstance(node, ast.FunctionDef) and node.name == "send_commission_status_notification")
+        deferred = Mock(return_value=True)
+        namespace = {
+            "Commission": self.models.Commission, "db": self.db,
+            "ensure_utc": self.notifications.ensure_utc, "mobile_transaction_active": lambda: True,
+            "defer_mobile_delivery": deferred,
+        }
+        exec(compile(ast.Module(body=[function], type_ignores=[]), "api.py", "exec"), namespace)
+        namespace[function.name](commission, event_name="Auftrag abgelehnt", reason="Nicht zuständig", submitted_by_name="Handwerker")
+        self.assertEqual(deferred.call_args.args[1]["report_submitted_at"], self.now.isoformat())
+
+    def test_previously_sent_review_payloads_are_respected_without_new_receipt_fields(self):
+        commission = self.commission(rejected_at=self.now)
+        item = self.notifications.completion_report_notification(commission)
+        item.state = "sent"
+        item.payload = self.notifications.completion_notification_payload(commission, incomplete=True)
+        self.db.session.commit()
+        self.send_status(commission)
+        self.send_email.assert_not_called()
+        self.send_status(commission, [self.assigned.email])
+        self.send_email.assert_called_once()
+        self.assertEqual(str(self.send_email.call_args.args[0]["To"]), self.assigned.email)
+
+    def test_deduplicated_report_mail_keeps_debug_redirection_for_smtp_and_mailgun(self):
+        self.settings.settings.set(self.settings.SettingKeys.SMTP_DEBUG_RECIPIENT, "debug@example.invalid")
+        self.settings.settings.set(self.settings.SettingKeys.SMTP_SENDER_NAME, "MachMa!")
+        self.settings.settings.set(self.settings.SettingKeys.SMTP_ENVELOPE_SENDER, "bounces@example.invalid")
+        for provider in ("smtp", "mailgun"):
+            with self.subTest(provider=provider):
+                self.settings.settings.set(self.settings.SettingKeys.MAIL_PROVIDER, provider)
+                self.settings.settings.set(self.settings.SettingKeys.MAILGUN_DOMAIN, "mg.example.invalid")
+                self.settings.settings.set(self.settings.SettingKeys.MAILGUN_API_KEY, "test-key")
+                self.db.session.commit()
+                commission = self.commission(rejected_at=self.now)
+                with patch.object(self.notifications, "send_email", self.mail_service.send_email), \
+                        patch.object(self.mail_service.smtplib, "SMTP") as smtp, \
+                        patch.object(self.mail_service.requests, "post") as http:
+                    http.return_value = Mock(status_code=200)
+                    http.return_value.json.return_value = {"id": "<test@example.invalid>"}
+                    self.send_status(commission)
+                    self.process()
+                    if provider == "smtp":
+                        transport = smtp.return_value.__enter__.return_value.send_message
+                        transport.assert_called_once()
+                        message = transport.call_args.args[0]
+                        self.assertEqual(transport.call_args.kwargs["to_addrs"], ["debug@example.invalid"])
+                        self.assertEqual(transport.call_args.kwargs["from_addr"], "bounces@example.invalid")
+                        http.assert_not_called()
+                    else:
+                        http.assert_called_once()
+                        self.assertEqual(http.call_args.kwargs["data"], [("to", "debug@example.invalid")])
+                        message = BytesParser(policy=policy.default).parsebytes(http.call_args.kwargs["files"]["message"][1])
+                        smtp.assert_not_called()
+                    self.assertEqual(str(message["To"]), "debug@example.invalid")
+                    self.assertTrue(str(message["Subject"]).startswith("[DEBUG] "))
+                    self.assertEqual(message["From"].addresses[0].display_name, "MachMa!")
 
     def test_incomplete_report_notifies_the_creator_with_reason_and_link_without_opt_in(self):
         commission = self.commission()
@@ -208,6 +377,64 @@ class CompletionNotificationTests(unittest.TestCase):
         )
         self.assertIn("nicht abgeschlossen", content["subject"])
         self.assertIn("Ersatzteil fehlt.", content["body"])
+
+
+@unittest.skipUnless(os.environ.get("DATLAEUFT_TEST_DATABASE_URL"), "Für die gleichzeitigen Versandtests ist MariaDB erforderlich.")
+class CompletionNotificationConcurrencyTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        CompletionNotificationTests.setUpClass.__func__(cls)
+
+    def test_parallel_senders_share_one_delivery_receipt(self):
+        database_url = os.environ["DATLAEUFT_TEST_DATABASE_URL"]
+        if not (make_url(database_url).database or "").startswith("datlaeuft_test_"):
+            raise ValueError("Für diese Tests ist eine eigene Testdatenbank erforderlich.")
+        app = Flask(__name__ + "_concurrency")
+        app.config.update(SQLALCHEMY_DATABASE_URI=database_url, TESTING=True)
+        self.db.init_app(app)
+        metadata = sa.MetaData()
+        for model in (self.models.Commission, self.models.CommissionCompletionNotification):
+            sa.Table(model.__tablename__, metadata, *[
+                sa.Column(column.name, column.type, primary_key=column.primary_key, nullable=column.nullable,
+                          server_default=column.server_default.arg if column.server_default is not None else None)
+                for column in model.__table__.columns
+            ])
+        metadata.tables["commission_completion_notification"].append_constraint(sa.UniqueConstraint("commission_id", "notification_key"))
+        with app.app_context():
+            with self.db.engine.begin() as connection:
+                connection.execute(sa.text("SET FOREIGN_KEY_CHECKS=0"))
+                metadata.drop_all(connection)
+                metadata.create_all(connection)
+                connection.execute(sa.text("SET FOREIGN_KEY_CHECKS=1"))
+            commission = self.models.Commission(local_status="completion_review", completion_submitted_at=datetime.now(timezone.utc), completion_successful=False)
+            self.db.session.add(commission)
+            self.db.session.commit()
+            commission_id = commission.id
+        barrier = Barrier(2)
+
+        def send():
+            from email.message import EmailMessage
+
+            with app.app_context():
+                commission = self.db.session.get(self.models.Commission, commission_id)
+                barrier.wait(timeout=10)
+                item = self.notifications.completion_report_notification(commission)
+                message = EmailMessage()
+                message["To"] = "office@example.invalid"
+                message.set_content("Auftrag abgelehnt")
+                self.notifications.send_report_email(item, message, smtp_host="smtp.example.invalid", smtp_port=25)
+                self.db.session.remove()
+
+        with patch.object(self.notifications, "send_email", side_effect=lambda *args, **kwargs: Event().wait(0.1)) as smtp:
+            with ThreadPoolExecutor(max_workers=2) as executor:
+                futures = [executor.submit(send) for _ in range(2)]
+                for future in futures:
+                    future.result(timeout=20)
+            smtp.assert_called_once()
+        with app.app_context():
+            item = self.models.CommissionCompletionNotification.query.one()
+            self.assertEqual(item.payload["sent_recipients"], ["office@example.invalid"])
+            self.db.session.remove()
 
 
 class CompletionNotificationMigrationTests(unittest.TestCase):
