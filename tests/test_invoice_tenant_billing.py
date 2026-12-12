@@ -744,6 +744,154 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         ))
         return former
 
+    def invoice_commission(self, **values):
+        commission = self.models.Commission(
+            local_status="tenant_charge_review", tenant_charge_requested=True,
+            commission_type_erp_id=100, company_code_erp_id=self.company.erp_id,
+            license_agreement_id=self.agreement.erp_id, use_unit_id=self.unit.erp_id,
+            tenant_name=self.tenant.display_name, created_by_user_id=self.creator.id,
+            apartment_address=self.unit.address, **values,
+        )
+        self.db.session.add(commission)
+        self.db.session.commit()
+        return commission
+
+    def test_invoice_only_user_selects_a_former_tenant_without_review_access(self):
+        former = self.configure_tenant_charge_contracts()
+        commission = self.invoice_commission(erp_idnum="A-21")
+        self.reviewer.is_foreman = False
+        self.reviewer.can_manage_invoices = True
+        self.db.session.commit()
+        self.login(self.reviewer)
+        url = "/admin/invoices/new"
+        data = {"mode": "selected", "commission_ids": str(commission.id)}
+        self.assertEqual(self.client.get(f"/admin/commissions/{commission.id}/tenant-charge").status_code, 403)
+        page = etree.HTML(self.client.get(url).data)
+        self.assertTrue(page.xpath("//input[@name='commission_ids' and not(@disabled)]"))
+        self.remote.get_tenant_charge_agreements.assert_not_called()
+        response = self.client.post(url, data=data)
+        self.assertEqual(response.status_code, 200)
+        dialog = etree.HTML(response.data).xpath("//dialog")[0]
+        self.assertIn("A-21", "".join(dialog.itertext()))
+        self.assertIn("Vormieter", "".join(dialog.itertext()))
+        self.assertEqual(dialog.xpath(".//input[@name='commission_ids']/@value"), [str(commission.id)])
+        self.assertCountEqual(dialog.xpath(".//input[@name='tenant_charge_recipient' and @required]/@value"), [
+            "9000:8101", f"{self.agreement.erp_id}:5000", "9002:8102",
+        ])
+        self.assertIsNone(commission.tenant_charge_target)
+        self.assertEqual(self.models.Invoice.query.count(), 0)
+        data["tenant_charge_recipient"] = "9000:8101"
+        response = self.client.post(url, data=data)
+        self.assertEqual(response.status_code, 302)
+        invoice = self.models.Invoice.query.one()
+        self.assertTrue(response.location.endswith(f"/invoices/{invoice.id}"))
+        self.assertEqual(invoice.tenant_billing_reference["tenant_address"]["street"], former["street"])
+        self.assertEqual(invoice.billing_contract_number, "MV-ALT")
+        self.assertEqual(commission.tenant_charge_target["person_id"], former["person_id"])
+        self.assertEqual(commission.tenant_name, self.tenant.display_name)
+        self.assertEqual(commission.license_agreement_id, self.agreement.erp_id)
+        entry = self.models.AuditLog.query.filter_by(action="commission.tenant_charge.update").one()
+        self.assertEqual(entry.actor_user_id, self.reviewer.id)
+        self.assertEqual(self.client.post(url, data=data).status_code, 200)
+        self.assertEqual(self.models.Invoice.query.count(), 1)
+
+    def test_invoice_dialog_checks_access_and_order_status_before_loading_tenants(self):
+        self.configure_tenant_charge_contracts()
+        commission = self.invoice_commission()
+        url = "/admin/invoices/new"
+        data = {"mode": "selected", "commission_ids": str(commission.id)}
+        self.login(self.craftsman)
+        self.assertEqual(self.client.post(url, data=data).status_code, 403)
+        self.login(self.creator)
+        for field, value in (("deleted_at", self.models.utc_now()), ("review_resolved_at", self.models.utc_now()),
+                             ("local_status", "done"), ("use_unit_id", None)):
+            with self.subTest(field=field):
+                previous = getattr(commission, field)
+                setattr(commission, field, value)
+                self.db.session.commit()
+                for selection in ({}, {"tenant_charge_recipient": "9000:8101"}):
+                    response = self.client.post(url, data={**data, **selection})
+                    self.assertEqual(response.status_code, 200)
+                    self.assertNotIn(b"invoiceChargeDialog", response.data)
+                setattr(commission, field, previous)
+                self.db.session.commit()
+        self.remote.get_tenant_charge_agreements.assert_not_called()
+        self.assertIsNone(commission.tenant_charge_target)
+        self.assertEqual(self.models.Invoice.query.count(), 0)
+
+    def test_invoice_dialog_groups_joint_contract_and_uses_selected_address_on_offer(self):
+        self.configure_tenant_charge_contracts()
+        partner = {**self.party, "person_id": 5100, "name": "Zweiter Vertragspartner", "street": "Weg 5"}
+        self.remote.get_invoice_recipient_candidates(self.agreement.erp_id).append(partner)
+        commission = self.invoice_commission()
+        offer = self.draft("offer")
+        offer.commission = commission
+        self.db.session.commit()
+        data = {"mode": "selected", "commission_ids": str(commission.id)}
+        response = self.client.post("/admin/invoices/new", data=data)
+        groups = etree.HTML(response.data).xpath("//dialog//fieldset[contains(legend, $number)]", number=self.agreement.id_num)
+        self.assertEqual(len(groups), 1)
+        self.assertEqual(len(groups[0].xpath(".//input[@type='radio' and not(@checked)]")), 2)
+        data["tenant_charge_recipient"] = f"{self.agreement.erp_id}:5100"
+        self.assertEqual(self.client.post("/admin/invoices/new", data=data).status_code, 302)
+        invoice = self.models.Invoice.query.one()
+        self.assertEqual(offer.invoice, invoice)
+        self.assertEqual(invoice.tenant_billing_reference["tenant_address"]["street"], partner["street"])
+        self.assertEqual(invoice.positions[0].unit_price_net, offer.positions[0].unit_price_net)
+
+    def test_invoice_charge_rechecks_validity_and_keeps_assignment_atomic(self):
+        former = self.configure_tenant_charge_contracts()
+        commission = self.invoice_commission()
+        data = {"mode": "selected", "commission_ids": str(commission.id)}
+        url = "/admin/invoices/new"
+        for value in ("", "9003:8103", "9999:8101", "9000:5000"):
+            with self.subTest(value=value):
+                response = self.client.post(url, data={**data, "tenant_charge_recipient": value})
+                self.assertEqual(response.status_code, 200)
+                self.assertIsNone(commission.tenant_charge_target)
+        data["tenant_charge_recipient"] = "9000:8101"
+        with patch.dict(former, {"street": ""}):
+            self.assertEqual(self.client.post(url, data=data).status_code, 200)
+        with patch.object(self.invoice_service, "add_invoice_suggestions", side_effect=ValueError("Fehler im Entwurf")):
+            self.assertEqual(self.client.post(url, data=data).status_code, 200)
+        self.db.session.refresh(commission)
+        self.assertIsNone(commission.tenant_charge_target)
+        commission.tenant_charge_target = {"agreement_id": self.agreement.erp_id, "person_id": 5000,
+                                           "agreement_number": self.agreement.id_num, "name": self.party["name"]}
+        self.db.session.commit()
+        self.assertEqual(self.client.post(url, data=data).status_code, 200)
+        self.assertEqual(commission.tenant_charge_target["person_id"], 5000)
+        self.assertEqual(self.models.Invoice.query.count(), 0)
+        self.assertEqual(self.models.AuditLog.query.filter_by(action="commission.tenant_charge.update").count(), 0)
+
+    def test_invoice_dialog_keeps_existing_assignment_and_checks_combined_orders(self):
+        self.configure_tenant_charge_contracts()
+        saved = {"agreement_id": 9000, "agreement_number": "MV-ALT", "person_id": 8101, "name": "Gespeicherter Name"}
+        first = self.invoice_commission(tenant_charge_target=saved)
+        second = self.invoice_commission()
+        third = self.invoice_commission()
+        url = "/admin/invoices/new"
+        data = {"mode": "selected", "commission_ids": [str(item.id) for item in (first, second, third)]}
+        page = etree.HTML(self.client.post(url, data=data).data)
+        self.assertCountEqual(page.xpath("//dialog//input[@name='commission_ids']/@value"), data["commission_ids"])
+        self.assertEqual(page.xpath("//dialog//input[@name='tenant_charge_recipient']/@value"), ["9000:8101"])
+        data["tenant_charge_recipient"] = f"{self.agreement.erp_id}:5000"
+        self.assertEqual(self.client.post(url, data=data).status_code, 200)
+        self.assertIsNone(second.tenant_charge_target)
+        data["tenant_charge_recipient"] = "9000:8101"
+        third.use_unit_id = 9999
+        self.db.session.commit()
+        self.assertEqual(self.client.post(url, data=data).status_code, 200)
+        self.assertIsNone(second.tenant_charge_target)
+        third.use_unit_id = self.unit.erp_id
+        self.db.session.commit()
+        self.assertEqual(self.client.post(url, data=data).status_code, 302)
+        self.assertEqual(first.tenant_charge_target, saved)
+        self.assertEqual(second.tenant_charge_target, third.tenant_charge_target)
+        self.assertEqual(second.tenant_charge_target["person_id"], 8101)
+        self.assertEqual(len(self.models.Invoice.query.one().commission_links), 3)
+        self.assertEqual(self.models.AuditLog.query.filter_by(action="commission.tenant_charge.update").count(), 2)
+
     def foreign_tenant_charge_review(self):
         former = self.configure_tenant_charge_contracts()
         review_service = importlib.import_module(self.package_name + ".commission_followup")

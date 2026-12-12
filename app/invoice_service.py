@@ -123,6 +123,7 @@ def available_invoice_commissions(
             issuer.active.is_(True),
             issuer.document_creation_disabled.is_(False),
             Commission.deleted_at.is_(None),
+            Commission.review_resolved_at.is_(None),
             Commission.local_status
             == CommissionLocalStatus
             .TENANT_CHARGE_REVIEW.value,
@@ -225,6 +226,7 @@ def create_offer_invoice_draft(
     offer: Offer,
     *,
     created_by: User | None = None,
+    billing_recipient: tuple[TenantBillingAgreement, WowiCompanyCode, dict] | None = None,
 ) -> Invoice:
     if offer.commission is None:
         raise ValueError(
@@ -250,7 +252,7 @@ def create_offer_invoice_draft(
     commission = offer.commission
     agreement_id = offer.license_agreement_erp_id or commission.license_agreement_id
     if commission.local_status == CommissionLocalStatus.TENANT_CHARGE_REVIEW.value and commission.tenant_charge_default():
-        agreement, company, recipient = commission_billing_recipient(commission)
+        agreement, company, recipient = billing_recipient or commission_billing_recipient([commission])
         if company.id != offer.company_code_id:
             raise ValueError("Belastungsvertrag und Buchwerk des Angebots stimmen nicht überein.")
         invoice = create_free_invoice_draft(tenant_billing_issuer(company), created_by)
@@ -356,9 +358,27 @@ def create_offer_invoice_draft(
     return invoice
 
 
+def pending_invoice_charges(commissions: list[Commission]) -> list[Commission]:
+    type_ids = Commission.tenant_charge_type_ids()
+    pending = [item for item in commissions if item.tenant_charge_target is None and item.tenant_charge_default(type_ids)]
+    if pending:
+        if not pending[0].use_unit_id:
+            raise ValueError("Für die Mieterbelastung fehlt die Wohnung im Auftrag.")
+        if any(item.use_unit_id != pending[0].use_unit_id for item in commissions):
+            raise ValueError("Bitte wählen Sie für die gemeinsame Mieterbelastung nur Aufträge derselben Wohnung aus.")
+        if not all(item.tenant_charge_default(type_ids) for item in commissions):
+            raise ValueError("Bitte übernehmen Sie Aufträge mit und ohne Belastungsauswahl getrennt.")
+        assigned = [item for item in commissions if item.tenant_charge_target]
+        if assigned:
+            validate_commission_recipients(assigned)
+    return pending
+
+
 def create_commission_invoice_draft(
         commissions: list[Commission],
         created_by: User,
+        *,
+        tenant_charge_recipient: str | None = None,
 ) -> Invoice:
     if not commissions:
         raise ValueError(
@@ -368,9 +388,7 @@ def create_commission_invoice_draft(
 
     for commission in sorted(commissions, key=lambda item: item.id):
         db.session.refresh(commission, with_for_update=True)
-    validate_commission_selection(
-        commissions
-    )
+    validate_commission_availability(commissions)
 
     company_code_erp_id = (
         commissions[0].company_code_erp_id
@@ -391,22 +409,21 @@ def create_commission_invoice_draft(
         )
 
     commission = commissions[0]
-    billing_recipient = None
-    if commission.tenant_charge_default():
+    billing_recipient = commission_billing_recipient(commissions, selection=tenant_charge_recipient)
+    if billing_recipient is not None:
+        agreement, billing_company, recipient = billing_recipient
+        if billing_company.id != company_code.id:
+            raise ValueError("Der Belastungsvertrag gehört zu einem anderen Buchwerk als der Auftrag.")
         offer = Offer.query.filter(
             Offer.commission_id.in_([item.id for item in commissions]), Offer.invoice_id.is_(None),
         ).with_for_update().first()
         if offer is not None:
             if len(commissions) != 1:
                 raise ValueError("Aufträge aus Angeboten können nur einzeln übernommen werden.")
-            invoice = create_offer_invoice_draft(offer, created_by=created_by)
+            invoice = create_offer_invoice_draft(offer, created_by=created_by, billing_recipient=billing_recipient)
             offer.status = OfferStatus.READY_FOR_INVOICE.value
             offer.status_note = None
             return invoice
-        agreement, billing_company, recipient = commission_billing_recipient(commission)
-        if billing_company.id != company_code.id:
-            raise ValueError("Der Belastungsvertrag gehört zu einem anderen Buchwerk als der Auftrag.")
-        billing_recipient = (agreement, recipient)
 
     issuer = tenant_billing_issuer(company_code)
     invoice = create_invoice_draft(
@@ -416,7 +433,6 @@ def create_commission_invoice_draft(
     )
 
     if billing_recipient is not None:
-        agreement, recipient = billing_recipient
         _apply_agreement_invoice_recipient(invoice, agreement, company_code, recipient)
     elif company_code.tenant_billing_issuer_id is not None or (
         company_code.tenant_charge_letter_enabled and commission.license_agreement_id is not None
@@ -429,15 +445,29 @@ def create_commission_invoice_draft(
     return invoice
 
 
-def commission_billing_recipient(commission: Commission) -> tuple[TenantBillingAgreement, WowiCompanyCode, dict]:
-    from .commission_tenant_charge import tenant_charge_invoice_recipient
+def commission_billing_recipient(
+    commissions: list[Commission], *, selection: str | None = None,
+) -> tuple[TenantBillingAgreement, WowiCompanyCode, dict] | None:
+    from .commission_tenant_charge import assign_tenant_charge_target, tenant_charge_invoice_recipient
 
-    if commission.tenant_charge_target is None:
-        raise ValueError("Bitte wählen Sie in der Auftragsprüfung zuerst aus, wer belastet werden soll.")
-    return tenant_charge_invoice_recipient(commission)
+    pending = pending_invoice_charges(commissions)
+    if not pending:
+        if selection is not None:
+            raise ValueError("Die Mieterbelastung hat sich geändert. Bitte prüfen Sie die Auswahl erneut.")
+        validate_commission_recipients(commissions)
+        if commissions[0].tenant_charge_target is None:
+            return None
+
+    source = pending[0] if pending else commissions[0]
+    target, agreement, company, recipient = tenant_charge_invoice_recipient(source, selection=selection)
+    if pending:
+        validate_commission_recipients(commissions, pending_target=target)
+        for item in pending:
+            assign_tenant_charge_target(item, target)
+    return agreement, company, recipient
 
 
-def validate_commission_selection(
+def validate_commission_availability(
         commissions: list[Commission],
 ) -> None:
     available_ids = {
@@ -465,7 +495,8 @@ def validate_commission_selection(
         .with_for_update().first()
     )
     if reserved is not None or any(
-        item.deleted_at is not None or item.local_status != CommissionLocalStatus.TENANT_CHARGE_REVIEW.value
+        item.deleted_at is not None or item.review_resolved_at is not None
+        or item.local_status != CommissionLocalStatus.TENANT_CHARGE_REVIEW.value
         for item in commissions
     ):
         raise ValueError("Mindestens ein ausgewählter Auftrag ist nicht mehr zur Abrechnung verfügbar.")
@@ -484,9 +515,11 @@ def validate_commission_selection(
             "demselben Buchwerk angehören."
         )
 
+
+def validate_commission_recipients(commissions: list[Commission], *, pending_target: dict | None = None) -> None:
     agreement_references = {
-        (item.tenant_charge_target["agreement_id"], None, item.tenant_charge_target["person_id"])
-        if item.tenant_charge_target is not None
+        (target["agreement_id"], None, target["person_id"])
+        if (target := item.tenant_charge_target or pending_target)
         else (item.license_agreement_id, item.license_agreement_idnum, None)
         for item in commissions
     }

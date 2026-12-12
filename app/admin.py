@@ -202,6 +202,7 @@ from .invoice_service import (
     create_commission_invoice_draft,
     create_free_invoice_draft,
     invoice_agreement_companies,
+    pending_invoice_charges,
     remove_invoice_agreement,
     replace_invoice_positions,
     InvoiceFinalizationError,
@@ -7642,34 +7643,20 @@ def invoice_create() -> Any:
                 invoice = create_agreement_invoice_draft(agreement, recipient, current_user)
 
             elif mode == "selected":
-                commission_ids = (
-                    selected_invoice_commission_ids()
-                )
-
-                selected_commissions = (
-                    Commission.query
-                    .filter(
-                        Commission.id.in_(
-                            commission_ids
+                commission_ids = set(selected_invoice_commission_ids())
+                selected_commissions = [item for item in commissions if item.id in commission_ids]
+                if len(selected_commissions) != len(commission_ids):
+                    raise ValueError("Mindestens ein ausgewählter Auftrag ist nicht mehr zur Abrechnung verfügbar.")
+                recipient = request.form.get("tenant_charge_recipient")
+                if recipient is None:
+                    pending = pending_invoice_charges(selected_commissions)
+                    if pending:
+                        return render_invoice_create(
+                            company_codes, commissions, charge_commissions=selected_commissions,
+                            charge_contracts=invoice_charge_contracts(pending[0], selected_commissions),
                         )
-                    )
-                    .all()
-                )
-
-                if (
-                    len(selected_commissions)
-                    != len(commission_ids)
-                ):
-                    raise ValueError(
-                        "Mindestens ein Auftrag "
-                        "wurde nicht gefunden."
-                    )
-
-                invoice = (
-                    create_commission_invoice_draft(
-                        selected_commissions,
-                        current_user,
-                    )
+                invoice = create_commission_invoice_draft(
+                    selected_commissions, current_user, tenant_charge_recipient=recipient,
                 )
 
             else:
@@ -7740,7 +7727,28 @@ def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None
     return search_invoice_contracts(search_text, company_erp_ids, former_tenants=former_tenants, current_agreement_id=current_agreement_id)
 
 
-def render_invoice_create(company_codes, commissions):
+def invoice_charge_contracts(commission, selected_commissions):
+    from .commission_tenant_charge import tenant_charge_contracts
+
+    target = next((item.tenant_charge_target for item in selected_commissions if item.tenant_charge_target), None)
+    try:
+        contracts = tenant_charge_contracts(
+            WowiportService(), commission.use_unit_id, commission.license_agreement_id, required_target=target,
+        )
+    except ValueError:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("invoice_charge_contracts_failed commission_id=%s", commission.id)
+        raise ValueError("Die Mietverträge konnten nicht aus Wowiport geladen werden. Bitte versuchen Sie es erneut.") from exc
+
+    if not contracts:
+        if target:
+            raise ValueError("Für diese Aufträge ist keine gemeinsame Mieterbelastung möglich.")
+        raise ValueError("Für diese Wohnung wurde in Wowiport kein passender Mieter gefunden.")
+    return contracts
+
+
+def render_invoice_create(company_codes, commissions, *, charge_commissions=None, charge_contracts=None):
     search_text = request.args.get("q", "").strip()[:160]
     former_tenants = request.args.get("former_tenants", request.form.get("former_tenants")) == "1"
     selection = None
@@ -7761,6 +7769,8 @@ def render_invoice_create(company_codes, commissions):
 
     return render_template(
         "admin/invoice_create.html", company_codes=company_codes, commissions=commissions,
+        charge_commissions=charge_commissions, charge_contracts=charge_contracts,
+        selected_ids=set(request.form.getlist("commission_ids", type=int)),
         search_text=search_text, former_tenants=former_tenants,
         contract_results=invoice_contract_results(search_text, former_tenants=former_tenants), contract_selection=selection,
         tenant_charge_type_ids=Commission.tenant_charge_type_ids(),
@@ -9459,7 +9469,7 @@ def commission_reviews() -> Any:
 @admin_bp.route("/admin/commissions/<int:commission_id>/tenant-charge", methods=["GET", "POST"])
 @office_review_required
 def commission_tenant_charge(commission_id: int) -> Any:
-    from .commission_tenant_charge import resolve_tenant_charge_target, tenant_charge_choices
+    from .commission_tenant_charge import assign_tenant_charge_target, resolve_tenant_charge_target, tenant_charge_choices
 
     back_url = url_for("admin.commission_reviews", status=CommissionLocalStatus.TENANT_CHARGE_REVIEW.value)
     try:
@@ -9486,10 +9496,7 @@ def commission_tenant_charge(commission_id: int) -> Any:
                 service, commission.use_unit_id, commission.license_agreement_id,
                 request.form.get("tenant_charge_recipient"),
             )
-            commission.tenant_charge_target = target
-            audit("commission.tenant_charge.update", "commission", commission.id, {
-                "agreement_id": target["agreement_id"], "person_id": target["person_id"],
-            })
+            assign_tenant_charge_target(commission, target)
             db.session.commit()
             flash("Mieterbelastung gespeichert.", "success")
             return redirect(back_url)
