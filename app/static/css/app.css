@@ -723,6 +723,18 @@ html {
   border-color: var(--app-border);
 }
 
+#invoiceChargeDialog {
+  width: 36rem;
+}
+
+#invoiceChargeDialog form {
+  max-height: 90dvh;
+}
+
+#invoiceChargeDialog::backdrop {
+  background: rgba(5, 46, 39, .42);
+}
+
 @media (min-width: 992px) {
   .app-sidebar.offcanvas-lg {
     position: fixed;

@@ -156,8 +156,8 @@
 
     <div class="card-body">
       <div class="alert alert-secondary">
-        Mehrere Aufträge können gemeinsam übernommen
-        werden, wenn Buchwerk, Belastungsvertrag und zu belastende Person übereinstimmen.
+        Fehlende Mieter wählen Sie im nächsten Schritt aus.
+        Für eine gemeinsame Rechnung müssen Buchwerk, Mietvertrag und Empfänger übereinstimmen.
       </div>
 
       <div class="table-responsive">
@@ -177,7 +177,7 @@
 
           <tbody>
             {% for item in commissions %}
-            {% set recipient_required = not item.tenant_charge_target and item.commission_type_erp_id in tenant_charge_type_ids %}
+            {% set recipient_required = item.tenant_charge_target is none and item.tenant_charge_default(tenant_charge_type_ids) %}
             <tr>
               <td>
                 <input
@@ -185,8 +185,8 @@
                   type="checkbox"
                   name="commission_ids"
                   value="{{ item.id }}"
-                  aria-label="Auftrag auswählen"
-                  {% if recipient_required %}disabled{% endif %}
+                  aria-label="Auftrag {{ item.erp_idnum or item.code or item.id }} auswählen"
+                  {% if item.id in selected_ids %}checked{% endif %}
                 >
               </td>
 
@@ -196,7 +196,7 @@
 
               <td>
                 {% if recipient_required %}
-                  In der Auftragsprüfung auswählen
+                  <span class="badge text-bg-warning">Auswahl im nächsten Schritt</span>
                 {% else %}
                   {{ item.tenant_charge_target.name if item.tenant_charge_target else item.tenant_name or "" }}
                 {% endif %}
@@ -236,6 +236,7 @@
         <button
           class="btn btn-primary"
           type="submit"
+          id="takeInvoiceCommissions"
           name="mode"
           value="selected"
         >
@@ -250,4 +251,67 @@
     </div>
   </div>
 </form>
+
+{% if charge_commissions %}
+<dialog id="invoiceChargeDialog" aria-labelledby="invoiceChargeTitle" class="border-0 rounded-4 shadow p-0" open>
+  <form method="post" class="card border-0 mb-0">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="mode" value="selected">
+    <div class="card-header">
+      <h2 class="h5 fw-semibold my-1" id="invoiceChargeTitle">Wer soll belastet werden?</h2>
+    </div>
+    <div class="card-body overflow-auto">
+      <p class="fw-semibold mb-1">{{ charge_commissions[0].apartment_address or 'Ausgewählte Wohnung' }}</p>
+      <ul class="list-unstyled small text-body-secondary">
+        {% for item in charge_commissions %}
+        <li>
+          <input type="hidden" name="commission_ids" value="{{ item.id }}">
+          Auftrag {{ item.erp_idnum or item.code or item.id }} · {{ item.display_title }}
+          {% if item.tenant_charge_target %} · Bereits zugeordnet an {{ item.tenant_charge_target.name }}{% endif %}
+        </li>
+        {% endfor %}
+      </ul>
+      {% if charge_commissions|length > 1 %}
+      <p>Die Auswahl gilt für alle aufgeführten Aufträge.</p>
+      {% endif %}
+      {% for contract in charge_contracts|sort(attribute='status') %}
+      <fieldset class="border rounded-3 px-3 py-2 mt-2">
+        <legend class="float-none w-auto fs-6 mb-1 px-1 text-break">
+          {% if contract.status == 'current' %}
+          <span class="badge text-bg-success">Aktuell</span>
+          {% elif contract.status == 'former' %}
+          <span class="badge text-bg-secondary">Vormieter</span>
+          {% else %}
+          <span class="badge text-bg-light border">Künftig</span>
+          {% endif %}
+          {{ contract.label }}
+        </legend>
+        {% if contract.recipients|length > 1 %}
+        <p class="small mb-2">Die Zahlungsdaten gelten für den gemeinsamen Mietvertrag.
+          An wen soll die Rechnung oder das Anschreiben gehen?</p>
+        {% endif %}
+        {% for recipient in contract.recipients %}
+        <label class="form-check mb-0 py-1">
+          <input class="form-check-input" type="radio" name="tenant_charge_recipient" value="{{ recipient.value }}" required>
+          <span class="form-check-label text-break">{{ recipient.name }}</span>
+        </label>
+        {% endfor %}
+      </fieldset>
+      {% endfor %}
+      <p class="form-text mb-0 mt-3">Vormieter erscheinen, wenn das Vertragsende weniger als ein Jahr zurückliegt.
+        Der Kontakt im Auftrag bleibt unverändert.</p>
+    </div>
+    <div class="card-footer d-flex flex-row-reverse flex-wrap gap-2">
+      <button type="submit" class="btn btn-primary">Entwurf anlegen</button>
+      <button type="submit" class="btn btn-outline-secondary" formmethod="dialog" formnovalidate>Abbrechen</button>
+    </div>
+  </form>
+</dialog>
+<script>
+  const chargeDialog = document.getElementById("invoiceChargeDialog");
+  chargeDialog.addEventListener("close", () => document.getElementById("takeInvoiceCommissions").focus());
+  chargeDialog.removeAttribute("open");
+  chargeDialog.showModal();
+</script>
+{% endif %}
 {% endblock %}

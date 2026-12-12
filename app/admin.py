@@ -202,6 +202,7 @@ from .invoice_service import (
     create_commission_invoice_draft,
     create_free_invoice_draft,
     invoice_agreement_companies,
+    pending_invoice_charges,
     remove_invoice_agreement,
     replace_invoice_positions,
     InvoiceFinalizationError,
@@ -287,6 +288,7 @@ from .document_articles import attach_article_fields
 from .document_previews import render_document_preview
 from .invoice_payments import invoice_payment_information, payment_options_from_wowiport, save_invoice_payment_form
 from .tenant_billing import (
+    TenantBillingAgreement,
     choose_contract_recipient,
     contract_recipients,
     tenant_billing_agreement,
@@ -7642,34 +7644,20 @@ def invoice_create() -> Any:
                 invoice = create_agreement_invoice_draft(agreement, recipient, current_user)
 
             elif mode == "selected":
-                commission_ids = (
-                    selected_invoice_commission_ids()
-                )
-
-                selected_commissions = (
-                    Commission.query
-                    .filter(
-                        Commission.id.in_(
-                            commission_ids
+                commission_ids = set(selected_invoice_commission_ids())
+                selected_commissions = [item for item in commissions if item.id in commission_ids]
+                if len(selected_commissions) != len(commission_ids):
+                    raise ValueError("Mindestens ein ausgewählter Auftrag ist nicht mehr zur Abrechnung verfügbar.")
+                recipient = request.form.get("tenant_charge_recipient")
+                if recipient is None:
+                    pending = pending_invoice_charges(selected_commissions)
+                    if pending:
+                        return render_invoice_create(
+                            company_codes, commissions, charge_commissions=selected_commissions,
+                            charge_contracts=invoice_charge_contracts(pending[0], selected_commissions),
                         )
-                    )
-                    .all()
-                )
-
-                if (
-                    len(selected_commissions)
-                    != len(commission_ids)
-                ):
-                    raise ValueError(
-                        "Mindestens ein Auftrag "
-                        "wurde nicht gefunden."
-                    )
-
-                invoice = (
-                    create_commission_invoice_draft(
-                        selected_commissions,
-                        current_user,
-                    )
+                invoice = create_commission_invoice_draft(
+                    selected_commissions, current_user, tenant_charge_recipient=recipient,
                 )
 
             else:
@@ -7740,7 +7728,28 @@ def invoice_contract_results(search_text: str, *, existing_issuer_id: int | None
     return search_invoice_contracts(search_text, company_erp_ids, former_tenants=former_tenants, current_agreement_id=current_agreement_id)
 
 
-def render_invoice_create(company_codes, commissions):
+def invoice_charge_contracts(commission, selected_commissions):
+    from .commission_tenant_charge import tenant_charge_contracts
+
+    target = next((item.tenant_charge_target for item in selected_commissions if item.tenant_charge_target), None)
+    try:
+        contracts = tenant_charge_contracts(
+            WowiportService(), commission.use_unit_id, commission.license_agreement_id, required_target=target,
+        )
+    except ValueError:
+        raise
+    except Exception as exc:
+        current_app.logger.exception("invoice_charge_contracts_failed commission_id=%s", commission.id)
+        raise ValueError("Die Mietverträge konnten nicht aus Wowiport geladen werden. Bitte versuchen Sie es erneut.") from exc
+
+    if not contracts:
+        if target:
+            raise ValueError("Für diese Aufträge ist keine gemeinsame Mieterbelastung möglich.")
+        raise ValueError("Für diese Wohnung wurde in Wowiport kein passender Mieter gefunden.")
+    return contracts
+
+
+def render_invoice_create(company_codes, commissions, *, charge_commissions=None, charge_contracts=None):
     search_text = request.args.get("q", "").strip()[:160]
     former_tenants = request.args.get("former_tenants", request.form.get("former_tenants")) == "1"
     selection = None
@@ -7761,6 +7770,8 @@ def render_invoice_create(company_codes, commissions):
 
     return render_template(
         "admin/invoice_create.html", company_codes=company_codes, commissions=commissions,
+        charge_commissions=charge_commissions, charge_contracts=charge_contracts,
+        selected_ids=set(request.form.getlist("commission_ids", type=int)),
         search_text=search_text, former_tenants=former_tenants,
         contract_results=invoice_contract_results(search_text, former_tenants=former_tenants), contract_selection=selection,
         tenant_charge_type_ids=Commission.tenant_charge_type_ids(),
@@ -8146,6 +8157,10 @@ def invoice_payment_information_fetch(invoice_id: int):
         values = payment_options_from_wowiport(
             WowiportService(), agreement.erp_id, invoice.company_code.seller_creditor_id or "",
             person_id=invoice.recipient_person_erp_id,
+            force_transfer=(
+                agreement.erp_id == invoice.billing_contract_erp_id
+                and bool((invoice.payment_information or {}).get("bank_transfer_only"))
+            ),
         )
     except Exception:
         current_app.logger.exception("invoice_payment_information_fetch_failed invoice_id=%s license_agreement_id=%s", invoice.id, agreement.erp_id)
@@ -8727,7 +8742,12 @@ def save_invoice_draft_form(item: Invoice) -> None:
 def invoice_agreement(
     invoice: Invoice,
     license_agreement_erp_id: int,
-) -> WowiLicenseAgreement:
+) -> WowiLicenseAgreement | TenantBillingAgreement:
+    if invoice.tenant_billing_reference or invoice.company_code.uses_tenant_charge_letter:
+        raise ValueError("Bitte verwenden Sie für diesen Mietvertrag den Einstieg „Rechnung mit Mietvertrag“.")
+    bound_to_charge = invoice.has_commission_tenant_charge_target
+    if bound_to_charge and license_agreement_erp_id != invoice.billing_contract_erp_id:
+        raise ValueError("Der Mietvertrag stimmt nicht mit der Mieterbelastung des Auftrags überein.")
     agreement = (
         WowiLicenseAgreement.query
         .filter_by(
@@ -8735,6 +8755,20 @@ def invoice_agreement(
         )
         .one_or_none()
     )
+
+    if agreement is None and bound_to_charge:
+        from .commission_tenant_charge import tenant_charge_invoice_recipient
+
+        commission = invoice.commission_links[0].commission
+        if commission is None:
+            raise ValueError("Der Auftrag für die Mieterbelastung ist nicht verfügbar.")
+        target, bound, company, _ = tenant_charge_invoice_recipient(commission)
+        if (
+            bound.erp_id != license_agreement_erp_id or company.id != invoice.company_code_id
+            or target["person_id"] != invoice.recipient_person_erp_id
+        ):
+            raise ValueError("Der Mietvertrag stimmt nicht mit der Mieterbelastung des Auftrags überein.")
+        return bound
 
     if (
         agreement is None
@@ -8759,9 +8793,6 @@ def invoice_agreement(
             "Der ausgewählte Vertrag gehört "
             "nicht zum Buchwerk der Rechnung."
         )
-
-    if invoice.tenant_billing_reference or invoice.company_code.uses_tenant_charge_letter:
-        raise ValueError("Bitte verwenden Sie für diesen Mietvertrag den Einstieg „Rechnung mit Mietvertrag“.")
 
     return agreement
 
@@ -9459,7 +9490,7 @@ def commission_reviews() -> Any:
 @admin_bp.route("/admin/commissions/<int:commission_id>/tenant-charge", methods=["GET", "POST"])
 @office_review_required
 def commission_tenant_charge(commission_id: int) -> Any:
-    from .commission_tenant_charge import resolve_tenant_charge_target, tenant_charge_choices
+    from .commission_tenant_charge import assign_tenant_charge_target, resolve_tenant_charge_target, tenant_charge_choices
 
     back_url = url_for("admin.commission_reviews", status=CommissionLocalStatus.TENANT_CHARGE_REVIEW.value)
     try:
@@ -9486,10 +9517,7 @@ def commission_tenant_charge(commission_id: int) -> Any:
                 service, commission.use_unit_id, commission.license_agreement_id,
                 request.form.get("tenant_charge_recipient"),
             )
-            commission.tenant_charge_target = target
-            audit("commission.tenant_charge.update", "commission", commission.id, {
-                "agreement_id": target["agreement_id"], "person_id": target["person_id"],
-            })
+            assign_tenant_charge_target(commission, target)
             db.session.commit()
             flash("Mieterbelastung gespeichert.", "success")
             return redirect(back_url)
