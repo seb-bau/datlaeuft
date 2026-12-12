@@ -288,6 +288,7 @@ from .document_articles import attach_article_fields
 from .document_previews import render_document_preview
 from .invoice_payments import invoice_payment_information, payment_options_from_wowiport, save_invoice_payment_form
 from .tenant_billing import (
+    TenantBillingAgreement,
     choose_contract_recipient,
     contract_recipients,
     tenant_billing_agreement,
@@ -8156,6 +8157,10 @@ def invoice_payment_information_fetch(invoice_id: int):
         values = payment_options_from_wowiport(
             WowiportService(), agreement.erp_id, invoice.company_code.seller_creditor_id or "",
             person_id=invoice.recipient_person_erp_id,
+            force_transfer=(
+                agreement.erp_id == invoice.billing_contract_erp_id
+                and bool((invoice.payment_information or {}).get("bank_transfer_only"))
+            ),
         )
     except Exception:
         current_app.logger.exception("invoice_payment_information_fetch_failed invoice_id=%s license_agreement_id=%s", invoice.id, agreement.erp_id)
@@ -8737,7 +8742,12 @@ def save_invoice_draft_form(item: Invoice) -> None:
 def invoice_agreement(
     invoice: Invoice,
     license_agreement_erp_id: int,
-) -> WowiLicenseAgreement:
+) -> WowiLicenseAgreement | TenantBillingAgreement:
+    if invoice.tenant_billing_reference or invoice.company_code.uses_tenant_charge_letter:
+        raise ValueError("Bitte verwenden Sie für diesen Mietvertrag den Einstieg „Rechnung mit Mietvertrag“.")
+    bound_to_charge = invoice.has_commission_tenant_charge_target
+    if bound_to_charge and license_agreement_erp_id != invoice.billing_contract_erp_id:
+        raise ValueError("Der Mietvertrag stimmt nicht mit der Mieterbelastung des Auftrags überein.")
     agreement = (
         WowiLicenseAgreement.query
         .filter_by(
@@ -8745,6 +8755,20 @@ def invoice_agreement(
         )
         .one_or_none()
     )
+
+    if agreement is None and bound_to_charge:
+        from .commission_tenant_charge import tenant_charge_invoice_recipient
+
+        commission = invoice.commission_links[0].commission
+        if commission is None:
+            raise ValueError("Der Auftrag für die Mieterbelastung ist nicht verfügbar.")
+        target, bound, company, _ = tenant_charge_invoice_recipient(commission)
+        if (
+            bound.erp_id != license_agreement_erp_id or company.id != invoice.company_code_id
+            or target["person_id"] != invoice.recipient_person_erp_id
+        ):
+            raise ValueError("Der Mietvertrag stimmt nicht mit der Mieterbelastung des Auftrags überein.")
+        return bound
 
     if (
         agreement is None
@@ -8769,9 +8793,6 @@ def invoice_agreement(
             "Der ausgewählte Vertrag gehört "
             "nicht zum Buchwerk der Rechnung."
         )
-
-    if invoice.tenant_billing_reference or invoice.company_code.uses_tenant_charge_letter:
-        raise ValueError("Bitte verwenden Sie für diesen Mietvertrag den Einstieg „Rechnung mit Mietvertrag“.")
 
     return agreement
 

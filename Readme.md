@@ -248,6 +248,8 @@ Unter „Rechnung erstellen“ können Sie auch Aufträge markieren, bei denen d
 
 Mit „Entwurf anlegen“ werden Zuordnung und Entwurf zusammen gespeichert. Abbrechen lässt den Auftrag unverändert. Der Kontakt vor Ort bleibt erhalten. Bei einer gemeinsamen Rechnung müssen Buchwerk, Belastungsvertrag und Empfänger übereinstimmen. Bereits zugeordnete Empfänger können im Rechnungsdialog nicht geändert werden.
 
+Fehlt der dafür ausgewählte Vertrag im lokalen Verzeichnis, prüft die Anwendung bei Direktrechnungen die gespeicherte Zuordnung für den Zahlungsabruf und das Festschreiben erneut in Wowiport. Für Vormieter bleibt auch in diesem Fall nur die Überweisung verfügbar.
+
 Der bereits zugeordnete Vormietervertrag bleibt im Rechnungsentwurf nach Name oder Vertragsnummer auffindbar. Er kann dort erneut ausgewählt werden, um aktuelle Kontaktanschriften und Vertragspartner aus Wowiport zu übernehmen. Die Freigabe gilt für den gebundenen Vertrag und öffnet keinen allgemeinen Zugriff auf andere inaktive Verträge. Kontakt- und Zahlungsdaten lassen sich trotz des Vertragsendes abrufen; die bisherigen Buchwerk- und Bearbeitungsgrenzen bleiben erhalten.
 
 Die Anschrift wird bei der Auswahl aus den Personendaten in Wowiport übernommen und an der Rechnung gespeichert. Sie wird nicht automatisch durch Daten eines Nachmieters ersetzt. Zahlungsinformationen werden über die konkrete Vertrags-ID geladen.

@@ -795,6 +795,48 @@ class InvoiceTenantBillingTests(unittest.TestCase):
         self.assertEqual(self.client.post(url, data=data).status_code, 200)
         self.assertEqual(self.models.Invoice.query.count(), 1)
 
+    def test_invoice_charge_can_finalize_a_direct_invoice_for_a_former_contract_only_in_wowiport(self):
+        former = self.configure_tenant_charge_contracts()
+        self.company.tenant_billing_issuer = None
+        self.company.document_creation_disabled = False
+        commission = self.invoice_commission(erp_id=7812)
+        response = self.client.post("/admin/invoices/new", data={
+            "mode": "selected", "commission_ids": str(commission.id), "tenant_charge_recipient": "9000:8101",
+        })
+        self.assertEqual(response.status_code, 302)
+        invoice = self.models.Invoice.query.one()
+        self.assertIsNone(self.models.WowiLicenseAgreement.query.filter_by(erp_id=9000).first())
+        self.assertEqual(invoice.recipient_street, former["street"])
+        url = f"/admin/invoices/{invoice.id}"
+        payment_url = url + "/payment-information"
+        agreement, mode = self.api_rows("sepa")
+        agreement["Id"] = mode["LicenseAgreement"]["Id"] = 9000
+        self.remote.read_all_rows.side_effect = lambda endpoint, *args, **kwargs: (
+            [agreement] if endpoint.endswith("LicenseAgreements") else [mode]
+        )
+        for other_id in (self.agreement.erp_id, 9002):
+            self.assertEqual(self.client.get(payment_url, query_string={"license_agreement_id": other_id}).status_code, 400)
+        self.remote.read_all_rows.assert_not_called()
+        payment = self.client.get(payment_url, query_string={"license_agreement_id": 9000})
+        self.assertEqual(payment.status_code, 200, payment.data)
+        self.assertTrue(payment.json["bank_transfer_only"])
+        selected = payment.json["selected"]
+        self.assertEqual((selected["method"], selected["iban"]), ("bank_transfer", TRANSFER_IBAN))
+        form = self.draft_form()
+        form.update(save_draft="1", service_date_from=form["invoice_date"], saved_contract_erp_id="9000")
+        form["payment_information_data"] = json.dumps({
+            "method": "sepa_debit", "license_agreement_erp_id": 9000, "iban": DEBIT_IBAN,
+        })
+        self.client.post(url, data=form)
+        self.assertTrue(invoice.payment_information["bank_transfer_only"])
+        self.assertEqual(invoice.payment_information["method"], "bank_transfer")
+        form["payment_information_data"] = json.dumps(selected)
+        self.assertEqual(self.client.post(url + "/finalize", data=form).status_code, 302)
+        self.db.session.refresh(invoice)
+        self.assertEqual(invoice.status, "finalized")
+        self.assertEqual(invoice.billing_contract_number, "MV-ALT")
+        self.assertIn(TRANSFER_IBAN, PdfReader(BytesIO(self.delivery.final_invoice_pdf(invoice))).pages[0].extract_text())
+
     def test_invoice_dialog_checks_access_and_order_status_before_loading_tenants(self):
         self.configure_tenant_charge_contracts()
         commission = self.invoice_commission()

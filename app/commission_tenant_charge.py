@@ -109,7 +109,8 @@ def resolve_tenant_charge_target(service, use_unit_id, current_agreement_id, sel
     today = directory_today()
     if not allow_existing_former and agreement["end"] is not None and agreement["end"] <= former_tenant_cutoff(today):
         raise ValueError("Der ehemalige Mietvertrag wurde vor mindestens einem Jahr beendet und kann nicht neu ausgewählt werden.")
-    on_date = agreement["end"] if agreement["end"] is not None and agreement["end"] < today else max(today, agreement["start"] or today)
+    former = agreement["end"] is not None and agreement["end"] < today
+    on_date = agreement["end"] if former else max(today, agreement["start"] or today)
     recipients = {person["person_id"]: person for person in contract_recipients(service, agreement_id, on_date=on_date)}
     recipient = choose_contract_recipient(list(recipients.values()), person_id)
     return {
@@ -117,7 +118,7 @@ def resolve_tenant_charge_target(service, use_unit_id, current_agreement_id, sel
         "agreement_number": agreement["number"],
         "person_id": recipient["person_id"],
         "name": recipient["name"],
-    }, recipient
+    }, {**recipient, "bank_transfer_only": former}
 
 
 def assign_tenant_charge_target(commission, target):

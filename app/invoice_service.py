@@ -220,6 +220,11 @@ def _apply_agreement_invoice_recipient(
         apply_tenant_billing(invoice, agreement, company, recipient)
     else:
         apply_contract_recipient(invoice, agreement, recipient)
+        if recipient.get("bank_transfer_only"):
+            invoice.payment_information = {
+                "method": "bank_transfer", "source": "unresolved", "bank_transfer_only": True,
+                "license_agreement_erp_id": agreement.erp_id, "iban": "", "bic": "",
+            }
 
 
 def create_offer_invoice_draft(
