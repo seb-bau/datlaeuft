@@ -13,7 +13,7 @@ from wowipy.exceptions import WowiPyException
 from app import erp_sync
 from app.commission_workflow_service import accept_commission, cancel_commission, complete_commission, reject_commission
 from app.extensions import db
-from app.models import AuditLog, Commission, ErpOperationType, ErpOutboxOperation, User, utc_now
+from app.models import AuditLog, BlacklistEntry, Commission, ErpOperationType, ErpOutboxOperation, User, utc_now
 from app.wowiport import WowiportService
 from app.wowiport_client import WowiportClient
 
@@ -53,7 +53,7 @@ class ErpOutboxTests(unittest.TestCase):
 
     def reset_tables(self, create):
         db.session.remove()
-        tables = [model.__table__ for model in (User, Commission, ErpOutboxOperation, AuditLog)]
+        tables = [model.__table__ for model in (User, Commission, ErpOutboxOperation, AuditLog, BlacklistEntry)]
         with db.engine.begin() as connection:
             if connection.dialect.name in {"mysql", "mariadb"}:
                 connection.execute(text("SET FOREIGN_KEY_CHECKS=0"))

@@ -29,6 +29,7 @@ class WebCommissionAttachmentTests(unittest.TestCase):
         }]
         namespace = {name: getattr(cls.models, name) for name in dir(cls.models)}
         namespace.update(db=cls.db, or_=or_, Any=object, WowiportService=object, timedelta=timedelta,
+                         CommissionStatusResult=object, CommissionStatusConflict=cls.gateway.CommissionStatusConflict,
                          ERP_OPERATION_STATUS=cls.gateway.ERP_OPERATION_STATUS,
                          enqueue_erp_operation=cls.erp.enqueue_erp_operation, require_erp_id=lambda commission: None,
                          audit=lambda *args, **kwargs: None)

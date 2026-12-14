@@ -343,7 +343,7 @@ class CommissionStatusResult:
     attempt_count: int
     target: dict[str, Any]
     previous_status_id: int | None
-    reconciled: bool
+    reconciled_status_id: int | None
 
 
 def _send_commission_status(
@@ -380,10 +380,16 @@ def _send_commission_status(
     )
     db.session.rollback()
 
-    def already_applied() -> bool:
+    def confirmed_status() -> int | None:
         current_id = service.read_commission_status(**target)
+        if kind == ErpOperationType.ACCEPT_COMMISSION.value and previous_status_id in (9, 11):
+            if current_id == previous_status_id:
+                return current_id
+            raise CommissionStatusConflict("Der gespeicherte Abschluss weicht vom aktuellen Wowiport-Status ab.")
         if current_id == target_id:
-            return True
+            return current_id
+        if kind == ErpOperationType.CANCEL_COMMISSION_FROM_OFFICE.value and current_id in (9, 11):
+            raise CommissionStatusConflict("Der Auftrag wurde in Wowiport bereits abgeschlossen.")
         if current_id == 12 and allowed == (7,):
             raise RuntimeError("Die Annahme ist in Wowiport noch nicht sichtbar. Der Status wird erneut geprüft.")
         if current_id not in allowed or (previous_status_id in (9, 10, 11) and previous_status_id not in allowed):
@@ -392,19 +398,19 @@ def _send_commission_status(
                 f"Der Status „{labels.get(current_id, current_id)}“ in Wowiport und der lokal gespeicherte "
                 f"Stand erlauben keinen Wechsel zu „{labels[target_id]}“."
             )
-        return False
+        return None
 
-    reconciled = verify_first and already_applied()
-    if not reconciled:
+    reconciled_status_id = confirmed_status() if verify_first else None
+    if reconciled_status_id is None:
         if missing_reason:
             raise CommissionStatusConflict("Für den nicht abgeschlossenen Auftrag fehlt die Begründung.")
         try:
             send(target["erp_id"])
         except WowiPyException:
-            if not already_applied():
+            reconciled_status_id = confirmed_status()
+            if reconciled_status_id is None:
                 raise
-            reconciled = True
-    return CommissionStatusResult(commission_id, attempt_count, target, previous_status_id, reconciled)
+    return CommissionStatusResult(commission_id, attempt_count, target, previous_status_id, reconciled_status_id)
 
 
 def execute_outbox_operation(
@@ -641,6 +647,10 @@ def _apply_commission_status(
         raise CommissionStatusConflict("Die Auftragszuordnung oder Freigabe hat sich während der Übertragung geändert.")
 
     status_id, status_code = ERP_OPERATION_STATUS[operation.operation_type]
+    if result.reconciled_status_id is not None and result.reconciled_status_id != status_id:
+        if commission.status_id != result.reconciled_status_id:
+            raise CommissionStatusConflict("Der Abschluss hat sich während des Statusabgleichs geändert.")
+        return
     if commission.status_id not in (result.previous_status_id, status_id):
         raise CommissionStatusConflict("Der Wowiport-Status hat sich während der Übertragung erneut geändert.")
     commission.status_id = status_id
@@ -663,7 +673,7 @@ def _apply_commission_status(
         commission.status_changed_at = commission.synced_at
 
 
-def finish_outbox_operation(operation_id: int, status_result: CommissionStatusResult | None = None) -> None:
+def finish_outbox_operation(operation_id: int, status_result: CommissionStatusResult | None) -> None:
     if status_result is None:
         _finish_outbox_operation(operation_id, None)
         return
@@ -733,7 +743,7 @@ def _finish_outbox_operation(operation_id: int, status_result: CommissionStatusR
         {
             "operation_type": operation.operation_type,
             "operation_id": operation.id,
-            **({"reconciled_status_id": commission.status_id} if status_result and status_result.reconciled else {}),
+            **({"reconciled_status_id": status_result.reconciled_status_id} if status_result and status_result.reconciled_status_id else {}),
         },
     )
 
@@ -747,7 +757,7 @@ def fail_outbox_operation(
     db.session.rollback()
     operation = db.session.get(ErpOutboxOperation, operation_id)
 
-    if operation is None or operation.state != ErpOutboxState.PROCESSING.value:
+    if operation is None or operation.state == ErpOutboxState.SUCCEEDED.value:
         db.session.rollback()
         return
 
