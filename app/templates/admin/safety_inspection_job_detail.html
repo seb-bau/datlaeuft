@@ -111,6 +111,12 @@
           <dd class="col-sm-8">
             {{ item.time_entry.minutes }} Min. am {{ item.time_entry.service_date.strftime('%d.%m.%Y') }}
             · {{ protocol_link(item.time_entry) }}
+            {% if item.time_surcharge_minutes %}
+            <div class="small text-muted">
+              {{ item.time_entry.minutes - item.time_surcharge_minutes }} Min. Pauschale
+              + {{ item.time_surcharge_minutes }} Min. Objektzuschlag
+            </div>
+            {% endif %}
           </dd>
           {% endif %}
 

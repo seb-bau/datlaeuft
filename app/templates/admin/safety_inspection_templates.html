@@ -74,6 +74,11 @@
 
           <td data-order="{{ item.time_allowance_minutes or 0 }}">
             {{ "Tatsächliche Prüfzeit" if item.requires_duration else ((item.time_allowance_minutes ~ " Min.") if item.time_allowance_minutes else "–") }}
+            {% if item.usage == "plan" %}
+            <a class="d-block small" href="{{ url_for('safety_inspection_admin.template_time_surcharges', template_id=item.id) }}">
+              Zeitzuschläge ({{ item.time_surcharges|length }})
+            </a>
+            {% endif %}
           </td>
 
           <td>

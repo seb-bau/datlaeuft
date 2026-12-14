@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 from flask import Flask
 from flask_jwt_extended import create_access_token
+from openpyxl import Workbook
 from PIL import Image
 
 from app import create_app
@@ -22,8 +23,12 @@ from app.models import (
     SafetyInspectionTemplate,
     SafetyInspectionCategory,
     SafetyInspectionTemplateItem,
+    SafetyInspectionTimeSurcharge,
     TimeEntry,
     User,
+    WowiBuilding,
+    WowiEconomicUnit,
+    WowiUseUnit,
 )
 from app.safety_inspection_document import SafetyInspectionDocumentError
 from app.safety_inspection_service import create_safety_inspection_template
@@ -93,6 +98,7 @@ class SafetyInspectionTimeTests(unittest.TestCase):
             db.session.commit()
 
         self.template_url = f"/admin/safety-inspections/templates/{self.template_id}"
+        self.surcharge_url = self.template_url + "/time-surcharges"
         self.job_url = f"/admin/safety-inspections/jobs/{self.job_id}"
         self.api_url = f"/api/safety-inspections/{self.job_id}"
         self.client = self.app.test_client()
@@ -107,6 +113,160 @@ class SafetyInspectionTimeTests(unittest.TestCase):
     def auth(self, user_id):
         with self.app.app_context():
             return {"Authorization": "Bearer " + create_access_token(identity=str(user_id))}
+
+    def surcharge_manager(self):
+        with self.app.app_context():
+            unit = WowiEconomicUnit(erp_id=7, id_num="0007", name="Testanlage")
+            building = WowiBuilding(erp_id=7, id_num="B7", economic_unit=unit, address="Testweg 7")
+            db.session.add_all([
+                unit, building, WowiUseUnit(erp_id=7, id_num="N7", building=building, economic_unit=unit),
+                WowiEconomicUnit(erp_id=8, id_num="0008", name="Nebenhaus"),
+                WowiEconomicUnit(erp_id=9, id_num="0009", name="Inaktiv", active=False),
+            ])
+            db.session.commit()
+        return self.web_client(self.manager_id)
+
+    def test_surcharge_survives_bulk_changes_and_is_frozen_on_completion(self):
+        manager = self.surcharge_manager()
+        self.assertIn(self.surcharge_url.encode(), manager.get(self.template_url).data)
+        search = manager.get(self.surcharge_url, query_string={"q": "Testanlage"})
+        self.assertIn(b'value="economic_unit:7"', search.data)
+        data = {"action": "save", "target": "economic_unit:7", "minutes": "10"}
+        self.assertEqual(manager.post(self.surcharge_url, data=data).status_code, 302)
+        self.assertEqual(manager.post(self.surcharge_url, data=data).status_code, 302)
+        self.assertEqual(manager.post("/admin/safety-inspections/templates/bulk", data={
+            "template_ids": str(self.template_id), "time_allowance_minutes": "40",
+        }).status_code, 302)
+        self.assertIn(b"40 + 10 = 50 Min.", manager.get(self.surcharge_url).data)
+        response = self.client.post(self.api_url + "/complete", json={}, headers=self.auth(self.craftsman_id))
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(manager.post(self.surcharge_url, data={**data, "minutes": "15"}).status_code, 302)
+        self.assertEqual(manager.post(self.surcharge_url, data={"action": "delete", "target": "economic_unit:7"}).status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionTimeSurcharge.query.count(), 0)
+            entry = TimeEntry.query.one()
+            self.assertEqual((entry.minutes, entry.work_minutes, entry.safety_inspection_job.time_surcharge_minutes), (50, 50, 10))
+            logs = AuditLog.query.filter_by(action="safety_inspection.time_surcharge_updated").order_by(AuditLog.id).all()
+            self.assertEqual([(log.metadata_json["previous_minutes"], log.metadata_json["minutes"]) for log in logs],
+                             [(None, 10), (10, 15), (15, None)])
+            self.assertTrue(all(log.actor_user_id == self.manager_id for log in logs))
+        self.assertIn(b"10 Min. Objektzuschlag", manager.get(self.job_url).data)
+
+    def test_surcharges_match_only_the_exact_template_object_type_and_id(self):
+        manager = self.surcharge_manager()
+        with self.app.app_context():
+            other, _ = create_safety_inspection_template("Anderer Plan", None, None, db.session.get(User, self.manager_id), 20)
+            other_url = f"/admin/safety-inspections/templates/{other.id}/time-surcharges"
+            db.session.commit()
+        self.assertEqual(manager.post(other_url, data={
+            "action": "save", "target": "economic_unit:7", "minutes": "20",
+        }).status_code, 302)
+        self.assertEqual(manager.post(self.surcharge_url, data={
+            "action": "save", "target": ["building:7", "use_unit:7", "economic_unit:8"], "minutes": ["1", "2", "3"],
+        }).status_code, 302)
+        response = self.client.post(self.api_url + "/complete", json={}, headers=self.auth(self.craftsman_id))
+        self.assertEqual(response.status_code, 200, response.json)
+        with self.app.app_context():
+            self.assertEqual(TimeEntry.query.one().minutes, 35)
+            self.assertIsNone(db.session.get(SafetyInspectionJob, self.job_id).time_surcharge_minutes)
+
+    def test_surcharge_is_credited_once_for_replayed_offline_completion(self):
+        manager = self.surcharge_manager()
+        data = {"action": "save", "target": "economic_unit:7", "minutes": "12"}
+        self.assertEqual(manager.post(self.surcharge_url, data=data).status_code, 302)
+        occurred_at = datetime.combine(date.today() - timedelta(days=1), time(12), ZoneInfo("Europe/Berlin"))
+        operation = {"operation_id": str(uuid4()), "job_id": self.job_id, "kind": "complete", "occurred_at": occurred_at.isoformat()}
+        headers = self.auth(self.craftsman_id)
+        path = self.api_url + "/offline-operations"
+        response = self.client.post(path, json=operation, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        manager.post(self.surcharge_url, data={**data, "minutes": "15"})
+        self.assertEqual(self.client.post(path, json=operation, headers=headers).json, response.json)
+        with self.app.app_context():
+            entry = TimeEntry.query.one()
+            self.assertEqual((entry.minutes, entry.work_minutes, entry.service_date), (47, 47, occurred_at.date()))
+
+    def test_surcharges_validate_permissions_and_entire_batch_before_writing(self):
+        manager = self.surcharge_manager()
+        worker = self.web_client(self.craftsman_id)
+        data = {"action": "save", "target": "economic_unit:7", "minutes": "10"}
+        self.assertEqual(worker.get(self.surcharge_url).status_code, 403)
+        self.assertEqual(worker.post(self.surcharge_url, data=data).status_code, 403)
+        for invalid in (
+            {"minutes": "0"}, {"minutes": "-5"}, {"minutes": "1.5"}, {"minutes": "2147483647"},
+            {"target": "other:7"}, {"target": "economic_unit:999"}, {"target": "economic_unit:9"},
+            {"target": ["economic_unit:7", "economic_unit:9"], "minutes": ["5", "10"]},
+            {"target": ["economic_unit:7", "economic_unit:7"], "minutes": ["5", "10"]},
+        ):
+            with self.subTest(invalid=invalid):
+                self.assertEqual(manager.post(self.surcharge_url, data={**data, **invalid}).status_code, 400)
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionTimeSurcharge.query.count(), 0)
+            self.assertEqual(AuditLog.query.filter_by(action="safety_inspection.time_surcharge_updated").count(), 0)
+
+    def test_surcharge_excel_preview_and_csv_validation_do_not_modify_the_plan(self):
+        manager = self.surcharge_manager()
+        objects = b"Objekttyp;IdNum\nWirtschaftseinheit;0007\nWirtschaftseinheit;0008"
+        preview = manager.post(self.surcharge_url, data={
+            "action": "preview", "file": (BytesIO(objects), "objekte.csv"), "default_minutes": "7",
+        })
+        self.assertEqual(preview.status_code, 200)
+        self.assertEqual(preview.data.count(b"42 Min."), 2)
+        group_import = manager.post("/admin/safety-inspections/groups/import-objects", data={
+            "file": (BytesIO(objects), "objekte.csv"),
+        })
+        self.assertEqual(group_import.status_code, 200)
+        self.assertEqual(len(group_import.json["items"]), 2)
+        self.assertNotIn("minutes", group_import.json["items"][0])
+        workbook = Workbook()
+        sheet = workbook.active
+        sheet.append(["Objekttyp", "IdNum", "Zuschlag"])
+        sheet.append(["Wirtschaftseinheit", "0007", 15])
+        sheet.append(["Gebäude", "B7", None])
+        sheet.append(["Gebäude", "B7", 5])
+        buffer = BytesIO()
+        workbook.save(buffer)
+        buffer.seek(0)
+        preview = manager.post(self.surcharge_url, data={
+            "action": "preview", "file": (buffer, "zeiten.xlsx"), "default_minutes": "5",
+        })
+        self.assertEqual(preview.status_code, 200)
+        self.assertIn(b"2 Objekte", preview.data)
+        self.assertIn(b"50 Min.", preview.data)
+        self.assertIn(b"40 Min.", preview.data)
+        self.assertIn(b'value="building:7"', preview.data)
+        for rows in ("Wirtschaftseinheit;0007;5\nWirtschaftseinheit;0007;6", "Gebäude;B7;-1",
+                     "Gebäude;B7;0", "Gebäude;B7;1.5", "Gebäude;Unbekannt;5"):
+            content = ("Objekttyp;IdNum;Zuschlag\n" + rows).encode()
+            response = manager.post(self.surcharge_url, data={"action": "preview", "file": (BytesIO(content), "zeiten.csv")})
+            self.assertEqual(response.status_code, 400)
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionTimeSurcharge.query.count(), 0)
+        data = {"action": "save", "target": ["economic_unit:7", "building:7"], "minutes": ["15", "5"]}
+        self.assertEqual(manager.post(self.surcharge_url, data=data).status_code, 302)
+        with self.app.app_context():
+            self.assertEqual({rule.object_type: rule.minutes for rule in SafetyInspectionTimeSurcharge.query.all()},
+                             {"economic_unit": 15, "building": 5})
+
+    def test_surcharge_rejects_overflow_and_can_be_removed_after_object_deactivation(self):
+        manager = self.surcharge_manager()
+        data = {"action": "save", "target": "economic_unit:7", "minutes": "1"}
+        self.assertEqual(manager.post(self.surcharge_url, data=data).status_code, 302)
+        response = manager.post("/admin/safety-inspections/templates/bulk", data={
+            "template_ids": str(self.template_id), "time_allowance_minutes": str(2**31 - 1), "requires_duration": "yes",
+        })
+        self.assertEqual(response.status_code, 400)
+        manager.post(self.template_url + "/time-allowance", data={"time_allowance_minutes": str(2**31 - 1)})
+        with self.app.app_context():
+            template = db.session.get(SafetyInspectionTemplate, self.template_id)
+            self.assertEqual(template.time_allowance_minutes, 35)
+            self.assertFalse(template.requires_duration)
+            WowiEconomicUnit.query.filter_by(erp_id=7).one().active = False
+            db.session.commit()
+        self.assertEqual(manager.post(self.surcharge_url, data=data).status_code, 400)
+        self.assertEqual(manager.post(self.surcharge_url, data={"action": "delete", "target": data["target"]}).status_code, 302)
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionTimeSurcharge.query.count(), 0)
 
     def test_category_icons_are_uploaded_normalized_replaced_and_removed(self):
         manager = self.web_client(self.manager_id)
@@ -392,6 +552,10 @@ class SafetyInspectionTimeTests(unittest.TestCase):
             self.assertIsNotNone(entry.safety_inspection_protocol_id)
 
     def test_job_without_allowance_creates_only_the_protocol(self):
+        manager = self.surcharge_manager()
+        self.assertEqual(manager.post(self.surcharge_url, data={
+            "action": "save", "target": "economic_unit:7", "minutes": "5",
+        }).status_code, 302)
         with self.app.app_context():
             db.session.get(SafetyInspectionTemplate, self.template_id).time_allowance_minutes = None
             db.session.commit()
@@ -411,7 +575,10 @@ class SafetyInspectionTimeTests(unittest.TestCase):
             self.assertIsNone(db.session.get(SafetyInspectionJob, self.job_id).completed_at)
 
     def test_actual_duration_is_required_and_replaces_the_allowance(self):
-        manager = self.web_client(self.manager_id)
+        manager = self.surcharge_manager()
+        self.assertEqual(manager.post(self.surcharge_url, data={
+            "action": "save", "target": "economic_unit:7", "minutes": "10",
+        }).status_code, 302)
         manager.post(self.template_url + "/time-allowance", data={"time_allowance_minutes": "35", "requires_duration": "on"})
         headers = self.auth(self.craftsman_id)
         for duration in (None, 0, -1, 1441, True, 2.5, "30"):

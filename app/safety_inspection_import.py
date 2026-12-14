@@ -20,6 +20,33 @@ OBJECT_TYPES = {
     "gebaeude": "building",
     "nutzungseinheit": "use_unit",
 }
+OBJECT_MODELS = {
+    "economic_unit": WowiEconomicUnit,
+    "building": WowiBuilding,
+    "use_unit": WowiUseUnit,
+}
+
+
+def inspection_object_label(object_type, item):
+    type_label = {
+        "economic_unit": "Wirtschaftseinheit",
+        "building": "Gebäude",
+        "use_unit": "Nutzungseinheit",
+    }[object_type]
+    details = (
+        item.id_num,
+        getattr(item, "name", None) or getattr(item, "location", None),
+        getattr(item, "address", None),
+        getattr(item, "description_of_position", None),
+    )
+    return type_label + ": " + " · ".join(value for value in details if value)
+
+
+def parse_surcharge_minutes(value: str) -> int:
+    value = value.strip()
+    if not value.isdecimal() or len(value) > 10 or not 1 <= int(value) <= 2**31 - 1:
+        raise ValueError("Bitte den Zuschlag in ganzen Minuten größer als 0 eingeben.")
+    return int(value)
 
 
 def _read_import_rows(filename: str, content: bytes):
@@ -57,7 +84,7 @@ def _read_import_rows(filename: str, content: bytes):
         try:
             sheet = workbook.worksheets[0]
             sheet.reset_dimensions()
-            for cells in sheet.iter_rows(max_col=3):
+            for cells in sheet.iter_rows(max_col=4):
                 if any(cell.data_type == "f" for cell in cells):
                     raise ValueError(
                         "Bitte feste Werte statt Excel-Formeln verwenden."
@@ -87,23 +114,19 @@ def _import_text(value) -> str:
         return ""
     if isinstance(value, str):
         return value.strip()
-    if isinstance(value, (int, float)) and not isinstance(value, bool):
-        if isinstance(value, float) and not value.is_integer():
-            raise ValueError(
-                "Bitte IdNum als Text oder ganze Zahl angeben."
-            )
+    if type(value) is int or (isinstance(value, float) and value.is_integer()):
         return str(int(value))
-    raise ValueError(
-        "Bitte Textwerte für Objekttyp und IdNum verwenden."
-    )
+    raise ValueError("Bitte nur Text oder ganze Zahlen verwenden.")
 
 
-def parse_safety_inspection_import(filename: str, content: bytes):
+def parse_safety_inspection_import(filename: str, content: bytes, *, default_surcharge: str | None = None):
     if not content or len(content) > MAX_IMPORT_BYTES:
         raise ValueError("Die Datei ist leer oder größer als 5 MB.")
 
     rows = _read_import_rows(filename, content)
     records = []
+    with_surcharges = default_surcharge is not None
+    has_minutes_column = False
     try:
         for line_number, values in enumerate(rows, start=1):
             if line_number > MAX_IMPORT_ROWS + 1:
@@ -111,15 +134,20 @@ def parse_safety_inspection_import(filename: str, content: bytes):
                     "Es dürfen höchstens 5000 Zeilen importiert werden."
                 )
 
-            values = [_import_text(value) for value in values]
+            try:
+                values = [_import_text(value) for value in values]
+            except ValueError as exc:
+                raise ValueError(f"Zeile {line_number}: {exc}") from exc
             while values and not values[-1]:
                 values.pop()
 
             if line_number == 1:
-                if [value.casefold() for value in values] != [
-                    "objekttyp",
-                    "idnum",
-                ]:
+                header = [value.casefold() for value in values]
+                if with_surcharges and header == ["objekttyp", "idnum", "zuschlag"]:
+                    has_minutes_column = True
+                elif header != ["objekttyp", "idnum"]:
+                    if with_surcharges:
+                        raise ValueError("Erwartete Spalten sind Objekttyp, IdNum und optional Zuschlag.")
                     raise ValueError(
                         "Die Kopfzeile muss Objekttyp und IdNum enthalten."
                     )
@@ -127,17 +155,25 @@ def parse_safety_inspection_import(filename: str, content: bytes):
 
             if not values:
                 continue
-            if len(values) != 2 or not values[1]:
+            if len(values) < 2 or not values[1]:
                 raise ValueError(
                     f"Zeile {line_number}: Objekttyp oder IdNum fehlt."
                 )
+            if len(values) > (3 if has_minutes_column else 2):
+                raise ValueError(f"Zeile {line_number}: Zu viele Spalten.")
 
             object_type = OBJECT_TYPES.get(values[0].casefold())
             if object_type is None:
                 raise ValueError(
                     f"Zeile {line_number}: Unbekannter Objekttyp."
                 )
-            records.append((line_number, object_type, values[1]))
+            minutes = None
+            if with_surcharges:
+                try:
+                    minutes = parse_surcharge_minutes(values[2] if len(values) == 3 else default_surcharge)
+                except ValueError as exc:
+                    raise ValueError(f"Zeile {line_number}: {exc}") from exc
+            records.append((line_number, object_type, values[1], minutes))
     except ValueError:
         raise
     except Exception as exc:
@@ -152,19 +188,14 @@ def parse_safety_inspection_import(filename: str, content: bytes):
     return records
 
 
-def resolve_safety_inspection_import(filename: str, content: bytes):
-    records = parse_safety_inspection_import(filename, content)
-    models = {
-        "economic_unit": WowiEconomicUnit,
-        "building": WowiBuilding,
-        "use_unit": WowiUseUnit,
-    }
+def resolve_safety_inspection_import(filename: str, content: bytes, *, default_surcharge: str | None = None):
+    records = parse_safety_inspection_import(filename, content, default_surcharge=default_surcharge)
     matches = defaultdict(list)
 
-    for object_type, model in models.items():
+    for object_type, model in OBJECT_MODELS.items():
         numbers = sorted({
             number
-            for _, kind, number in records
+            for _, kind, number, _ in records
             if kind == object_type
         })
         for offset in range(0, len(numbers), 500):
@@ -176,8 +207,8 @@ def resolve_safety_inspection_import(filename: str, content: bytes):
                 matches[(object_type, item.id_num)].append(item)
 
     targets = []
-    seen = set()
-    for line_number, object_type, id_num in records:
+    seen = {}
+    for line_number, object_type, id_num, minutes in records:
         items = matches[(object_type, id_num)]
         if len(items) != 1:
             reason = (
@@ -192,29 +223,19 @@ def resolve_safety_inspection_import(filename: str, content: bytes):
         item = items[0]
         key = (object_type, item.erp_id)
         if key in seen:
+            if seen[key] != minutes:
+                raise ValueError(f"Zeile {line_number}: Für IdNum {id_num} sind unterschiedliche Zuschläge angegeben.")
             continue
-        seen.add(key)
+        seen[key] = minutes
 
-        type_label = {
-            "economic_unit": "Wirtschaftseinheit",
-            "building": "Gebäude",
-            "use_unit": "Nutzungseinheit",
-        }[object_type]
-        details = (
-            id_num,
-            getattr(item, "name", None),
-            getattr(item, "address", None),
-            getattr(item, "description_of_position", None),
-        )
-        targets.append({
+        target = {
             "object_type": object_type,
             "object_erp_id": item.erp_id,
-            "object_label": (
-                type_label
-                + ": "
-                + " · ".join(value for value in details if value)
-            ),
-        })
+            "object_label": inspection_object_label(object_type, item),
+        }
+        if minutes is not None:
+            target["minutes"] = minutes
+        targets.append(target)
 
     return {
         "items": targets,

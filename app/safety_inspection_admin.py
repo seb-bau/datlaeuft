@@ -68,6 +68,12 @@ from .safety_inspection_reporting import (
     export_safety_inspection_groups_xlsx,
 )
 from .safety_inspection_progress import get_safety_inspection_group_progress
+from .safety_inspection_surcharges import (
+    save_surcharges,
+    surcharge_rows,
+    validate_allowance_changes,
+    validate_total_minutes,
+)
 from .safety_inspection_template_deletion import (
     delete_safety_inspection_template,
     get_safety_inspection_template_delete_reasons,
@@ -208,7 +214,10 @@ def dashboard() -> Any:
 def templates() -> Any:
     items = (
         SafetyInspectionTemplate.query
-        .options(selectinload(SafetyInspectionTemplate.versions))
+        .options(
+            selectinload(SafetyInspectionTemplate.versions),
+            selectinload(SafetyInspectionTemplate.time_surcharges),
+        )
         .order_by(
             SafetyInspectionTemplate.active.desc(),
             SafetyInspectionTemplate.name.asc(),
@@ -425,6 +434,10 @@ def template_bulk():
             items = SafetyInspectionTemplate.query.filter(SafetyInspectionTemplate.id.in_(ids)).order_by(SafetyInspectionTemplate.id).with_for_update().all()
             if len(items) != len(ids):
                 raise ValueError("Ein ausgewählter Prüfdetailplan existiert nicht mehr. Bitte die Auswahl neu laden.")
+            validate_allowance_changes({
+                key: changes["time_allowance_minutes"]
+                for key, changes in changes_by_id.items() if "time_allowance_minutes" in changes
+            })
             changed_count = 0
             for item in items:
                 changes = changes_by_id[item.id]
@@ -490,6 +503,7 @@ def template_time_allowance(template_id: int) -> Any:
 
     try:
         minutes = _time_allowance_minutes(request.form.get("time_allowance_minutes", ""))
+        validate_allowance_changes({template.id: minutes})
         requires_duration = "requires_duration" in request.form
     except ValueError as exc:
         flash(str(exc), "danger")
@@ -512,6 +526,69 @@ def template_time_allowance(template_id: int) -> Any:
         template_id=template.id,
         version_id=request.form.get("version_id", type=int),
     ))
+
+
+@safety_inspection_admin_bp.route(
+    "/admin/safety-inspections/templates/<int:template_id>/time-surcharges",
+    methods=["GET", "POST"],
+)
+@login_required
+@safety_inspection_manage_required
+def template_time_surcharges(template_id: int) -> Any:
+    action = request.form.get("action")
+    template = db.session.get(SafetyInspectionTemplate, template_id, with_for_update=action in {"save", "delete"})
+    if template is None or template.usage != "plan":
+        abort(404)
+    version_id = request.args.get("version_id", type=int)
+    page_url = url_for("safety_inspection_admin.template_time_surcharges", template_id=template_id, version_id=version_id)
+    preview = None
+    status = 200
+    if request.method == "POST":
+        try:
+            if action == "preview":
+                upload = request.files.get("file")
+                if not upload or not upload.filename:
+                    raise ValueError("Bitte eine CSV- oder Excel-Datei auswählen.")
+                payload = resolve_safety_inspection_import(
+                    upload.filename, upload.stream.read(MAX_IMPORT_BYTES + 1),
+                    default_surcharge=request.form.get("default_minutes", ""),
+                )
+                previous = {(rule.object_type, rule.object_erp_id): rule.minutes for rule in template.time_surcharges}
+                for row in payload["items"]:
+                    validate_total_minutes(template.time_allowance_minutes, row["minutes"])
+                    row["previous"] = previous.get((row["object_type"], row["object_erp_id"]))
+                preview = payload
+            elif action in {"save", "delete"}:
+                count = save_surcharges(
+                    template, request.form.getlist("target"), request.form.getlist("minutes"), remove=action == "delete",
+                )
+                db.session.commit()
+                if not count:
+                    flash("Die Zeitzuschläge sind unverändert.", "info")
+                elif action == "delete":
+                    flash("Der Zeitzuschlag wurde entfernt.", "success")
+                else:
+                    flash("Der Zeitzuschlag wurde gespeichert." if count == 1 else f"{count} Zeitzuschläge wurden gespeichert.", "success")
+                return redirect(page_url)
+            else:
+                raise ValueError("Die Aktion ist ungültig.")
+        except ValueError as exc:
+            db.session.rollback()
+            flash(str(exc), "danger")
+            status = 400
+        except SQLAlchemyError:
+            db.session.rollback()
+            current_app.logger.exception("safety_inspection_time_surcharges_failed")
+            flash("Die Zeitzuschläge konnten nicht gespeichert werden. Bitte erneut versuchen.", "danger")
+            status = 409
+
+    query = " ".join(request.args.get("q", "").split())
+    return render_template(
+        "admin/safety_inspection_time_surcharges.html",
+        item=template, version_id=version_id, page_url=page_url,
+        query=query, results=_search_inspection_objects(query), preview=preview,
+        rows=[] if preview else surcharge_rows(template),
+    ), status
 
 
 @safety_inspection_admin_bp.route(
@@ -1187,9 +1264,12 @@ def object_search() -> Any:
     search_text = " ".join(
         request.args.get("q", "").split()
     )
+    return jsonify({"items": _search_inspection_objects(search_text)})
 
+
+def _search_inspection_objects(search_text):
     if len(search_text) < 2:
-        return jsonify({"items": []})
+        return []
 
     pattern = f"%{search_text}%"
     results = []
@@ -1319,9 +1399,7 @@ def object_search() -> Any:
             )
         )
 
-    return jsonify(
-        {"items": results[:50]}
-    )
+    return results[:50]
 
 
 def _selected_template_version(

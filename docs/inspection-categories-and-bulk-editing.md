@@ -1,6 +1,8 @@
 # Prüfkategorien und Massenänderungen
 
-Vor dem Backend-Start die Migration `3b7e9f1a5c62` ausführen. Bestehende Kategorien bleiben erhalten und verwenden zunächst das Platzhaltersymbol.
+Vor dem Start des aktualisierten Backends mit `flask db upgrade` die Migrationen bis einschließlich `ab47c3d95e22` einspielen. Sie ergänzt die objektbezogenen Zuschläge und die beim Abschluss gebuchten Zuschlagsminuten. Bestehende Aufträge und Zeitbuchungen bleiben unverändert. WattNu benötigt kein Update.
+
+Die Migration `3b7e9f1a5c62` erhält bestehende Kategorien. Sie verwenden zunächst das Platzhaltersymbol.
 
 Unter Prüfungen → Prüfdetailpläne → Kategorien verwalten können berechtigte Verwalter ein Bild je Kategorie hochladen, ersetzen oder entfernen. PNG, JPEG und WebP bis 1 MB und 16 Megapixel werden in ein PNG mit maximal 256 × 256 Pixeln umgewandelt. Ohne eigenes Bild erscheint ein Ordnersymbol.
 
@@ -18,3 +20,23 @@ Unter **Prüfdetailpläne → Massenänderung** lassen sich Kategorie, tatsächl
 Bei aktivierter tatsächlicher Prüfzeit werden die erfassten Minuten gebucht. Die gespeicherte Pauschale kommt erst zum Einsatz, wenn die tatsächliche Prüfzeit deaktiviert ist. Die Einstellungen gelten für alle Versionen eines Detailplans und auch für offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Zeiten bleiben erhalten.
 
 Der Server prüft die vollständige Auswahl und alle Änderungswerte vor dem Speichern. Änderungen und Audit-Einträge werden gemeinsam in einer Transaktion gespeichert. Pro geändertem Detailplan werden Benutzer, vorherige und neue Werte protokolliert. Die Berechtigung entspricht der Einzelbearbeitung.
+
+## Objektbezogene Zeitzuschläge
+
+Unter **Verkehrssicherung → Prüfdetailpläne → Zeitzuschläge** lässt sich eine höhere Pauschale für einzelne Objekte einrichten. Die gleiche Verwaltung ist in der Einzelbearbeitung neben „Zeiterfassung speichern“ erreichbar. Die Zahl in Klammern gibt an, wie viele Regeln für den Plan gespeichert sind.
+
+Ein Objekt über IdNum, Name oder Adresse suchen, den Treffer auswählen und die zusätzlichen Minuten speichern. Ein neuer Wert für dasselbe Objekt ersetzt den vorherigen Zuschlag. Über „Entfernen“ gilt wieder die Grundpauschale.
+
+Für mehrere Objekte eine CSV-, XLSX- oder XLS-Datei mit den folgenden Spalten in dieser Reihenfolge verwenden. Bei Excel die IdNum als Text formatieren, damit führende Nullen erhalten bleiben.
+
+| Objekttyp | IdNum | Zuschlag |
+| --- | --- | --- |
+| Wirtschaftseinheit | 0012 | 10 |
+| Gebäude | 0012.03 | 15 |
+| Nutzungseinheit | 0012.03.01 | 5 |
+
+Die Spalte „Zuschlag“ ist optional. Der gemeinsame Wert im Formular gilt für alle Zeilen ohne eigenen Zuschlag. Es sind nur positive ganze Minuten zulässig. „Import prüfen“ zeigt die gefundenen Objekte, den bisherigen Zuschlag und die neue Gesamtzeit. Erst „Zuschläge übernehmen“ speichert die Änderungen. Andere Objekte bleiben unverändert. Identische Zeilen zählen einmal. Bei widersprüchlichen Zuschlägen, unbekannten, inaktiven oder mehrdeutigen Objekten muss die Datei korrigiert werden.
+
+Der Zuschlag gilt für alle Versionen des Detailplans und genau das geprüfte Objekt, bestimmt durch Prüfebene und ERP-ID. Ein Gebäudezuschlag gilt damit nur für Prüfungen am Gebäude. Prüfungen einzelner Nutzungseinheiten benötigen eigene Regeln. Spielplatzprüfungen und Prüfbausteine erhalten keine eigenen Objektzuschläge.
+
+Beim Abschluss im Backend zählt die dann gültige Pauschale, auch bei der Synchronisierung von Offline-Abschlüssen. Bei 20 Minuten Grundpauschale und 10 Minuten Zuschlag werden 30 Minuten gebucht. Steigt die Grundpauschale auf 25 Minuten, werden künftig 35 Minuten gebucht. Ohne Grundpauschale oder bei aktivierter tatsächlicher Prüfzeit bleiben die Zuschläge gespeichert und ruhen. In abgeschlossenen Prüfaufträgen ist die gebuchte Aufteilung auch nach späteren Änderungen sichtbar.

@@ -133,6 +133,13 @@
       <div class="col-auto">
         <button class="btn btn-outline-primary" type="submit">Zeiterfassung speichern</button>
       </div>
+      {% if item.usage == "plan" %}
+      <div class="col-auto">
+        <a class="btn btn-outline-secondary" href="{{ url_for('safety_inspection_admin.template_time_surcharges', template_id=item.id, version_id=version.id) }}">
+          Objektbezogene Zeitzuschläge ({{ item.time_surcharges|length }})
+        </a>
+      </div>
+      {% endif %}
     </div>
     <div class="form-text">Gilt für alle Versionen dieses Prüfdetailplans. Ohne tatsächliche Prüfzeit wird die Pauschale gebucht; leer oder 0 deaktiviert dann die Zeitbuchung.</div>
   </div>
