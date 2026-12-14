@@ -288,7 +288,7 @@ def template_new() -> Any:
                         "legal_reference"
                     ),
                     user=current_user,
-                    time_allowance_minutes=_time_allowance_minutes(),
+                    time_allowance_minutes=_time_allowance_minutes(request.form.get("time_allowance_minutes", "")),
                 )
             )
             template.usage = request.form.get("usage", "plan")
@@ -385,7 +385,28 @@ def _template_bulk_fields(categories):
          "choices": [(str(category.id), category.name) for category in categories]},
         {"name": "requires_duration", "label": "Tatsächliche Prüfzeit", "convert": lambda value: value == "yes",
          "choices": [("yes", "Aktivieren"), ("no", "Deaktivieren")]},
+        {"name": "time_allowance_minutes", "label": "Zeitpauschale (Minuten)", "convert": _time_allowance_minutes},
     ]
+
+
+def _template_bulk_changes(fields, ids):
+    shared = {}
+    for field in fields:
+        value = request.form.get(field["name"], "").strip()
+        if not value:
+            continue
+        if "choices" in field and value not in {choice[0] for choice in field["choices"]}:
+            raise ValueError(f"Die Auswahl für ‚{field['label']}‘ ist ungültig.")
+        shared[field["name"]] = field["convert"](value)
+
+    changes = {template_id: shared.copy() for template_id in ids}
+    for template_id, values in changes.items():
+        minutes = request.form.get(f"time_allowance_minutes_{template_id}", "").strip()
+        if minutes:
+            values["time_allowance_minutes"] = _time_allowance_minutes(minutes)
+    if not any(changes.values()):
+        raise ValueError("Bitte mindestens eine Änderung auswählen.")
+    return changes
 
 
 @safety_inspection_admin_bp.route("/admin/safety-inspections/templates/bulk", methods=["GET", "POST"])
@@ -400,21 +421,13 @@ def template_bulk():
             if not selected_ids or any(not value.isdecimal() or len(value) > 10 or not 0 < int(value) <= 2**31 - 1 for value in selected_ids):
                 raise ValueError("Bitte mindestens einen gültigen Prüfdetailplan auswählen.")
             ids = {int(value) for value in selected_ids}
-            changes = {}
-            for field in fields:
-                value = request.form.get(field["name"], "")
-                if not value:
-                    continue
-                if value not in {choice[0] for choice in field["choices"]}:
-                    raise ValueError(f"Die Auswahl für ‚{field['label']}‘ ist ungültig.")
-                changes[field["name"]] = field["convert"](value)
-            if not changes:
-                raise ValueError("Bitte mindestens eine Änderung auswählen.")
+            changes_by_id = _template_bulk_changes(fields, ids)
             items = SafetyInspectionTemplate.query.filter(SafetyInspectionTemplate.id.in_(ids)).order_by(SafetyInspectionTemplate.id).with_for_update().all()
             if len(items) != len(ids):
                 raise ValueError("Ein ausgewählter Prüfdetailplan existiert nicht mehr. Bitte die Auswahl neu laden.")
             changed_count = 0
             for item in items:
+                changes = changes_by_id[item.id]
                 previous = {name: getattr(item, name) for name, value in changes.items() if getattr(item, name) != value}
                 if not previous:
                     continue
@@ -458,8 +471,8 @@ def template_category(template_id: int) -> Any:
                             version_id=request.form.get("version_id", type=int)))
 
 
-def _time_allowance_minutes() -> int | None:
-    value = request.form.get("time_allowance_minutes", "").strip()
+def _time_allowance_minutes(value: str) -> int | None:
+    value = value.strip()
     if not value:
         return None
     if not value.isdecimal() or len(value) > 10 or int(value) > 2**31 - 1:
@@ -476,7 +489,7 @@ def template_time_allowance(template_id: int) -> Any:
         abort(404)
 
     try:
-        minutes = _time_allowance_minutes()
+        minutes = _time_allowance_minutes(request.form.get("time_allowance_minutes", ""))
         requires_duration = "requires_duration" in request.form
     except ValueError as exc:
         flash(str(exc), "danger")

@@ -168,7 +168,10 @@ class SafetyInspectionTimeTests(unittest.TestCase):
         manager = self.web_client(self.manager_id)
         path = "/admin/safety-inspections/templates/bulk"
         self.assertIn(b"Unver", manager.get(path).data)
-        response = manager.post(path, data={"template_ids": [str(self.template_id), str(other_id)], "category_id": str(category_id), "requires_duration": "yes", "active": "no"})
+        response = manager.post(path, data={
+            "template_ids": [str(self.template_id), str(other_id)], "category_id": str(category_id),
+            "requires_duration": "yes", "time_allowance_minutes": "", "active": "no",
+        })
         self.assertEqual(response.status_code, 302)
         with self.app.app_context():
             for template_id, minutes in ((self.template_id, 35), (other_id, 45)):
@@ -190,6 +193,82 @@ class SafetyInspectionTimeTests(unittest.TestCase):
             self.assertEqual(template.category_id, category_id)
             self.assertFalse(template.requires_duration)
             self.assertEqual([version.status for version in template.versions], ["published"])
+
+    def test_bulk_allowances_apply_shared_and_individual_minutes_only_to_selected_plans(self):
+        with self.app.app_context():
+            manager = db.session.get(User, self.manager_id)
+            other, _ = create_safety_inspection_template("Zweiter Plan", None, None, manager, 45)
+            other.requires_duration = True
+            untouched, _ = create_safety_inspection_template("Dritter Plan", None, None, manager, 50)
+            other_id, untouched_id = other.id, untouched.id
+            db.session.commit()
+
+        manager = self.web_client(self.manager_id)
+        path = "/admin/safety-inspections/templates/bulk"
+        page = manager.get(path).get_data(as_text=True)
+        self.assertIn('name="time_allowance_minutes"', page)
+        self.assertIn(f'name="time_allowance_minutes_{other_id}"', page)
+        self.assertIn("45 Min.", page)
+        data = {
+            "template_ids": [str(self.template_id), str(other_id)],
+            "time_allowance_minutes": "40",
+            f"time_allowance_minutes_{self.template_id}": "",
+            f"time_allowance_minutes_{other_id}": "55",
+            f"time_allowance_minutes_{untouched_id}": "0",
+        }
+        self.assertEqual(manager.post(path, data=data).status_code, 302)
+        replay = manager.post(path, data=data, follow_redirects=True)
+        self.assertIn(b"0 von 2", replay.data)
+        with self.app.app_context():
+            self.assertEqual(db.session.get(SafetyInspectionTemplate, self.template_id).time_allowance_minutes, 40)
+            other = db.session.get(SafetyInspectionTemplate, other_id)
+            self.assertEqual(other.time_allowance_minutes, 55)
+            self.assertTrue(other.requires_duration)
+            self.assertEqual(db.session.get(SafetyInspectionTemplate, untouched_id).time_allowance_minutes, 50)
+            entries = AuditLog.query.filter_by(action="safety_inspection.template_bulk_updated").all()
+            self.assertEqual(len(entries), 2)
+            self.assertEqual({entry.entity_id: entry.metadata_json for entry in entries}, {
+                str(self.template_id): {"previous": {"time_allowance_minutes": 35}, "updated": {"time_allowance_minutes": 40}},
+                str(other_id): {"previous": {"time_allowance_minutes": 45}, "updated": {"time_allowance_minutes": 55}},
+            })
+
+    def test_bulk_allowance_applies_to_open_jobs_and_clearing_it_preserves_booked_time(self):
+        manager = self.web_client(self.manager_id)
+        path = "/admin/safety-inspections/templates/bulk"
+        selection = {"template_ids": [str(self.template_id)]}
+        response = manager.post(path, data={
+            **selection, "time_allowance_minutes": "", f"time_allowance_minutes_{self.template_id}": "42",
+        })
+        self.assertEqual(response.status_code, 302)
+        response = self.client.post(self.api_url + "/complete", json={}, headers=self.auth(self.craftsman_id))
+        self.assertEqual(response.status_code, 200, response.json)
+        response = manager.post(path, data={**selection, "time_allowance_minutes": "0"})
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            template = db.session.get(SafetyInspectionTemplate, self.template_id)
+            self.assertIsNone(template.time_allowance_minutes)
+            self.assertEqual([version.status for version in template.versions], ["published"])
+            self.assertEqual(TimeEntry.query.one().minutes, 42)
+
+    def test_bulk_allowances_reject_invalid_minutes_before_applying_other_changes(self):
+        manager = self.web_client(self.manager_id)
+        path = "/admin/safety-inspections/templates/bulk"
+        selection = {"template_ids": [str(self.template_id)]}
+        self.assertEqual(manager.post(path, data={**selection, "time_allowance_minutes": " "}).status_code, 400)
+        for value in ("-1", "1.5", "abc", "2147483648", "00000000001"):
+            with self.subTest(value=value):
+                response = manager.post(path, data={**selection, "requires_duration": "yes", "time_allowance_minutes": value})
+                self.assertEqual(response.status_code, 400)
+                self.assertIn(b"in ganzen Minuten", response.data)
+        response = manager.post(path, data={
+            **selection, "time_allowance_minutes": "20", f"time_allowance_minutes_{self.template_id}": "-1",
+        })
+        self.assertEqual(response.status_code, 400)
+        with self.app.app_context():
+            template = db.session.get(SafetyInspectionTemplate, self.template_id)
+            self.assertFalse(template.requires_duration)
+            self.assertEqual(template.time_allowance_minutes, 35)
+            self.assertEqual(AuditLog.query.filter_by(action="safety_inspection.template_bulk_updated").count(), 0)
 
     def test_bulk_changes_reject_invalid_selection_values_and_unprivileged_users_atomically(self):
         path = "/admin/safety-inspections/templates/bulk"

@@ -1,5 +1,11 @@
 {% extends "base.html" %}
 {% block title %}Prüfdetailpläne gesammelt ändern{% endblock %}
+{% macro minutes_input(name, item=none) %}
+  <input type="number" min="0" max="2147483647" step="1"
+         class="form-control{% if item %} form-control-sm{% endif %}"
+         id="bulk-{{ name }}" name="{{ name }}" value="{{ request.form.get(name, '') }}"
+         {% if item %}aria-label="Neue Zeitpauschale für {{ item.name }} in Minuten" disabled{% else %}placeholder="Unverändert"{% endif %}>
+{% endmacro %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <h1 class="h3 mb-0">Prüfdetailpläne gesammelt ändern</h1>
@@ -9,18 +15,25 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="card shadow-sm mb-3"><div class="card-body">
     <h2 class="h5">Änderungen</h2>
-    <p>Nur ausgewählte Prüfdetailpläne und Prüfbausteine werden geändert. Bei „Unverändert“ bleibt die bisherige Einstellung erhalten.</p>
-    <p class="text-muted">Wie bei der Einzelbearbeitung gelten Kategorie und Zeiterfassung auch für bestehende offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Prüfzeiten werden nicht verändert.</p>
+    <p>Änderungen an den ausgewählten Plänen gelten auch für offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Zeiten bleiben erhalten.</p>
     <div class="row g-3">
       {% for field in fields %}
-      <div class="col-md-6">
+      <div class="col-md-4">
         <label class="form-label" for="bulk-{{ field.name }}">{{ field.label }}</label>
+        {% if field.choices is defined %}
         <select class="form-select" id="bulk-{{ field.name }}" name="{{ field.name }}">
           <option value="">Unverändert</option>
           {% for value, label in field.choices %}
           <option value="{{ value }}" {% if request.form.get(field.name) == value %}selected{% endif %}>{{ label }}</option>
           {% endfor %}
         </select>
+        {% if field.name == "requires_duration" %}
+        <div class="form-text">Bei aktiver Erfassung zählt die tatsächliche Prüfzeit statt der Pauschale.</div>
+        {% endif %}
+        {% else %}
+        {{ minutes_input(field.name) }}
+        <div class="form-text">Bei leerem Feld bleibt die Pauschale erhalten. Mit 0 wird sie entfernt.</div>
+        {% endif %}
       </div>
       {% endfor %}
     </div>
@@ -29,20 +42,42 @@
     <h2 class="h5">Prüfdetailpläne auswählen</h2>
     <label class="form-label" for="bulk-search">Auswahl nach Name oder Kategorie eingrenzen</label>
     <input class="form-control mb-2" type="search" id="bulk-search" placeholder="Name oder Kategorie">
-    <p class="small text-muted">Die Suche blendet Zeilen aus. Bereits markierte Zeilen bleiben ausgewählt.</p>
+    <p class="small text-muted">Markierte Zeilen bleiben auch bei der Suche ausgewählt. Ein Eintrag unter „Neu (Min.)“ hat für diesen Plan Vorrang vor der gemeinsamen Pauschale.</p>
     <label class="form-check-label mb-3"><input class="form-check-input" type="checkbox" id="bulk-select-visible"> Alle sichtbaren Zeilen auswählen</label>
     <div class="table-responsive">
-      <table class="table table-sm table-striped" id="bulk-templates">
-        <thead><tr><th>Auswahl</th><th>Bezeichnung</th><th>Verwendung</th><th>Kategorie</th><th>Tatsächliche Prüfzeit</th><th>Aktiv</th></tr></thead>
+      <table class="table table-sm table-striped align-middle" id="bulk-templates">
+        <thead>
+          <tr>
+            <th>Bezeichnung</th>
+            <th class="d-none d-xl-table-cell">Verwendung</th>
+            <th class="d-none d-xl-table-cell">Kategorie</th>
+            <th class="d-none d-xl-table-cell">Aktiv</th>
+            <th class="d-none d-sm-table-cell">Tatsächliche Prüfzeit</th>
+            <th class="d-none d-sm-table-cell">Zeitpauschale</th>
+            <th style="width: 9.5rem">Neu (Min.)</th>
+          </tr>
+        </thead>
         <tbody>
           {% for item in items %}
-          <tr>
-            <td><input class="form-check-input" type="checkbox" name="template_ids" value="{{ item.id }}" aria-label="{{ item.name }} auswählen" {% if item.id|string in selected_ids %}checked{% endif %}></td>
-            <td>{{ item.name }}</td>
-            <td>{{ "Prüfbaustein" if item.usage == "component" else "Detailplan" }}</td>
-            <td>{{ item.category.name }}</td>
-            <td>{{ "Ja" if item.requires_duration else "Nein" }}</td>
-            <td>{{ "Ja" if item.active else "Nein" }}</td>
+          {% set usage = "Prüfbaustein" if item.usage == "component" else "Detailplan" %}
+          {% set allowance = (item.time_allowance_minutes ~ " Min.") if item.time_allowance_minutes else "–" %}
+          <tr data-search="{{ item.name }} {{ item.category.name }}">
+            <td>
+              <label class="d-flex gap-2">
+                <input class="form-check-input flex-shrink-0" type="checkbox" name="template_ids" value="{{ item.id }}" aria-label="{{ item.name }} auswählen" {% if item.id|string in selected_ids %}checked{% endif %}>
+                <span class="text-break">
+                  {{ item.name }}
+                  <span class="d-block d-xl-none small text-muted">{{ usage }} · {{ item.category.name }}{% if not item.active %} · Inaktiv{% endif %}</span>
+                  <span class="d-block d-sm-none small">Pauschale {{ allowance }}{% if item.requires_duration %} · Tatsächliche Prüfzeit aktiv{% endif %}</span>
+                </span>
+              </label>
+            </td>
+            <td class="d-none d-xl-table-cell">{{ usage }}</td>
+            <td class="d-none d-xl-table-cell text-break">{{ item.category.name }}</td>
+            <td class="d-none d-xl-table-cell">{{ "Ja" if item.active else "Nein" }}</td>
+            <td class="d-none d-sm-table-cell">{{ "Ja" if item.requires_duration else "Nein" }}</td>
+            <td class="d-none d-sm-table-cell">{{ allowance }}</td>
+            <td>{{ minutes_input("time_allowance_minutes_" ~ item.id, item) }}</td>
           </tr>
           {% endfor %}
         </tbody>
