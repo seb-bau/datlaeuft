@@ -10,6 +10,37 @@ document.addEventListener("DOMContentLoaded", function () {
     "Bedienung"
   ]);
 
+  const houseNumberPattern = /(?:^|[\s,])(\d{1,4}(?:\s*[a-z])?(?:\s*[-–/]\s*\d{1,4}(?:\s*[a-z])?)?)(?=[\s,]|$)/gi;
+
+  function addressParts(value) {
+    const match = Array.from(value.matchAll(houseNumberPattern)).at(-1);
+    if (!match) return null;
+
+    return {
+      number: match[1].toLowerCase()
+        .replace(/\s+/g, "")
+        .replace("–", "-")
+        .replace(/\b0+(?=\d)/g, ""),
+      text: value.slice(0, match.index) + " " + value.slice(match.index + match[0].length)
+    };
+  }
+
+  function normalizeAddress(value) {
+    return value.toLowerCase().normalize("NFD").replace(/\p{M}/gu, "");
+  }
+
+  function addressSearch(value) {
+    const query = addressParts(value.trim().replace(/^["„“](.+)["“”]$/, "$1"));
+    if (!query || !/\p{L}/u.test(query.text)) return value;
+
+    const terms = normalizeAddress(query.text).split(/[\s,]+/).filter(Boolean);
+    return cell => {
+      const text = normalizeAddress(cell);
+      return terms.every(term => text.includes(term))
+        && addressParts(cell.split(",", 1)[0])?.number === query.number;
+    };
+  }
+
   document.querySelectorAll(
     "table.datatable"
   ).forEach(function (table) {
@@ -90,6 +121,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
           filterInputs.push({
             columnIndex: columnIndex,
+            isAddress: titleCell.dataset.filter === "address",
             input: input
           });
         }
@@ -173,6 +205,21 @@ document.addEventListener("DOMContentLoaded", function () {
       });
     }
 
+    const addressFilter = filterInputs.find(filter => filter.isAddress);
+    if (addressFilter && stateOptions.stateSave) {
+      const {columnIndex, input} = addressFilter;
+      stateOptions.stateLoadParams = (settings, data) => {
+        const search = data.columns?.[columnIndex]?.search;
+        if (typeof search?.search === "string") {
+          input.value = search.search;
+          search.search = addressSearch(input.value);
+        }
+      };
+      stateOptions.stateSaveParams = (settings, data) => {
+        data.columns[columnIndex].search.search = input.value;
+      };
+    }
+
     const dataTable = new DataTable(
       table,
       {
@@ -228,7 +275,7 @@ document.addEventListener("DOMContentLoaded", function () {
         const column = dataTable.column(
           filter.columnIndex
         );
-        filter.input.value = column.search();
+        if (!filter.isAddress) filter.input.value = column.search();
 
         filter.input.addEventListener(
           "input",
@@ -241,7 +288,7 @@ document.addEventListener("DOMContentLoaded", function () {
               !== searchValue
             ) {
               column
-                .search(searchValue)
+                .search(filter.isAddress ? addressSearch(searchValue) : searchValue)
                 .draw();
             }
           }

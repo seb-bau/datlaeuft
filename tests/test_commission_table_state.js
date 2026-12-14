@@ -18,11 +18,15 @@ function storage(values = new Map()) {
     getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key), values};
 }
 
-function fixture({saved = storage(), search = "?creator=all&craftsman=user%3A1", stateKey = "commission-list-1", optIn = true} = {}) {
+function fixture({saved = storage(), search = "?creator=all&craftsman=user%3A1", stateKey = "commission-list-1", optIn = true, address = false} = {}) {
   const table = new Element();
   if (optIn) table.dataset.stateKey = stateKey;
   const head = new Element();
   const titles = ["Nummer", "Titel", "Bearbeitungsstand", ""].map(text => Object.assign(new Element(), {textContent: text}));
+  if (address) {
+    titles[1].textContent = "Adresse";
+    titles[1].dataset.filter = "address";
+  }
   head.rows = [{cells: titles}];
   table.tHead = head;
   const reset = new Element();
@@ -36,6 +40,7 @@ function fixture({saved = storage(), search = "?creator=all&craftsman=user%3A1",
       constructor(element, options) {
         this.options = options;
         this.loaded = options.stateLoadCallback?.() || null;
+        if (this.loaded) options.stateLoadParams?.({}, this.loaded);
         this.columns = titles.map((title, index) => {
           let value = this.loaded?.columns?.[index]?.search?.search || "";
           return {search(next) { if (next === undefined) return value; value = next; return this; }, draw() { return this; }};
@@ -48,6 +53,52 @@ function fixture({saved = storage(), search = "?creator=all&craftsman=user%3A1",
   const inputs = head.children[0].children.filter(cell => cell.children.length).map(cell => cell.children[0]);
   return {instance, reset, inputs, saved};
 }
+
+test("the address filter compares the full house number independently of the postcode", () => {
+  const {inputs, instance} = fixture({address: true, optIn: false});
+  function search(value) {
+    inputs[1].value = value;
+    inputs[1].listeners.input();
+    return instance.column(1).search();
+  }
+  const matches = search("Veilchenweg 4");
+  assert.ok(matches("Veilchenweg 4, 44534 Lünen"));
+  assert.ok(matches("Veilchenweg 4"));
+  for (const number of ["1", "14", "40", "4a", "4 B", "2 - 4", "4-6", "4 / 8"]) {
+    assert.equal(matches("Veilchenweg " + number + ", 44534 Lünen"), false, number);
+  }
+  assert.equal(matches("Veilchenweg, 44534 Lünen"), false);
+  assert.equal(matches("Rosenweg 4, 44534 Lünen"), false);
+  assert.equal(matches(""), false);
+  assert.equal(search('"Veilchenweg 4"')("Veilchenweg 40, 44534 Lünen"), false);
+  assert.ok(search("„Veilchenweg 4“")("Veilchenweg 4, 44534 Lünen"));
+  assert.ok(search("4 veilchen")("Veilchenweg 004, 44534 Lünen"));
+  assert.ok(search("Veilchen   4a")("Veilchenweg 4 A, 44534 Lünen"));
+  assert.ok(search("Veilchenweg 4-6")("Veilchenweg 4 – 6, 44534 Lünen"));
+  assert.ok(search("Veilchenweg 4 / 8")("Veilchenweg 4/8, 44534 Lünen"));
+  assert.ok(search("Veilchenweg 4,44534 Lünen")("Veilchenweg 4, 44534 Lünen"));
+  assert.equal(search("Veilchenweg 4, 44536")("Veilchenweg 4, 44534 Lünen"), false);
+  assert.equal(search("Veilchenweg"), "Veilchenweg");
+  assert.equal(search("44534"), "44534");
+  assert.equal(search(""), "");
+});
+
+test("the address filter restores the original input and exact match alongside other filters", () => {
+  const first = fixture({address: true});
+  for (const [index, value] of ["A-123", "Veilchenweg 4"].entries()) {
+    first.inputs[index].value = value;
+    first.inputs[index].listeners.input();
+  }
+  const snapshot = {columns: first.instance.columns.map(column => ({search: {search: column.search()}}))};
+  first.instance.options.stateSaveParams({}, snapshot);
+  first.instance.options.stateSaveCallback({}, snapshot);
+  const returned = fixture({address: true, saved: first.saved});
+  assert.equal(returned.instance.column(0).search(), "A-123");
+  assert.equal(returned.inputs[1].value, "Veilchenweg 4");
+  const matches = returned.instance.column(1).search();
+  assert.ok(matches("Veilchenweg 4, 44534 Lünen"));
+  assert.equal(matches("Veilchenweg 40, 44534 Lünen"), false);
+});
 
 test("returning to the same filtered list restores searches, columns, ordering and page", () => {
   const first = fixture();
