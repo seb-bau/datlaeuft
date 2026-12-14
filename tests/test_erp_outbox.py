@@ -95,6 +95,31 @@ class ErpOutboxTests(unittest.TestCase):
     def put(self, step):
         return call(endpoint=f"CommissioningEdit/Commission/1234/{step}", data={})
 
+    def test_claim_starts_fresh_and_only_retries_transient_database_conflicts(self):
+        operation = self.accept()
+        self.assertTrue(db.session().in_transaction())
+        claim = erp_sync._claim_outbox_operation
+        attempts = []
+
+        def claim_with_conflict():
+            self.assertFalse(db.session().in_transaction())
+            attempts.append(True)
+            if len(attempts) == 1:
+                db.session.get(Commission, 1)
+                raise OperationalError("SELECT ... FOR UPDATE", {}, DriverError(1020, "Record has changed"))
+            return claim()
+
+        with patch.object(erp_sync, "_claim_outbox_operation", side_effect=claim_with_conflict):
+            self.assertEqual(erp_sync.claim_outbox_operation(), operation.id)
+        self.assertEqual((len(attempts), operation.attempt_count), (2, 1))
+        for error_code, expected in ((1213, 3), (1146, 1)):
+            error = OperationalError("SELECT ... FOR UPDATE", {}, DriverError(error_code, "Fehler"))
+            with patch.object(erp_sync, "_claim_outbox_operation", side_effect=error) as failed:
+                with self.assertRaises(OperationalError):
+                    erp_sync.claim_outbox_operation()
+            self.assertEqual(failed.call_count, expected)
+        self.assertFalse(self.adapter.mock_calls)
+
     def test_completion_during_acceptance_and_snapshot_conflict_only_repeat_the_local_commit(self):
         operation = self.accept()
         self.adapter.put.side_effect = lambda **kwargs: self.complete()

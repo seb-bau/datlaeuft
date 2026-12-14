@@ -291,7 +291,29 @@ def process_outbox_batch(limit: int) -> int:
     return processed
 
 
+def _run_outbox_transaction(
+    action: Callable[[], int | None], *, stage: str, operation_id: int | None = None,
+) -> int | None:
+    db.session.rollback()
+    for attempt in range(3):
+        try:
+            return action()
+        except OperationalError as exc:
+            db.session.rollback()
+            error_code = exc.orig.args[0] if exc.orig.args else None
+            if error_code not in (1020, 1205, 1213) or attempt == 2:
+                raise
+            current_app.logger.warning(
+                "erp_outbox_transaction_retry stage=%s operation_id=%s error_code=%s attempt=%s",
+                stage, operation_id, error_code, attempt + 1,
+            )
+
+
 def claim_outbox_operation() -> int | None:
+    return _run_outbox_transaction(_claim_outbox_operation, stage="claim")
+
+
+def _claim_outbox_operation() -> int | None:
     previous = ErpOutboxOperation.__table__.alias()
     earlier_status_pending = db.select(previous.c.id).where(
         previous.c.commission_id == ErpOutboxOperation.commission_id,
@@ -326,6 +348,7 @@ def claim_outbox_operation() -> int | None:
         db.session.rollback()
         return None
 
+    operation_id = operation.id
     operation.state = ErpOutboxState.PROCESSING.value
     if operation.payload.get("retry_mode") == "manual":
         payload = dict(operation.payload)
@@ -334,7 +357,7 @@ def claim_outbox_operation() -> int | None:
     operation.locked_at = utc_now()
     operation.attempt_count += 1
     db.session.commit()
-    return operation.id
+    return operation_id
 
 
 @dataclass(frozen=True)
@@ -678,19 +701,10 @@ def finish_outbox_operation(operation_id: int, status_result: CommissionStatusRe
         _finish_outbox_operation(operation_id, None)
         return
 
-    for attempt in range(3):
-        try:
-            _finish_outbox_operation(operation_id, status_result)
-            return
-        except OperationalError as exc:
-            db.session.rollback()
-            error_code = exc.orig.args[0] if exc.orig.args else None
-            if error_code not in (1020, 1205, 1213) or attempt == 2:
-                raise
-            current_app.logger.warning(
-                "erp_outbox_finish_retry operation_id=%s error_code=%s attempt=%s",
-                operation_id, error_code, attempt + 1,
-            )
+    _run_outbox_transaction(
+        lambda: _finish_outbox_operation(operation_id, status_result),
+        stage="finish", operation_id=operation_id,
+    )
 
 
 def _finish_outbox_operation(operation_id: int, status_result: CommissionStatusResult | None) -> None:

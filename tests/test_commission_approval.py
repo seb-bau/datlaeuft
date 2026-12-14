@@ -1,4 +1,5 @@
 import ast
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from functools import wraps
 import importlib
@@ -45,10 +46,12 @@ class CommissionApprovalTests(unittest.TestCase):
         cls.service.enqueue_priority_notification = cls.workflow.enqueue_priority_notification
         erp_source = ast.parse((cls.root / "app/erp_sync.py").read_text())
         functions = [node for node in erp_source.body if isinstance(node, ast.FunctionDef) and node.name in {
-            "_status_target", "enqueue_erp_operation", "claim_outbox_operation", "execute_outbox_operation",
+            "_status_target", "enqueue_erp_operation", "_run_outbox_transaction", "_claim_outbox_operation",
+            "claim_outbox_operation", "execute_outbox_operation",
         }]
         namespace = {name: getattr(cls.models, name) for name in dir(cls.models)}
-        namespace.update(db=cls.db, Any=object, WowiportService=object, CommissionStatusResult=object, ERP_OPERATION_STATUS=cls.gateway.ERP_OPERATION_STATUS)
+        namespace.update(db=cls.db, Any=object, Callable=Callable, OperationalError=OperationalError, current_app=cls.app,
+                         WowiportService=object, CommissionStatusResult=object, ERP_OPERATION_STATUS=cls.gateway.ERP_OPERATION_STATUS)
         exec(compile(ast.Module(body=functions, type_ignores=[]), "erp_sync.py", "exec"), namespace)
         cls.erp = sys.modules[cls.package_name + ".erp_sync"]
         cls.erp.enqueue_erp_operation = Mock(wraps=namespace["enqueue_erp_operation"])
