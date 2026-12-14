@@ -100,6 +100,11 @@ class CommissionFilterTests(unittest.TestCase):
         self.assertEqual(view["officials_by_commission_id"][self.other.id][1], "Erster Handwerker (lokal)")
         self.assertIn(self.other_worker.id, [user.id for user in view["creator_choices"]])
 
+    def test_address_filter_is_enabled_only_on_the_address_column(self):
+        html = self.client.get("/admin/commissions").get_data(as_text=True)
+        self.assertIn('<th data-filter="address">Adresse</th>', html)
+        self.assertEqual(html.count('data-filter="address"'), 1)
+
     def test_commission_type_column_and_filter_show_names_including_historical_types(self):
         view, _ = self.get("/admin/commissions")
         self.assertEqual(view["commission_type_filter"], "all")
