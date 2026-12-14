@@ -46,7 +46,7 @@ class ExternalPortalLightTests(unittest.TestCase):
             "models", "extensions", "utils", "settings", "health_rules", "invoice_layout", "invoice_cover_letter_layout",
             "email_templates", "email_layout", "mail_service", "external_branding", "external_craftsman_service",
             "external_order_responses", "external_portal", "commission_workflow_service", "process_info_service",
-            "workflow_notifications", "audit", "erp_sync",
+            "workflow_notifications", "audit", "erp_sync", "wowiport",
             "external_portal_texts",
         }
         for name in real_names - {"extensions"}:
@@ -173,6 +173,9 @@ class ExternalPortalLightTests(unittest.TestCase):
         self.assertEqual(info.process_erp_id, 800)
         self.assertEqual(info.state, "pending")
         self.assertEqual(self.models.ErpOutboxOperation.query.one().operation_type, "accept_commission")
+        self.assertEqual(self.models.ErpOutboxOperation.query.one().payload["status_target"], {
+            "erp_id": 100, "erp_idnum": "A-100", "craftsman_erp_id": 900,
+        })
         self.assertIn("Portalzugang einrichten", self.client.get(self.path).get_data(as_text=True))
 
     def test_accept_without_note_is_allowed_and_does_not_create_empty_information(self):

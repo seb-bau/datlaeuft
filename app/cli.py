@@ -27,6 +27,7 @@ from .push_service import (
     push_batch_state_counts,
 )
 from .wowiport import (
+    ERP_OPERATION_STATUS,
     sync_commission_from_erp,
     sync_commission_types_from_wowiport,
     sync_commissions_from_wowiport_regular, sync_company_codes_from_wowiport,
@@ -163,7 +164,8 @@ def register_cli(app: Flask) -> None:
             )
 
         operation.state = "pending"
-        operation.attempt_count = 0
+        if operation.operation_type not in ERP_OPERATION_STATUS:
+            operation.attempt_count = 0
         operation.available_at = utc_now()
         operation.locked_at = None
         operation.last_error = None

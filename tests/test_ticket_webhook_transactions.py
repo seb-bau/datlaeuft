@@ -54,7 +54,7 @@ class TicketWebhookTransactionTests(unittest.TestCase):
                 }),
             },
             "wowiport": {
-                "WowiportService": Mock(), "ERP_OPERATION_STATUS": {},
+                "WowiportService": Mock(), "ERP_OPERATION_STATUS": {}, "CommissionStatusConflict": RuntimeError,
                 "mark_commission_deleted": Mock(), "sync_commission_from_erp": Mock(),
             },
             "external_craftsman_service": {

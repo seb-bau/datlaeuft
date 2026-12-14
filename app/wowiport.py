@@ -316,6 +316,10 @@ def _contact_date(value: Any) -> date | None:
     return None
 
 
+class CommissionStatusConflict(RuntimeError):
+    pass
+
+
 class WowiportService:
     def __init__(self) -> None:
         self.client = WowiportClient(
@@ -896,15 +900,38 @@ class WowiportService:
             commission_id=erp_id,
         )
 
-    def cancel_open_commission(self, erp_id: int) -> None:
-        commission = self.get_commission(erp_id)
-        if commission is None:
-            raise RuntimeError("Der zu stornierende Auftrag wurde in Wowiport nicht gefunden.")
-        status = _commission_status_id(commission)
-        if status in (9, 11):
-            raise RuntimeError("Der Auftrag wurde in Wowiport bereits abgeschlossen.")
-        if status != 10:
-            self.mark_commission_canceled(erp_id)
+    def read_commission_status(
+        self, *, erp_id: int, erp_idnum: str, craftsman_erp_id: int,
+    ) -> int:
+        rows = self._force_read_rows(
+            "CommissioningRead/Commissions",
+            {
+                "id": erp_id,
+                "limit": 2,
+                "includeCommissionItems": "false",
+                "includeCommissionDetails": "true",
+                "showNullValues": "true",
+            },
+        )
+        if not rows:
+            raise RuntimeError("Der Auftrag wurde beim Statusabgleich in Wowiport nicht gefunden.")
+        if len(rows) != 1:
+            raise CommissionStatusConflict("Die Auftrags-ID ist in Wowiport nicht eindeutig.")
+
+        row = rows[0]
+        craftsman = self._row_value(row, "Craftsman")
+        status = self._row_value(row, "CommissionStatus")
+        remote_id = _as_int(self._row_value(row, "Id"))
+        remote_number = _clean_id_num(self._row_value(row, "IdNum"))
+        remote_craftsman = _as_int(self._row_value(craftsman, "Id")) if isinstance(craftsman, dict) else None
+        status_id = _as_int(self._row_value(status, "Id")) if isinstance(status, dict) else None
+        if not all((remote_id, remote_number, remote_craftsman, status_id)):
+            raise RuntimeError("Wowiport hat unvollständige Daten zum Statusabgleich geliefert.")
+        if (remote_id, remote_number) != (erp_id, erp_idnum):
+            raise CommissionStatusConflict("Auftrags-ID oder Auftragsnummer weicht in Wowiport ab.")
+        if remote_craftsman != craftsman_erp_id:
+            raise CommissionStatusConflict("Der Auftrag ist in Wowiport einem anderen Handwerker zugeordnet.")
+        return status_id
 
     @staticmethod
     def _row_value(row: dict[str, Any], *names: str) -> Any:
