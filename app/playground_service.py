@@ -267,7 +267,7 @@ def append_component(job, equipment, version):
                 item_help_text=item.help_text,
                 item_catalog_position=item.catalog_position,
                 required=item.required,
-                allow_not_present=item.allow_not_present,
+                allow_not_present=item.effective_allow_not_present,
                 photo_required_no_defect=item.photo_required_no_defect,
                 photo_required_not_present=item.photo_required_not_present,
                 photo_required_defect_info=item.photo_required_defect_info,

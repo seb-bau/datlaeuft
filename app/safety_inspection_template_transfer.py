@@ -15,7 +15,7 @@ MAX_IMPORT_BYTES = 5 * 1024 * 1024
 MAX_ROWS = 2000
 FLAG_FIELDS = (
     ("required", "Pflichtfeld", True),
-    ("allow_not_present", "Nicht vorhanden zulassen", True),
+    ("allow_not_present", "Nicht vorhanden zulassen", None),
     ("photo_required_no_defect", "Foto ohne Mangel", False),
     ("photo_required_not_present", "Foto nicht vorhanden", False),
     ("photo_required_defect_info", "Foto Mangel Info", False),
@@ -80,7 +80,10 @@ def normalize_template_rows(payload):
                                       "Katalogposition") if row_type == "check" else "",
         }
         for key, label, default in FLAG_FIELDS:
-            row[key] = _boolean(value.get(key), default, label) if row_type == "check" else False
+            field = value.get(key)
+            if key == "allow_not_present" and str(field).strip().casefold() == "planvorgabe":
+                field = None
+            row[key] = _boolean(field, default, label) if row_type == "check" else False
         rows.append(row)
     if len(json.dumps(rows, ensure_ascii=False).encode("utf-8")) > 1024 * 1024:
         raise TemplateTransferError("Der Planinhalt ist zu umfangreich; maximal 1 MB ist möglich.")
@@ -112,6 +115,7 @@ def normalize_plan_data(value):
         "legal_reference": _text(value.get("legal_reference"), 10000, "Rechtsgrundlage"),
         "change_note": _text(value.get("change_note"), 10000, "Änderungshinweis"),
         "active": _boolean(value.get("active"), True, "Aktiv"),
+        "allow_not_present": _boolean(value.get("allow_not_present"), None, "Nicht vorhanden zulassen"),
     }
 
 
@@ -130,19 +134,27 @@ def _csv_decode(value):
     return value
 
 
+def _flag_text(value):
+    if value is None:
+        return "Planvorgabe"
+    return "Ja" if value else "Nein"
+
+
 def export_template_file(file_format, plan, payload):
     plan = normalize_plan_data(plan)
     rows = normalize_template_rows(payload)
     table = [list(COLUMNS), [
         "Plan", plan["name"], plan["description"], plan["change_note"],
-        plan["legal_reference"], "Ja" if plan["active"] else "Nein", *([""] * 6), "",
+        plan["legal_reference"], _flag_text(plan["active"]),
+        *(_flag_text(plan[key]) if plan.get(key) is not None else "" for key, _, _ in FLAG_FIELDS),
+        "",
     ]]
     for row in rows:
         table.append([
             "Überschrift" if row["row_type"] == "heading" else "Prüfpunkt",
             row["title"], row["description"], row["help_text"], "", "",
             *(
-                ("Ja" if row[key] else "Nein") if row["row_type"] == "check" else ""
+                _flag_text(row[key]) if row["row_type"] == "check" else ""
                 for key, _, _ in FLAG_FIELDS
             ),
             row["catalog_position"],
@@ -214,6 +226,7 @@ def _parse_table(table, csv_values=False):
                 "name": cells.get("bezeichnung"), "description": cells.get("beschreibung"),
                 "change_note": cells.get("hinweis"), "legal_reference": cells.get("rechtsgrundlage"),
                 "active": cells.get("aktiv"),
+                "allow_not_present": cells.get("nicht vorhanden zulassen"),
             })
             continue
         kinds = {"überschrift": "heading", "ueberschrift": "heading", "prüfpunkt": "check", "pruefpunkt": "check"}

@@ -23,6 +23,14 @@
       </select>
       <a href="{{ url_for('safety_inspection_admin.categories') }}">Kategorien verwalten</a>
     </div>
+    <div class="mb-3">
+      <label class="form-label" for="notPresentDefault">Planvorgabe für „Nicht vorhanden“</label>
+      <select class="form-select" name="allow_not_present" id="notPresentDefault">
+        <option value="yes">Zulassen</option>
+        <option value="no" {% if request.form.get("allow_not_present") == "no" %}selected{% endif %}>Sperren</option>
+      </select>
+      <div class="form-text">Beim Bearbeiten lassen sich Ausnahmen für einzelne Prüfpunkte festlegen.</div>
+    </div>
     <div class="form-check mb-3">
       <input class="form-check-input" type="checkbox" name="requires_duration" id="requiresDuration" {% if 'requires_duration' in request.form %}checked{% endif %}>
       <label class="form-check-label" for="requiresDuration">Tatsächliche Prüfzeit beim Abschluss erfassen</label>

@@ -303,6 +303,7 @@ def template_new() -> Any:
             template.usage = request.form.get("usage", "plan")
             template.category = _selected_category()
             template.requires_duration = "requires_duration" in request.form
+            template.allow_not_present = _not_present_default(request.form.get("allow_not_present", "yes"))
             if template.usage not in {"plan", "component"}:
                 raise ValueError("Die Verwendung des Detailplans ist ungültig.")
             db.session.commit()
@@ -314,7 +315,7 @@ def template_new() -> Any:
                 "safety_inspection.template_created",
                 "safety_inspection_template",
                 template.id,
-                {"time_allowance_minutes": template.time_allowance_minutes},
+                {"time_allowance_minutes": template.time_allowance_minutes, "allow_not_present": template.allow_not_present},
             )
             db.session.commit()
             flash(
@@ -388,6 +389,12 @@ def category_icon(category_id):
     return category_icon_response(db.get_or_404(SafetyInspectionCategory, category_id))
 
 
+def _not_present_default(value):
+    if value not in {"yes", "no"}:
+        raise ValueError("Bitte für „Nicht vorhanden“ eine gültige Vorgabe auswählen.")
+    return value == "yes"
+
+
 def _template_bulk_fields(categories):
     return [
         {"name": "category_id", "label": "Kategorie", "convert": int,
@@ -395,6 +402,8 @@ def _template_bulk_fields(categories):
         {"name": "requires_duration", "label": "Tatsächliche Prüfzeit", "convert": lambda value: value == "yes",
          "choices": [("yes", "Aktivieren"), ("no", "Deaktivieren")]},
         {"name": "time_allowance_minutes", "label": "Zeitpauschale (Minuten)", "convert": _time_allowance_minutes},
+        {"name": "allow_not_present", "label": "„Nicht vorhanden“", "convert": _not_present_default,
+         "choices": [("yes", "Zulassen"), ("no", "Sperren")]},
     ]
 
 
@@ -482,6 +491,36 @@ def template_category(template_id: int) -> Any:
         flash(str(exc), "danger")
     return redirect(url_for("safety_inspection_admin.template_edit", template_id=template.id,
                             version_id=request.form.get("version_id", type=int)))
+
+
+def _save_not_present_default(template):
+    allowed = _not_present_default(request.form.get("allow_not_present"))
+    if template.allow_not_present != allowed:
+        audit(
+            "safety_inspection.template_not_present_updated", "safety_inspection_template", template.id,
+            {"previous": template.allow_not_present, "allow_not_present": allowed},
+        )
+        template.allow_not_present = allowed
+
+
+@safety_inspection_admin_bp.post("/admin/safety-inspections/templates/<int:template_id>/not-present")
+@login_required
+@safety_inspection_manage_required
+def template_not_present(template_id: int) -> Any:
+    template = db.session.get(SafetyInspectionTemplate, template_id, with_for_update=True)
+    if template is None:
+        abort(404)
+    try:
+        _save_not_present_default(template)
+        db.session.commit()
+        flash("Die Vorgabe für „Nicht vorhanden“ wurde gespeichert.", "success")
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    return redirect(url_for(
+        "safety_inspection_admin.template_edit", template_id=template.id,
+        version_id=request.form.get("version_id", type=int),
+    ))
 
 
 def _time_allowance_minutes(value: str) -> int | None:
@@ -664,6 +703,8 @@ def template_edit(template_id: int) -> Any:
             version.change_note = _clean_text(
                 request.form.get("change_note")
             )
+            if request.form.get("allow_not_present") != request.form.get("initial_allow_not_present"):
+                _save_not_present_default(template)
             _replace_template_items(version)
             db.session.commit()
         except (ValueError, IntegrityError) as exc:

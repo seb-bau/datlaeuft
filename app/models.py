@@ -5539,6 +5539,7 @@ class SafetyInspectionTemplate(db.Model):
     )
     category: Mapped[SafetyInspectionCategory] = relationship(back_populates="templates")
     requires_duration: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=False, server_default=false())
+    allow_not_present: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=True, server_default=true())
     time_allowance_minutes: Mapped[int | None] = mapped_column(db.Integer)
     used_for_jobs: Mapped[bool] = mapped_column(
         db.Boolean,
@@ -5789,14 +5790,7 @@ class SafetyInspectionTemplateItem(db.Model):
         server_default=true(),
         nullable=False,
     )
-    allow_not_present: Mapped[
-        bool
-    ] = mapped_column(
-        db.Boolean,
-        default=True,
-        server_default=true(),
-        nullable=False,
-    )
+    allow_not_present: Mapped[bool | None] = mapped_column(db.Boolean)
     photo_required_no_defect: Mapped[
         bool
     ] = mapped_column(
@@ -5835,6 +5829,12 @@ class SafetyInspectionTemplateItem(db.Model):
     ] = relationship(
         back_populates="items"
     )
+
+    @property
+    def effective_allow_not_present(self) -> bool:
+        if self.allow_not_present is not None:
+            return self.allow_not_present
+        return self.template_version.template.allow_not_present
 
 
 class SafetyInspectionSchedule(db.Model):

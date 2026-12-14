@@ -15,10 +15,10 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="card shadow-sm mb-3"><div class="card-body">
     <h2 class="h5">Änderungen</h2>
-    <p>Änderungen an den ausgewählten Plänen gelten auch für offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Zeiten bleiben erhalten.</p>
+    <p>Kategorie und Zeiterfassung gelten auch für offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Zeiten bleiben erhalten.</p>
     <div class="row g-3">
       {% for field in fields %}
-      <div class="col-md-4">
+      <div class="col-md-6 col-xl-3">
         <label class="form-label" for="bulk-{{ field.name }}">{{ field.label }}</label>
         {% if field.choices is defined %}
         <select class="form-select" id="bulk-{{ field.name }}" name="{{ field.name }}">
@@ -29,6 +29,8 @@
         </select>
         {% if field.name == "requires_duration" %}
         <div class="form-text">Bei aktiver Erfassung zählt die tatsächliche Prüfzeit statt der Pauschale.</div>
+        {% elif field.name == "allow_not_present" %}
+        <div class="form-text">Gilt für neue Prüfaufträge. Ausnahmen einzelner Prüfpunkte bleiben erhalten.</div>
         {% endif %}
         {% else %}
         {{ minutes_input(field.name) }}
@@ -67,6 +69,7 @@
                 <input class="form-check-input flex-shrink-0" type="checkbox" name="template_ids" value="{{ item.id }}" aria-label="{{ item.name }} auswählen" {% if item.id|string in selected_ids %}checked{% endif %}>
                 <span class="text-break">
                   {{ item.name }}
+                  <span class="d-block small text-muted">„Nicht vorhanden“ laut Plan {{ "erlaubt" if item.allow_not_present else "gesperrt" }}</span>
                   <span class="d-block d-xl-none small text-muted">{{ usage }} · {{ item.category.name }}{% if not item.active %} · Inaktiv{% endif %}</span>
                   <span class="d-block d-sm-none small">Pauschale {{ allowance }}{% if item.requires_duration %} · Tatsächliche Prüfzeit aktiv{% endif %}</span>
                 </span>

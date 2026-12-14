@@ -3,6 +3,7 @@
   const itemRows = config.rows;
   const tableBody = document.getElementById("itemTableBody");
   const form = document.getElementById("templateForm");
+  const notPresentDefault = document.getElementById("notPresentDefault");
   const state = document.getElementById("templateTransferState");
   let busy = false;
 
@@ -22,6 +23,17 @@
     </div></td>`;
   }
 
+  function updateNotPresentOption(select) {
+    const allowed = notPresentDefault.value === "yes";
+    select.options[0].textContent = allowed ? "Planvorgabe (erlaubt)" : "Planvorgabe (gesperrt)";
+    const photo = select.closest("td").querySelector('[data-field="photo_required_not_present"]');
+    photo.disabled = !config.editable || select.value === "no" || (select.value === "" && !allowed);
+  }
+
+  function updateNotPresentOptions() {
+    tableBody.querySelectorAll('select[data-field="allow_not_present"]').forEach(updateNotPresentOption);
+  }
+
   function renderItems() {
     let number = 0;
     tableBody.innerHTML = itemRows.map((row, index) => {
@@ -34,15 +46,25 @@
       }
       number += 1;
       const flags = config.flags
-      .filter(([key]) => !["allow_not_present", "photo_required_defect_urgent"].includes(key))
+      .filter(([key]) => key !== "photo_required_defect_urgent")
       .map(([key, label]) => {
+        if (key === "allow_not_present") {
+          return `<label class="d-block my-1 small">„Nicht vorhanden“
+            <select class="form-select form-select-sm" data-field="${key}" ${disabled}>
+              <option value="">Planvorgabe</option>
+              <option value="yes" ${row[key] === true ? "selected" : ""}>Immer zulassen</option>
+              <option value="no" ${row[key] === false ? "selected" : ""}>Immer sperren</option>
+            </select>
+          </label>`;
+        }
         const isDefectPhoto = key === "photo_required_defect_info";
+        const fieldLabel = key === "photo_required_not_present" ? "Foto bei „Nicht vorhanden“" : label;
         const checked = isDefectPhoto
           ? row.photo_required_defect_info || row.photo_required_defect_urgent
           : row[key];
 
         return `<div class="form-check">
-          <label class="form-check-label"><input class="form-check-input" type="checkbox" data-field="${key}" ${checked ? "checked" : ""} ${disabled}> ${escapeHtml(isDefectPhoto ? "Foto bei Mangel" : label)}</label>
+          <label class="form-check-label"><input class="form-check-input" type="checkbox" data-field="${key}" ${checked ? "checked" : ""} ${disabled}> ${escapeHtml(isDefectPhoto ? "Foto bei Mangel" : fieldLabel)}</label>
         </div>`;
       }).join("");
       return `<tr data-index="${index}"><td class="fw-semibold text-center">${number}</td>
@@ -53,6 +75,7 @@
         </td><td>${flags}</td>${actions(index)}</tr>`;
     }).join("");
     document.getElementById("emptyItems").classList.toggle("d-none", itemRows.length > 0);
+    updateNotPresentOptions();
   }
 
   function readItems() {
@@ -67,10 +90,14 @@
         help_text: element.querySelector(".item-help-text")?.value.trim() ?? original.help_text ?? "",
       };
       config.flags.forEach(([key]) => {
-        row[key] = row.row_type === "check" && Boolean(element.querySelector(`[data-field="${key}"]`)?.checked);
+        const field = element.querySelector(`[data-field="${key}"]`);
+        if (key === "allow_not_present" && field) {
+          row[key] = field.value === "" ? null : field.value === "yes";
+        } else {
+          row[key] = row.row_type === "check" && Boolean(field?.checked);
+        }
       });
 
-      row.allow_not_present = row.row_type === "check";
       row.photo_required_defect_urgent = row.photo_required_defect_info;
 
       return row;
@@ -88,6 +115,7 @@
       legal_reference: form.elements.legal_reference.value,
       change_note: form.elements.change_note.value,
       active: form.elements.active.checked,
+      allow_not_present: notPresentDefault.value === "yes",
     };
   }
 
@@ -145,7 +173,11 @@
     }));
   });
 
+  notPresentDefault.addEventListener("change", updateNotPresentOptions);
   if (config.editable) {
+    tableBody.addEventListener("change", (event) => {
+      if (event.target.dataset.field === "allow_not_present") updateNotPresentOption(event.target);
+    });
     function addRow(rowType) {
       if (itemRows.length >= config.maxRows) {
         state.textContent = `Ein Plan darf höchstens ${config.maxRows} Zeilen enthalten.`;
@@ -191,6 +223,9 @@
           form.elements[key].value = imported.plan[key] || "";
         });
         form.elements.active.checked = imported.plan.active;
+        if (typeof imported.plan.allow_not_present === "boolean") {
+          notPresentDefault.value = imported.plan.allow_not_present ? "yes" : "no";
+        }
       }
       renderItems();
       input.value = "";
