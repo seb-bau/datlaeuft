@@ -5594,6 +5594,27 @@ class SafetyInspectionTemplate(db.Model):
     ] = relationship(
         back_populates="template"
     )
+    time_surcharges: Mapped[list["SafetyInspectionTimeSurcharge"]] = relationship(
+        cascade="all, delete-orphan",
+    )
+
+
+class SafetyInspectionTimeSurcharge(db.Model):
+    __tablename__ = "safety_inspection_time_surcharge"
+    __table_args__ = (
+        db.CheckConstraint("minutes > 0", name="ck_inspection_surcharge_minutes"),
+        db.CheckConstraint("object_erp_id > 0", name="ck_inspection_surcharge_object_id"),
+        db.CheckConstraint(
+            "object_type IN ('economic_unit', 'building', 'use_unit')", name="ck_inspection_surcharge_object_type",
+        ),
+    )
+
+    template_id: Mapped[int] = mapped_column(
+        db.ForeignKey("safety_inspection_template.id", ondelete="CASCADE"), primary_key=True,
+    )
+    object_type: Mapped[str] = mapped_column(db.String(30), primary_key=True)
+    object_erp_id: Mapped[int] = mapped_column(db.Integer, primary_key=True)
+    minutes: Mapped[int] = mapped_column(db.Integer, nullable=False)
 
 
 class SafetyInspectionTemplateVersion(db.Model):
@@ -6230,6 +6251,7 @@ class SafetyInspectionJob(db.Model):
     scope_locked_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
     scope_data: Mapped[dict | None] = mapped_column(db.JSON)
     duration_minutes: Mapped[int | None] = mapped_column(db.Integer)
+    time_surcharge_minutes: Mapped[int | None] = mapped_column(db.Integer)
     playground: Mapped["Playground | None"] = relationship()
     parent_job: Mapped["SafetyInspectionJob | None"] = relationship(remote_side="SafetyInspectionJob.id", foreign_keys=[parent_job_id], back_populates="supplements")
     supplements: Mapped[list["SafetyInspectionJob"]] = relationship(foreign_keys=[parent_job_id], back_populates="parent_job")

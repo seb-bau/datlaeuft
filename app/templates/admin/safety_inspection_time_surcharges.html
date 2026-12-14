@@ -1,0 +1,145 @@
+{% extends "base.html" %}
+{% block title %}Objektbezogene Zeitzuschläge{% endblock %}
+{% block content %}
+{% set active = item.time_allowance_minutes and not item.requires_duration %}
+{% set maximum = 2147483647 - (item.time_allowance_minutes or 0) %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <div>
+    <h1 class="h3 mb-1">Objektbezogene Zeitzuschläge</h1>
+    <div>{{ item.name }} · {{ (item.time_allowance_minutes ~ " Min. Grundpauschale") if item.time_allowance_minutes else "Keine Grundpauschale" }}</div>
+  </div>
+  <a class="btn btn-outline-secondary" href="{{ url_for('safety_inspection_admin.template_edit', template_id=item.id, version_id=version_id) }}">Zurück zum Detailplan</a>
+</div>
+{% if not active %}
+<div class="alert alert-warning">
+  {% if item.requires_duration %}Die tatsächliche Prüfzeit wird erfasst.{% else %}Es ist keine Zeitpauschale hinterlegt.{% endif %}
+  Die Zuschläge bleiben gespeichert und werden aktuell nicht gebucht.
+</div>
+{% endif %}
+<p>Der Zuschlag gilt für alle Versionen dieses Plans und nur für das gewählte Objekt auf derselben Prüfebene.
+  Änderungen gelten auch für offene Prüfaufträge. Bereits gebuchte Zeiten bleiben erhalten.</p>
+
+{% if preview %}
+<div class="card shadow-sm">
+  <div class="card-body">
+    <h2 class="h5">Import prüfen</h2>
+    <p>{{ preview["items"]|length }} Objekte · {{ preview.duplicates }} doppelte Einträge übersprungen.
+      Nur die angezeigten Zuschläge werden übernommen. Alle weiteren bleiben erhalten.</p>
+    <form method="post" action="{{ page_url }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <div class="table-responsive mb-3" style="max-height: 55vh">
+        <table class="table table-sm table-striped">
+          <thead class="sticky-top"><tr><th>Objekt</th><th>Bisher</th><th>Zuschlag</th><th>Gesamt</th></tr></thead>
+          <tbody>
+            {% for row in preview["items"] %}
+            <tr>
+              <td>
+                {{ row.object_label }}
+                <input type="hidden" name="target" value="{{ row.object_type }}:{{ row.object_erp_id }}">
+                <input type="hidden" name="minutes" value="{{ row.minutes }}">
+              </td>
+              <td>{{ (row.previous ~ " Min.") if row.previous else "Neu" }}</td>
+              <td>+{{ row.minutes }} Min.</td>
+              <td>{{ ((item.time_allowance_minutes + row.minutes) ~ " Min.") if active else "Inaktiv" }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      <button class="btn btn-primary" type="submit" name="action" value="save">Zuschläge übernehmen</button>
+      <a class="btn btn-outline-secondary" href="{{ page_url }}">Abbrechen</a>
+    </form>
+  </div>
+</div>
+{% else %}
+<div class="row g-3 mb-3">
+  <div class="col-xl-6">
+    <div class="card h-100 shadow-sm"><div class="card-body">
+      <h2 class="h5">Einzelnes Objekt</h2>
+      <form method="get" action="{{ page_url }}">
+        {% if version_id %}<input type="hidden" name="version_id" value="{{ version_id }}">{% endif %}
+        <label class="form-label" for="object-search">IdNum, Name oder Adresse</label>
+        <div class="d-flex gap-2">
+          <input class="form-control" type="search" id="object-search" name="q" minlength="2" value="{{ query }}" required>
+          <button class="btn btn-outline-primary" type="submit">Suchen</button>
+        </div>
+      </form>
+      {% if results %}
+      <form method="post" action="{{ page_url }}" class="mt-3">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label class="form-label" for="target">Objekt auswählen</label>
+        <select class="form-select mb-2" id="target" name="target" required>
+          <option value="">Bitte auswählen</option>
+          {% for result in results %}
+          <option value="{{ result.object_type }}:{{ result.object_erp_id }}">{{ result.display_label }} · ERP-ID {{ result.object_erp_id }}</option>
+          {% endfor %}
+        </select>
+        <label class="form-label" for="minutes">Zuschlag in Minuten</label>
+        <div class="d-flex gap-2">
+          <input class="form-control" type="number" id="minutes" name="minutes" min="1" max="{{ maximum }}" step="1" required>
+          <button class="btn btn-primary text-nowrap" type="submit" name="action" value="save">Zuschlag speichern</button>
+        </div>
+        <div class="form-text">Bei einem vorhandenen Zuschlag ersetzt der neue Wert den bisherigen.</div>
+      </form>
+      {% elif query %}
+      <p class="mt-3 mb-0">Keine passenden Objekte gefunden.</p>
+      {% else %}
+      <p class="form-text">Suche nach Wirtschaftseinheiten, Gebäuden und Nutzungseinheiten mit mindestens zwei Zeichen.</p>
+      {% endif %}
+    </div></div>
+  </div>
+  <div class="col-xl-6">
+    <form class="card h-100 shadow-sm" method="post" action="{{ page_url }}" enctype="multipart/form-data">
+      <div class="card-body">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <h2 class="h5">Mehrere Objekte importieren</h2>
+        <label class="form-label" for="file">CSV- oder Excel-Datei</label>
+        <input class="form-control" type="file" id="file" name="file" accept=".csv,.xlsx,.xls" required>
+        <div class="form-text mb-2">Die Datei benötigt die Spalten <strong>Objekttyp</strong>, <strong>IdNum</strong> und optional <strong>Zuschlag</strong> in dieser Reihenfolge.
+          Als Objekttyp sind Wirtschaftseinheit, Gebäude und Nutzungseinheit zulässig.
+          Die IdNum in Excel als Text formatieren. Maximal 5.000 Zeilen und 5 MB.</div>
+        <label class="form-label" for="default-minutes">Zuschlag für Zeilen ohne eigenen Wert (Minuten)</label>
+        <div class="d-flex gap-2">
+          <input class="form-control" type="number" id="default-minutes" name="default_minutes" min="1" max="{{ maximum }}" step="1">
+          <button class="btn btn-outline-primary text-nowrap" type="submit" name="action" value="preview">Import prüfen</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
+<div class="card shadow-sm">
+  <div class="card-body">
+    <h2 class="h5 mb-0">Gespeicherte Zuschläge ({{ rows|length }})</h2>
+    {% if not rows %}<p class="text-muted mt-2 mb-0">Für diesen Detailplan sind noch keine Zeitzuschläge hinterlegt.</p>{% endif %}
+  </div>
+  <div class="list-group list-group-flush">
+    {% for row in rows %}
+    <form class="list-group-item d-flex flex-wrap gap-2 align-items-center" method="post" action="{{ page_url }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <input type="hidden" name="target" value="{{ row.rule.object_type }}:{{ row.rule.object_erp_id }}">
+      <div class="me-auto text-break">
+        <div class="fw-semibold">{{ row.label }}</div>
+        <div class="small text-muted">ERP-ID {{ row.rule.object_erp_id }}
+          {% if not row.active %} · Objekt inaktiv{% endif %}
+          {% if active %} · {{ item.time_allowance_minutes }} + {{ row.rule.minutes }} = {{ item.time_allowance_minutes + row.rule.minutes }} Min. gesamt{% endif %}
+        </div>
+      </div>
+      {% if row.active %}
+      <div class="input-group" style="width: 9rem">
+        <input class="form-control" type="number" name="minutes" aria-label="Zuschlag in Minuten für {{ row.label }}"
+               min="1" max="{{ maximum }}" step="1" value="{{ row.rule.minutes }}" required>
+        <span class="input-group-text">Min.</span>
+      </div>
+      <button class="btn btn-outline-primary" type="submit" name="action" value="save">Speichern</button>
+      {% else %}
+      <span>+{{ row.rule.minutes }} Min.</span>
+      {% endif %}
+      <button class="btn btn-outline-danger" type="submit" name="action" value="delete" formnovalidate
+              onclick="return confirm('Diesen Zeitzuschlag entfernen?')">Entfernen</button>
+    </form>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+{% endblock %}

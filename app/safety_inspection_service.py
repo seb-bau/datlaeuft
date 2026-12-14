@@ -37,6 +37,7 @@ from .models import (
     SafetyInspectionTemplateItem,
     SafetyInspectionTemplateVersion,
     SafetyInspectionTemplateVersionStatus,
+    SafetyInspectionTimeSurcharge,
     TimeEntry,
     User,
     WowiBuilding,
@@ -59,6 +60,7 @@ from .push_service import (
     enqueue_safety_inspection_push,
     enqueue_urgent_safety_defect_push,
 )
+from .safety_inspection_surcharges import validate_total_minutes
 
 
 @dataclass(frozen=True)
@@ -1165,6 +1167,17 @@ def complete_safety_inspection_job(
         job.results
     )
 
+    job.time_surcharge_minutes = None
+    minutes = duration_minutes
+    if not template.requires_duration and job.parent_job_id is None:
+        minutes = template.time_allowance_minutes
+        if minutes is not None and job.object_erp_id is not None:
+            surcharge = db.session.get(SafetyInspectionTimeSurcharge, (template.id, job.object_level, job.object_erp_id))
+            if surcharge is not None:
+                validate_total_minutes(minutes, surcharge.minutes)
+                minutes += surcharge.minutes
+                job.time_surcharge_minutes = surcharge.minutes
+
     defects = []
 
     for result in job.results:
@@ -1224,8 +1237,7 @@ def complete_safety_inspection_job(
         user,
     )
 
-    minutes = duration_minutes if template.requires_duration else template.time_allowance_minutes
-    if minutes is not None and (template.requires_duration or job.parent_job_id is None):
+    if minutes is not None:
         service_date = min(occurred_at or now, now).astimezone(ZoneInfo("Europe/Berlin")).date()
         db.session.add(TimeEntry(
             user=user,
