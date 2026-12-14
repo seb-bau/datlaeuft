@@ -165,6 +165,7 @@ def create_safety_inspection_revision(
         )
     )
 
+    db.session.add(version)
     if latest_version is not None:
         for item in latest_version.items:
             version.items.append(
@@ -201,7 +202,6 @@ def create_safety_inspection_revision(
                 )
             )
 
-    db.session.add(version)
     db.session.flush()
     return version
 
@@ -962,7 +962,7 @@ def create_safety_inspection_job(
                     item.help_text
                 ),
                 required=item.required,
-                allow_not_present=True,
+                allow_not_present=item.effective_allow_not_present,
                 photo_required_no_defect=(
                     item.photo_required_no_defect
                 ),

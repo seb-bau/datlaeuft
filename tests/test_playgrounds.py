@@ -193,6 +193,18 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(SafetyInspectionResult.query.count(), 3)
         self.assertIsNone(job.object_erp_id)
 
+    def test_not_present_rules_follow_each_component_and_its_overrides(self):
+        self.equipment("A")
+        self.base.allow_not_present = False
+        self.device.versions[0].items.append(
+            SafetyInspectionTemplateItem(title="Befestigung", position_index=1, allow_not_present=False)
+        )
+        job = self.generate()
+        self.assertEqual(
+            {result.item_title: result.allow_not_present for result in job.results},
+            {"Umfeld prüfen": False, "Verbindungen prüfen": True, "Befestigung": False},
+        )
+
     def test_empty_playground_still_has_general_checks(self):
         self.assertEqual(len(self.generate().results), 1)
 

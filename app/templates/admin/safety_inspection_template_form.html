@@ -145,6 +145,31 @@
   </div>
 </form>
 
+{% if version.status != draft_status %}
+<form id="notPresentForm" method="post" action="{{ url_for('safety_inspection_admin.template_not_present', template_id=item.id) }}">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <input type="hidden" name="version_id" value="{{ version.id }}">
+</form>
+{% endif %}
+<div class="card shadow-sm mb-3">
+  <div class="card-body">
+    <label class="form-label" for="notPresentDefault">Planvorgabe für „Nicht vorhanden“</label>
+    <div class="d-flex flex-wrap gap-2">
+      <select class="form-select w-auto" name="allow_not_present" id="notPresentDefault"
+              form="{{ 'templateForm' if version.status == draft_status else 'notPresentForm' }}">
+        <option value="yes" {% if item.allow_not_present %}selected{% endif %}>Zulassen</option>
+        <option value="no" {% if not item.allow_not_present %}selected{% endif %}>Sperren</option>
+      </select>
+      {% if version.status != draft_status %}
+      <button class="btn btn-outline-primary" type="submit" form="notPresentForm">Vorgabe speichern</button>
+      {% endif %}
+    </div>
+    <div class="form-text">
+      Die Vorgabe gilt für neue Prüfaufträge aus allen Versionen. Ausnahmen einzelner Prüfpunkte bleiben erhalten.
+      {% if version.status == draft_status %}Die Planvorgabe wird mit „Entwurf speichern“ wirksam.{% endif %}
+    </div>
+  </div>
+</div>
 <div class="card shadow-sm mb-3">
   <div class="card-body">
     <div class="d-flex flex-wrap gap-2">
@@ -199,6 +224,7 @@
     type="hidden"
     name="items_json"
   >
+  <input type="hidden" name="initial_allow_not_present" value="{{ 'yes' if item.allow_not_present else 'no' }}">
 
   <div class="card-header d-flex justify-content-between align-items-center">
     <span>{{ "Prüfbaustein" if item.usage == "component" else "Detailplan" }} und Prüfpunkte</span>
