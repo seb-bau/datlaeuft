@@ -365,6 +365,7 @@ jobs:
           python -m unittest discover -s tests -p test_commission_followup.py -v
           python -m unittest discover -s tests -p test_approval_migration_recovery.py -v
           python -m unittest discover -s tests -p test_commission_approval.py -v
+          python -m unittest discover -s tests -p test_erp_outbox.py -v
           python -m unittest discover -s tests -p test_commission_object_history.py -v
           python -m unittest discover -s tests -p test_commission_object_levels.py -v
           python -m unittest discover -s tests -p test_contract_partner_privacy.py -v

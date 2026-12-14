@@ -431,10 +431,22 @@
           </tr>
         </thead>
         <tbody>
+          {% set operation_labels = {
+            "create_commission": "Auftrag anlegen",
+            "accept_commission": "Auftrag annehmen",
+            "refuse_commission": "Auftrag ablehnen",
+            "cancel_commission": "Auftrag stornieren",
+            "cancel_commission_from_office": "Auftrag stornieren",
+            "complete_commission": "Auftrag abschließen",
+            "await_invoice": "Rechnungseingang erwarten",
+            "upload_commission_photo": "Foto hochladen",
+            "upload_commission_attachment": "Datei hochladen"
+          } %}
           {% for operation in outbox_items %}
+          {% set requires_review = operation.state == "failed" and operation.payload.get("requires_review") %}
           <tr>
             <td>
-              {{ outbox_status_labels.get(operation.state, operation.state) }}
+              {{ "Prüfung erforderlich" if requires_review else outbox_status_labels.get(operation.state, operation.state) }}
             </td>
             <td>
               <a
@@ -443,12 +455,12 @@
                 {{ operation.commission.erp_idnum or operation.commission.code or operation.commission.id }}
               </a>
             </td>
-            <td>{{ 'Auftrag stornieren' if operation.operation_type == 'cancel_commission_from_office' else operation.operation_type }}</td>
+            <td>{{ operation_labels.get(operation.operation_type, operation.operation_type) }}</td>
             <td>{{ operation.attempt_count }}</td>
             <td
-              data-order="{{ operation.available_at.isoformat() }}"
+              data-order="{{ '' if requires_review else operation.available_at.isoformat() }}"
             >
-              {{ operation.available_at.strftime("%d.%m.%Y %H:%M:%S") }}
+              {{ "Nach manueller Freigabe" if requires_review else operation.available_at.strftime("%d.%m.%Y %H:%M:%S") }}
             </td>
             <td class="text-danger">
               {{ operation.last_error or "" }}

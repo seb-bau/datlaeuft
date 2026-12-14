@@ -309,6 +309,12 @@ Dateien vorerst auf Blacklist stellen, damit alle Typen erlaubt sind.
 Dies ist ein Testsatz in der README-Datei von datlaeuft.
 
 
+# Auftragsstatus mit Wowiport abgleichen
+
+Vor der Wiederholung einer Annahme, Ablehnung, Stornierung, Abschlussmeldung oder Rechnungserwartung liest der Worker den aktuellen Auftrag direkt aus Wowiport. Stimmen die Auftrags-ID, die Auftragsnummer, der Handwerker und der Zielstatus überein, bestätigt er den Schritt lokal. Die Historie enthält dann `reconciled_status_id`. Der nächste ausstehende Schritt kann anschließend verarbeitet werden. Auch fehlgeschlagene Einträge aus früheren Versionen werden beim nächsten fälligen Versuch geprüft.
+
+Bei widersprüchlichen Angaben zeigt **Synchronisierung → ERP-Aufträge** den Hinweis **Prüfung erforderlich** an. Nach der Klärung lässt sich der Abgleich über **Erneut versuchen** starten. Bei vorübergehenden Verbindungsfehlern wiederholt der Worker die Prüfung automatisch. Das Update betrifft Backend und Worker. Es benötigt keine Datenbankmigration.
+
 # WattNu: Synchronisierung und ungelesene Zusatzinfos
 
 Stornierte Aufträge bleiben für berechtigte Benutzer in der mobilen Auftragsliste unter „Alle Status“ und „Storniert“ lesbar. Fachliche Änderungen an stornierten Aufträgen werden abgewiesen; sichtbare Zusatzinformationen dürfen weiterhin als gelesen bestätigt werden. Gelöschte Aufträge, entfernte Zuordnungen und noch nicht freigegebene Aufträge anderer Benutzer bleiben geschützt. Die Zähler für ungelesene Infos verwenden dieselben Sichtbarkeitsregeln.
