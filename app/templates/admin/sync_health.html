@@ -443,7 +443,7 @@
             "upload_commission_attachment": "Datei hochladen"
           } %}
           {% for operation in outbox_items %}
-          {% set requires_review = operation.state == "failed" and operation.payload.get("requires_review") %}
+          {% set requires_review = operation.state == "failed" and operation.payload.get("retry_mode") == "manual" %}
           <tr>
             <td>
               {{ "Prüfung erforderlich" if requires_review else outbox_status_labels.get(operation.state, operation.state) }}

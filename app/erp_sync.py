@@ -311,7 +311,7 @@ def claim_outbox_operation() -> int | None:
         ),
         ErpOutboxOperation.available_at <= utc_now(),
         (ErpOutboxOperation.state == ErpOutboxState.PENDING.value)
-        | ErpOutboxOperation.payload["requires_review"].as_boolean().is_not(True),
+        | ErpOutboxOperation.payload["retry_mode"].as_string().is_distinct_from("manual"),
         ErpOutboxOperation.commission.has(Commission.approval_state != "pending"),
         ~ErpOutboxOperation.operation_type.in_(ERP_OPERATION_STATUS)
         | ~earlier_status_pending,
@@ -327,9 +327,9 @@ def claim_outbox_operation() -> int | None:
         return None
 
     operation.state = ErpOutboxState.PROCESSING.value
-    if operation.payload.get("requires_review"):
+    if operation.payload.get("retry_mode") == "manual":
         payload = dict(operation.payload)
-        del payload["requires_review"]
+        del payload["retry_mode"]
         operation.payload = payload
     operation.locked_at = utc_now()
     operation.attempt_count += 1
@@ -358,8 +358,7 @@ def _send_commission_status(
         raise CommissionStatusConflict("Der Auftrag ist lokal gelöscht.")
 
     kind = operation.operation_type
-    if kind == ErpOperationType.REFUSE_COMMISSION.value and not (commission.completion_reason or "").strip():
-        raise RuntimeError("Für den nicht abgeschlossenen Auftrag fehlt die Begründung.")
+    missing_reason = kind == ErpOperationType.REFUSE_COMMISSION.value and not (commission.completion_reason or "").strip()
     transitions = {
         ErpOperationType.ACCEPT_COMMISSION.value: ((12,), service.mark_commission_accepted),
         ErpOperationType.REFUSE_COMMISSION.value: ((12,), service.mark_commission_canceled),
@@ -375,7 +374,7 @@ def _send_commission_status(
     attempt_count = operation.attempt_count
     previous_status_id = commission.status_id
     verify_first = (
-        attempt_count > 1 or "status_target" not in operation.payload
+        attempt_count > 1 or "status_target" not in operation.payload or missing_reason
         or previous_status_id not in allowed
         or kind == ErpOperationType.CANCEL_COMMISSION_FROM_OFFICE.value
     )
@@ -385,7 +384,7 @@ def _send_commission_status(
         current_id = service.read_commission_status(**target)
         if current_id == target_id:
             return True
-        if current_id == 12 and 7 in allowed and 12 not in allowed:
+        if current_id == 12 and allowed == (7,):
             raise RuntimeError("Die Annahme ist in Wowiport noch nicht sichtbar. Der Status wird erneut geprüft.")
         if current_id not in allowed or (previous_status_id in (9, 10, 11) and previous_status_id not in allowed):
             labels = {12: "Warte auf Annahme", 7: "Angenommen", 9: "Erledigt", 10: "Storniert", 11: "Rechnungseingang erwartet"}
@@ -397,6 +396,8 @@ def _send_commission_status(
 
     reconciled = verify_first and already_applied()
     if not reconciled:
+        if missing_reason:
+            raise CommissionStatusConflict("Für den nicht abgeschlossenen Auftrag fehlt die Begründung.")
         try:
             send(target["erp_id"])
         except WowiPyException:
@@ -756,7 +757,7 @@ def fail_outbox_operation(
     )
     message = str(error)[:4000]
     if isinstance(error, CommissionStatusConflict):
-        operation.payload = {**operation.payload, "requires_review": True}
+        operation.payload = {**operation.payload, "retry_mode": "manual"}
         message = f"Bitte die Zuordnung und den Status in Wowiport prüfen. {message}"
     if (
         operation.operation_type
@@ -814,7 +815,7 @@ def fail_outbox_operation(
             "attempt_count": (
                 operation.attempt_count
             ),
-            "next_attempt_seconds": None if operation.payload.get("requires_review") else delay_seconds,
+            "next_attempt_seconds": None if operation.payload.get("retry_mode") == "manual" else delay_seconds,
             "error": message,
         },
     )

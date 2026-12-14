@@ -178,7 +178,7 @@ class ErpOutboxTests(unittest.TestCase):
             self.retry(operation)
             self.assertEqual(erp_sync.process_outbox_batch(2), 1)
             self.assertEqual(operation.state, "failed")
-            self.assertNotIn("requires_review", operation.payload)
+            self.assertNotIn("retry_mode", operation.payload)
         self.adapter.put.assert_not_called()
 
     def test_conflicts_wait_for_manual_review_and_do_not_release_the_next_step(self):
@@ -191,7 +191,7 @@ class ErpOutboxTests(unittest.TestCase):
             operation.attempt_count = 2
             db.session.commit()
             self.assertEqual(erp_sync.process_outbox_batch(3), 1)
-            self.assertTrue(operation.payload["requires_review"])
+            self.assertEqual(operation.payload["retry_mode"], "manual")
             self.assertEqual((operation.state, self.order.erp_sync_state), ("failed", "failed"))
             self.assertEqual(self.order.local_status, "done")
             operation.available_at = utc_now() - timedelta(seconds=1)
@@ -202,7 +202,7 @@ class ErpOutboxTests(unittest.TestCase):
         operation.state = "pending"
         db.session.commit()
         self.assertEqual(erp_sync.process_outbox_batch(3), 2)
-        self.assertNotIn("requires_review", operation.payload)
+        self.assertNotIn("retry_mode", operation.payload)
         self.assertEqual(self.adapter.put.call_args_list, [self.put("Done")])
 
     def test_reassignment_since_enqueue_cannot_confirm_or_send_the_old_operation(self):
@@ -210,7 +210,7 @@ class ErpOutboxTests(unittest.TestCase):
         self.order.craftsman_erp_id = 502
         self.retry(operation)
         self.assertEqual(erp_sync.process_outbox_batch(1), 1)
-        self.assertTrue(operation.payload["requires_review"])
+        self.assertEqual(operation.payload["retry_mode"], "manual")
         self.assertFalse(self.adapter.mock_calls)
 
     def test_assignment_changed_during_the_request_is_not_overwritten(self):
@@ -227,7 +227,7 @@ class ErpOutboxTests(unittest.TestCase):
         self.assertEqual(erp_sync.process_outbox_batch(1), 1)
         self.assertEqual((self.order.craftsman_erp_id, self.order.local_status), (502, "waiting_for_acceptance"))
         self.assertEqual((self.order.status_id, operation.state), (12, "failed"))
-        self.assertTrue(operation.payload["requires_review"])
+        self.assertEqual(operation.payload["retry_mode"], "manual")
         self.assertEqual(self.adapter.put.call_count, 1)
 
     def test_lagging_acceptance_is_checked_again_before_sending_completion(self):
@@ -238,7 +238,7 @@ class ErpOutboxTests(unittest.TestCase):
         self.retry(operation)
         self.remote(12)
         self.assertEqual(erp_sync.process_outbox_batch(2), 1)
-        self.assertNotIn("requires_review", operation.payload)
+        self.assertNotIn("retry_mode", operation.payload)
         self.assertEqual(operation.state, "failed")
         self.assertEqual(self.adapter.put.call_args_list, [self.put("Accepted")])
         self.remote(7)
