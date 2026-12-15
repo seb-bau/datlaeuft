@@ -372,3 +372,9 @@ Kacheln mit Benutzerbezug bieten „Nur ich“, „Ausgewählte Benutzer“ und 
 Beim Öffnen einer Kachel übernimmt die Zielliste deren Benutzerumfang. Gespeicherte Listen- und Tabellenfilter werden dabei nicht eingespielt oder überschrieben. Änderungen in einer Zielliste ändern keine Dashboard-Einstellungen. Zeit- und Materialkacheln zählen passende offene Buchungen des Prüfworkflows; die Prüfliste gruppiert diese nach Leistungsposition. Eine Prüfentscheidung betrifft weiterhin die vollständige Leistungsposition, auch wenn sie Buchungen weiterer Mitarbeiter enthält. Berechtigungen zum Anzeigen, Bearbeiten und Freigeben gelten unverändert.
 
 Beim Einspielen die bestehende Aktualisierungsanleitung einschließlich `flask db upgrade` beachten. Die Migration `5d9a3b7c1e82` ergänzt das Feld für Dashboard-Einstellungen; bestehende Benutzer starten ohne persönliche Anpassungen.
+
+# Prüfgruppen löschen
+
+Unter Verkehrssicherung → Prüfgruppen kann eine Testgruppe über „Löschen“ entfernt werden. Die Aktion steht auch im Bearbeitungsformular zur Verfügung und erfordert die Berechtigung zum Verwalten der Verkehrssicherung. Nach der Bestätigung werden die Gruppe, ihre Objektauswahl und alle vollständig unbearbeiteten Prüfaufträge gemeinsam gelöscht. Auch automatisch als verpasst markierte Prüfaufträge können entfernt werden, wenn sie noch nicht bearbeitet wurden. Prüfdetailpläne und Prüfzeitpläne bleiben erhalten.
+
+Enthält die Gruppe bereits bearbeitete Prüfungen, Fotos, Mängel, Protokolle, Zeitbuchungen oder verknüpfte Prüfaufträge, wird die gesamte Löschung abgebrochen. Die Gruppe kann weiterhin deaktiviert werden. Die Löschung wird mit Gruppennamen und Anzahl der entfernten Prüfaufträge protokolliert. Es ist keine Datenbankmigration erforderlich.

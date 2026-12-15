@@ -78,7 +78,10 @@ from .safety_inspection_template_deletion import (
     delete_safety_inspection_template,
     get_safety_inspection_template_delete_reasons,
 )
-from .safety_inspection_reset import reset_unprocessed_safety_inspection_jobs
+from .safety_inspection_reset import (
+    delete_safety_inspection_group,
+    reset_unprocessed_safety_inspection_jobs,
+)
 from .safety_inspection_service import (
     create_safety_inspection_revision,
     create_safety_inspection_template,
@@ -1139,6 +1142,39 @@ def group_edit(group_id: int) -> Any:
             ))
 
     return _render_group_form(item)
+
+
+@safety_inspection_admin_bp.post("/admin/safety-inspections/groups/<int:group_id>/delete")
+@login_required
+@safety_inspection_manage_required
+def group_delete(group_id: int) -> Any:
+    try:
+        removed_count = delete_safety_inspection_group(group_id, current_user)
+        db.session.commit()
+    except LookupError:
+        db.session.rollback()
+        abort(404)
+    except ValueError as exc:
+        db.session.rollback()
+        flash(str(exc), "danger")
+    except IntegrityError:
+        db.session.rollback()
+        flash(
+            "Die Prüfgruppe wird inzwischen verwendet und kann nicht gelöscht werden. Bitte die Seite neu laden.",
+            "danger",
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("safety_inspection_group_delete_failed group_id=%s", group_id)
+        flash("Die Prüfgruppe konnte nicht gelöscht werden. Bitte erneut versuchen.", "danger")
+    else:
+        message = "Die Prüfgruppe wurde gelöscht."
+        if removed_count == 1:
+            message += " Ein unbearbeiteter Prüfauftrag wurde entfernt."
+        elif removed_count:
+            message += f" {removed_count} unbearbeitete Prüfaufträge wurden entfernt."
+        flash(message, "success")
+    return redirect(url_for("safety_inspection_admin.groups"))
 
 
 @safety_inspection_admin_bp.post(

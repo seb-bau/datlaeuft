@@ -712,6 +712,14 @@
       <button
         class="btn btn-outline-danger"
         type="submit"
+        form="deleteGroupForm"
+      >
+        Prüfgruppe löschen
+      </button>
+
+      <button
+        class="btn btn-outline-danger"
+        type="submit"
         name="action"
         value="reset_unprocessed"
       >
@@ -734,6 +742,17 @@
     </div>
   </div>
 </form>
+
+{% if item.id %}
+<form
+  id="deleteGroupForm"
+  method="post"
+  action="{{ url_for('safety_inspection_admin.group_delete', group_id=item.id) }}"
+  onsubmit="return confirm('Diese Prüfgruppe mit allen zugehörigen unbearbeiteten Prüfaufträgen endgültig löschen? Prüfdetailplan und Prüfzeitplan bleiben erhalten.');"
+>
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+</form>
+{% endif %}
 
 <script>
 const targetRows = {{ target_rows|tojson }};
