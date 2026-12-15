@@ -644,6 +644,29 @@ def _save_outbox_result(operation_id: int, result: CommissionOperationResult) ->
     db.session.commit()
 
 
+def _merge_creation_payload(previous: Any, current: Any, expected: Any) -> Any:
+    if current == previous or current == expected:
+        return deepcopy(expected)
+    if not all(value is None or isinstance(value, dict) for value in (previous, current, expected)):
+        raise CommissionStatusConflict("Die Auftragsdaten haben sich während der Übertragung geändert.")
+    previous, current, expected = previous or {}, current or {}, expected or {}
+    merged = deepcopy(current)
+    missing = object()
+    for key in previous.keys() | expected.keys():
+        previous_value = previous.get(key, missing)
+        expected_value = expected.get(key, missing)
+        if expected_value == previous_value:
+            continue
+        current_value = current.get(key, missing)
+        if current_value != previous_value and current_value != expected_value:
+            raise CommissionStatusConflict("Die Auftragsdaten haben sich während der Übertragung geändert.")
+        if expected_value is missing:
+            merged.pop(key, None)
+        else:
+            merged[key] = deepcopy(expected_value)
+    return merged
+
+
 def _apply_outbox_result(
     commission: Commission, operation: ErpOutboxOperation, result: CommissionOperationResult,
     service: WowiportService | None,
@@ -680,7 +703,9 @@ def _apply_outbox_result(
             )
         for name, value in data["references"].items():
             current_value = getattr(commission, name)
-            if current_value != data["previous_references"][name] and current_value != value:
+            if name == "raw_payload":
+                value = _merge_creation_payload(data["previous_references"][name], current_value, value)
+            elif current_value != data["previous_references"][name] and current_value != value:
                 raise CommissionStatusConflict("Die Auftragsdaten haben sich während der Übertragung geändert.")
             setattr(commission, name, deepcopy(value))
         commission.erp_id = erp_id

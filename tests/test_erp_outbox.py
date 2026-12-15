@@ -277,13 +277,70 @@ class ErpOutboxTests(unittest.TestCase):
         self.order.status_code = "Accepted"
         self.order.local_status = "in_progress"
         self.order.status_changed_at = utc_now() - timedelta(minutes=5)
-        status_changed_at = self.order.status_changed_at
         operation.available_at = utc_now() - timedelta(seconds=1)
         db.session.commit()
+        status_changed_at = self.order.status_changed_at
         self.assertEqual(erp_sync.process_outbox_batch(1), 1)
         self.assertEqual(operation.state, "succeeded")
         self.assertEqual((self.order.status_id, self.order.status_code, self.order.local_status), (7, "Accepted", "in_progress"))
         self.assertEqual(self.order.status_changed_at.replace(tzinfo=status_changed_at.tzinfo), status_changed_at)
+        create.assert_called_once()
+
+    def test_creation_recovery_preserves_new_sync_metadata_without_recreating_the_order(self):
+        operation, create = self.creation()
+        operation_id = operation.id
+
+        def created(commission):
+            commission.crafts_process_erp_id = 99
+            commission.raw_payload = {
+                "initial_process_description": {"process_erp_id": 99, "body": "Reparatur"},
+            }
+            db.session.commit()
+            return Mock(data={"Id": 4321, "IdNum": "A-4321"})
+
+        create.side_effect = created
+        with self.commit_conflicts(operation.id, failures=3):
+            self.assertEqual(erp_sync.process_outbox_batch(1), 1)
+        self.order.erp_id = 4321
+        self.order.erp_idnum = "A-4321"
+        self.order.status_id = 7
+        self.order.status_code = "Accepted"
+        self.order.local_status = "in_progress"
+        self.order.raw_payload = {
+            **self.order.raw_payload, "sync_signature": "new-signature", "push_sync_status": [7, "Accepted"],
+        }
+        operation.available_at = utc_now() - timedelta(seconds=1)
+        db.session.commit()
+        db.session.remove()
+        self.assertEqual(erp_sync.process_outbox_batch(1), 1)
+        operation = db.session.get(ErpOutboxOperation, operation_id)
+        order = db.session.get(Commission, 1)
+        self.assertEqual((operation.state, operation.attempt_count, order.status_id), ("succeeded", 2, 7))
+        self.assertEqual(order.raw_payload, {
+            "initial_process_description": {"process_erp_id": 99, "body": "Reparatur"},
+            "sync_signature": "new-signature", "push_sync_status": [7, "Accepted"],
+        })
+        create.assert_called_once()
+
+    def test_creation_recovery_requires_review_when_the_same_payload_field_was_changed(self):
+        operation, create = self.creation()
+
+        def created(commission):
+            commission.raw_payload = {"initial_process_description": {"process_erp_id": 99, "body": "Reparatur"}}
+            db.session.commit()
+            return Mock(data={"Id": 4321, "IdNum": "A-4321"})
+
+        create.side_effect = created
+        with self.commit_conflicts(operation.id, failures=3):
+            self.assertEqual(erp_sync.process_outbox_batch(1), 1)
+        changed = {"initial_process_description": {"process_erp_id": 99, "body": "Geänderter Auftrag"}}
+        self.order.raw_payload = changed
+        operation.available_at = utc_now() - timedelta(seconds=1)
+        db.session.commit()
+        self.assertEqual(erp_sync.process_outbox_batch(1), 1)
+        self.assertEqual((operation.state, operation.payload["retry_mode"]), ("failed", "manual"))
+        self.assertEqual(self.order.raw_payload, changed)
+        self.assertIn("execution_result", operation.payload)
         create.assert_called_once()
 
     def test_legacy_failed_uploads_reuse_remote_documents_even_without_a_saved_receipt(self):
