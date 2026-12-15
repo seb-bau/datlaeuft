@@ -43,6 +43,10 @@ class OfferFinalizationError(RuntimeError):
     pass
 
 
+class OfferValidationError(OfferFinalizationError):
+    pass
+
+
 def decimal_value(
     value,
     label: str,
@@ -551,18 +555,18 @@ def validate_offer_for_release(
     offer: Offer,
 ) -> None:
     if offer.status != OfferStatus.DRAFT.value:
-        raise OfferFinalizationError(
+        raise OfferValidationError(
             "Nur ein Entwurf kann "
             "freigegeben werden."
         )
 
     if offer.craft_activity_id is None:
-        raise OfferFinalizationError(
+        raise OfferValidationError(
             "Das Gewerk fehlt."
         )
 
     if not offer.positions:
-        raise OfferFinalizationError(
+        raise OfferValidationError(
             "Das Angebot enthält keine Positionen."
         )
 
@@ -585,22 +589,22 @@ def validate_offer_for_release(
         ),
     ):
         if not str(value or "").strip():
-            raise OfferFinalizationError(
+            raise OfferValidationError(
                 f"{label} fehlt."
             )
 
     if offer.offer_date is None:
-        raise OfferFinalizationError(
+        raise OfferValidationError(
             "Das Angebotsdatum fehlt."
         )
 
     if offer.valid_until is None:
-        raise OfferFinalizationError(
+        raise OfferValidationError(
             "Das Gültigkeitsdatum fehlt."
         )
 
     if offer.valid_until < offer.offer_date:
-        raise OfferFinalizationError(
+        raise OfferValidationError(
             "Das Gültigkeitsdatum darf nicht "
             "vor dem Angebotsdatum liegen."
         )

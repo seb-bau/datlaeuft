@@ -206,6 +206,7 @@ from .invoice_service import (
     remove_invoice_agreement,
     replace_invoice_positions,
     InvoiceFinalizationError,
+    InvoiceValidationError,
     finalize_invoice,
     create_cancellation_invoice,
 )
@@ -235,6 +236,7 @@ from .offer_document import (
 )
 from .offer_service import (
     OfferFinalizationError,
+    OfferValidationError,
     accept_offer,
     cancel_offer,
     copy_offer_to_draft,
@@ -2820,17 +2822,22 @@ def invoice_finalize(
     if invoice.is_external_charge:
         abort(409)
 
+    saving_draft = request.form.get("save_draft") == "1"
     try:
-        if request.form.get("pending_agreement_erp_id") or request.form.get("remove_agreement") == "1":
-            raise ValueError("Bitte speichern Sie den Entwurf, um die Änderung am Mietvertrag zu übernehmen.")
-        if request.form.get("save_draft") == "1":
-            if invoice.status != InvoiceStatus.DRAFT.value:
-                raise InvoiceFinalizationError("Nur Entwürfe können festgeschrieben werden.")
-            save_invoice_draft_form(invoice)
-            if invoice.recipient_license_agreement_erp_id is not None and not invoice.tenant_billing_reference:
-                agreement = invoice_agreement(invoice, invoice.recipient_license_agreement_erp_id)
-                invoice.recipient_license_agreement_idnum = agreement.id_num
-            save_invoice_positions_form(invoice)
+        try:
+            if request.form.get("pending_agreement_erp_id") or request.form.get("remove_agreement") == "1":
+                raise InvoiceValidationError("Bitte speichern Sie den Entwurf, um die Änderung am Mietvertrag zu übernehmen.")
+            if saving_draft:
+                if invoice.status != InvoiceStatus.DRAFT.value:
+                    raise InvoiceValidationError("Nur Entwürfe können festgeschrieben werden.")
+                save_invoice_draft_form(invoice)
+                if invoice.recipient_license_agreement_erp_id is not None and not invoice.tenant_billing_reference:
+                    agreement = invoice_agreement(invoice, invoice.recipient_license_agreement_erp_id)
+                    invoice.recipient_license_agreement_idnum = agreement.id_num
+                save_invoice_positions_form(invoice)
+        except ValueError as exc:
+            raise InvoiceValidationError(str(exc)) from exc
+        if saving_draft:
             audit("invoice.update", "invoice", invoice.id)
 
         document_result = finalize_invoice(
@@ -2863,6 +2870,12 @@ def invoice_finalize(
         InvoiceDocumentError,
     ) as exc:
         db.session.rollback()
+        if document_result is not None:
+            remove_invoice_documents(document_result)
+        if not isinstance(exc, InvoiceValidationError):
+            current_app.logger.exception(
+                "invoice_finalization_failed invoice_id=%s", invoice_id,
+            )
         flash(
             str(exc),
             "danger",
@@ -6323,12 +6336,17 @@ def offer_release(
 ) -> Any:
     item = Offer.query.filter_by(id=offer_id).populate_existing().with_for_update().first_or_404()
 
+    saving_draft = request.form.get("save_draft") == "1"
     try:
-        if request.form.get("save_draft") == "1":
-            if item.status != OfferStatus.DRAFT.value:
-                raise OfferFinalizationError("Nur ein Entwurf kann freigegeben werden.")
-            save_offer_draft_form(item)
-            save_offer_positions_form(item)
+        try:
+            if saving_draft:
+                if item.status != OfferStatus.DRAFT.value:
+                    raise OfferValidationError("Nur ein Entwurf kann freigegeben werden.")
+                save_offer_draft_form(item)
+                save_offer_positions_form(item)
+        except ValueError as exc:
+            raise OfferValidationError(str(exc)) from exc
+        if saving_draft:
             audit("offer.update", "offer", item.id)
 
         release_offer(
@@ -6344,11 +6362,12 @@ def offer_release(
     ) as exc:
         db.session.rollback()
 
-        current_app.logger.exception(
-            "offer_release_failed "
-            "offer_id=%s",
-            item.id,
-        )
+        if not isinstance(exc, OfferValidationError):
+            current_app.logger.exception(
+                "offer_release_failed "
+                "offer_id=%s",
+                item.id,
+            )
 
         flash(
             str(exc),
@@ -14221,6 +14240,10 @@ def invoice_cancel(
                 document_result
             )
 
+        if not isinstance(exc, InvoiceValidationError):
+            current_app.logger.exception(
+                "invoice_cancellation_failed invoice_id=%s", invoice_id,
+            )
         flash(
             str(exc),
             "danger",

@@ -57,6 +57,7 @@ from .safety_inspection_service import (
 from .utils import ensure_utc, iso_datetime
 from .safety_inspection_document import (
     SafetyInspectionDocumentError,
+    SafetyInspectionValidationError,
 )
 import hashlib
 import json
@@ -520,15 +521,16 @@ def complete_safety_inspection(
     except SafetyInspectionDocumentError as exc:
         db.session.rollback()
 
-        current_app.logger.exception(
-            "safety_inspection_protocol_"
-            "creation_failed job_id=%s",
-            job.id,
-        )
+        if not isinstance(exc, SafetyInspectionValidationError):
+            current_app.logger.exception(
+                "safety_inspection_protocol_"
+                "creation_failed job_id=%s",
+                job.id,
+            )
 
         return jsonify(
             {"message": str(exc)}
-        ), 500
+        ), 409 if isinstance(exc, SafetyInspectionValidationError) else 500
 
     return jsonify(
         {
@@ -1857,7 +1859,7 @@ def safety_inspection_offline_operation(job_id: int) -> Any:
             )
         response.status_code = exc.code
         return response
-    except (ValueError, IntegrityError) as exc:
+    except (ValueError, SafetyInspectionValidationError, IntegrityError) as exc:
         db.session.rollback()
         if stored_photo is not None:
             remove_stored_photo(
