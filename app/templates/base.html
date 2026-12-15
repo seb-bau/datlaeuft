@@ -377,7 +377,12 @@
                 request.path.startswith('/admin/safety-inspections/defects')
               ) }}
 
-              <a class="nav-link" href="{{ url_for('playgrounds.index') }}">Spielplätze</a>
+              {{ sidebar_link(
+                'playgrounds.index',
+                'Spielplätze',
+                'tree',
+                request.blueprint == 'playgrounds'
+              ) }}
               {% if can_manage_safety %}
               {{ sidebar_link(
                   'safety_inspection_admin.templates',
