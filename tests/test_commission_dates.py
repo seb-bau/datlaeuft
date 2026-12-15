@@ -97,7 +97,7 @@ class CommissionDateTests(unittest.TestCase):
 
     def execute_and_finish(self, operation_id, service):
         result = self.outbox.execute_outbox_operation(operation_id, service)
-        self.outbox.finish_outbox_operation(operation_id, result)
+        self.outbox.finish_outbox_operation(operation_id, result, service=service)
 
     def creation_batch(self):
         pending = self.commission(erp_id=None, erp_idnum=None, local_status="recorded", status_id=None, status_code=None)
@@ -128,9 +128,11 @@ class CommissionDateTests(unittest.TestCase):
         pending, creation, following, service = self.creation_batch()
         with patch.object(self.outbox, "WowiportService", return_value=service), patch.object(self.outbox, "audit"):
             with patch.object(self.outbox, "sync_commission_documents") as documents:
-                with self.assertLogs(self.app.logger, level="ERROR"):
+                with self.assertLogs(self.app.logger, level="WARNING"):
                     self.assertEqual(self.outbox.process_outbox_batch(2), 2)
         self.assert_creation_failed_and_worker_continued(pending, creation, following)
+        self.assertEqual(creation.payload["retry_mode"], "manual")
+        self.assertEqual(creation.payload["execution_result"]["data"]["erp_id"], 52151)
         self.assertIn("Wowiport-ID 52151", creation.last_error)
         self.assertIn(f"lokalen Auftrag {existing.id}", creation.last_error)
         self.assertEqual(existing.erp_id, 52151)

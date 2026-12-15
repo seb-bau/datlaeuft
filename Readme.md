@@ -313,6 +313,8 @@ Dies ist ein Testsatz in der README-Datei von datlaeuft.
 
 Vor der Wiederholung einer Annahme, Ablehnung, Stornierung, Abschlussmeldung oder Rechnungserwartung liest der Worker den aktuellen Auftrag direkt aus Wowiport. Stimmen die Auftrags-ID, die Auftragsnummer, der Handwerker und der Zielstatus überein, bestätigt er den Schritt lokal. Die Historie enthält dann `reconciled_status_id`. Der nächste ausstehende Schritt kann anschließend verarbeitet werden. Auch fehlgeschlagene Einträge aus früheren Versionen werden beim nächsten fälligen Versuch geprüft.
 
+Bei Auftragserstellungen sowie Foto- und Dateiuploads speichert der Worker das erfolgreiche ERP-Ergebnis vor dem lokalen Abschluss. Datenbankkonflikte beim Abschluss wiederholen nur die lokale Verbuchung. Bleibt der Konflikt nach drei Versuchen bestehen, verwendet auch der nächste Worker-Lauf die gespeicherten ERP- und Dokument-IDs, ohne die erfolgreiche ERP-Aktion erneut auszuführen. Geänderte Zuordnungen erfordern eine manuelle Prüfung; auch dabei bleibt das Ergebnis für den erneuten Versuch erhalten.
+
 Bei widersprüchlichen Angaben zeigt **Synchronisierung → ERP-Aufträge** den Hinweis **Prüfung erforderlich** an. Nach der Klärung lässt sich der Abgleich über **Erneut versuchen** starten. Bei vorübergehenden Verbindungsfehlern wiederholt der Worker die Prüfung automatisch. Das Update betrifft Backend und Worker. Es benötigt keine Datenbankmigration.
 
 # WattNu: Synchronisierung und ungelesene Zusatzinfos
