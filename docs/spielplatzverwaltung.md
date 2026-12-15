@@ -12,6 +12,8 @@ Die Verwaltung befindet sich unter Verkehrssicherung → Spielplätze. Sie verwe
 
 Ein Platz ohne Geräte erhält weiterhin die allgemeinen Prüfpunkte. Fehlt für ein vorhandenes Gerät ein veröffentlichter Baustein der benötigten Prüfart, wird ein Erzeugungsfehler angezeigt. Das Gerät wird nicht stillschweigend ausgelassen.
 
+Eigene Prüfplanhinweise werden neutral dargestellt. Die Datenmigration `df93c6b0a251` entfernt einmalig die importierten Textblöcke „INTERVALL PRÜFEN: Bestandsangabe …“ mit dem zugehörigen Konformitätshinweis sowie „Erste Prüfung ab Startdatum; frühere Prüfdaten unbekannt …“ aus Spielplatz-Prüfplänen. Andere Notizen und normale Prüfgruppen bleiben erhalten. Die ursprünglichen und bereinigten Texte werden im Änderungsprotokoll gespeichert. Zeitpläne, Prüffristen und bestehende Prüfaufträge werden durch diese Bereinigung nicht geändert. Ein Downgrade stellt nur seit der Bereinigung unveränderte Hinweise wieder her.
+
 ## Gerätebestand und Freigabe
 
 Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
@@ -48,7 +50,7 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 
 ## Einführung
 
-Vor dem Backend-Start werden die Alembic-Migrationen bis ce48f6a0b213 eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
+Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `df93c6b0a251` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
 
 ## Fehlende GPS-Koordinaten gesammelt ermitteln
 
