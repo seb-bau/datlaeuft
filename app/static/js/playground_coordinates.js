@@ -55,9 +55,6 @@ document.addEventListener("DOMContentLoaded", () => {
                     clearTimeout(timeout);
                 }
                 resultCell.textContent = result.message;
-                if (Number.isFinite(result.latitude) && Number.isFinite(result.longitude)) {
-                    row.querySelector("[data-coordinate-value]").textContent = `${result.latitude.toFixed(6)} / ${result.longitude.toFixed(6)}`;
-                }
                 if (result.status === "updated") updated += 1;
                 else if (result.status === "unresolved") unresolved += 1;
                 else skipped += 1;

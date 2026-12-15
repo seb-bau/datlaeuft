@@ -124,7 +124,13 @@ def index():
         .order_by(Playground.name)
         .all()
     )
-    return render_template("admin/playgrounds.html", items=items)
+    return render_template(
+        "admin/playgrounds.html",
+        items=items,
+        has_missing_coordinates=any(
+            item.latitude is None or item.longitude is None for item, _ in items
+        ),
+    )
 
 
 @playgrounds_bp.get("/coordinates")

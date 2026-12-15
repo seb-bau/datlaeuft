@@ -32,8 +32,7 @@ function page(count = 2) {
         const row = new Element();
         row.dataset = {coordinateUrl: `/playgrounds/${index + 1}/coordinates`, revision: "3"};
         row.result = new Element();
-        row.coordinates = new Element();
-        row.querySelector = selector => selector === "[data-coordinate-result]" ? row.result : row.coordinates;
+        row.querySelector = selector => selector === "[data-coordinate-result]" ? row.result : null;
         return row;
     });
     const state = {elements, rows, requests: [], respond: async () => ({status: "updated", message: "Position ergänzt", latitude: 51.6, longitude: 7.5})};
@@ -74,7 +73,7 @@ test("one click processes the full batch sequentially with CSRF and shows each o
     assert.equal(state.requests[0].options.method, "POST");
     assert.equal(state.requests[0].options.headers["X-CSRFToken"], "csrf-token");
     assert.equal(state.requests[0].options.body.get("revision"), "3");
-    assert.equal(state.rows[0].coordinates.textContent, "51.600000 / 7.500000");
+    assert.equal(state.rows[0].result.textContent, "Adressposition ermittelt");
     assert.match(state.elements["coordinate-status"].textContent, /1 ergänzt · 1 offen · 1 beibehalten/);
     assert.equal(state.elements["coordinate-progress"].value, 3);
     assert.equal(state.elements["coordinate-start"].disabled, true);
