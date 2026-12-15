@@ -32,6 +32,7 @@ from .safety_inspection_archive import (
 )
 from .safety_inspection_document import (
     SafetyInspectionDocumentError,
+    SafetyInspectionValidationError,
     create_safety_inspection_protocol,
     resolve_safety_inspection_protocol_path,
 )
@@ -153,11 +154,12 @@ def protocol_create(
         SafetyInspectionDocumentError
     ) as exc:
         db.session.rollback()
-        current_app.logger.exception(
-            "safety_inspection_protocol_"
-            "creation_failed job_id=%s",
-            job_id,
-        )
+        if not isinstance(exc, SafetyInspectionValidationError):
+            current_app.logger.exception(
+                "safety_inspection_protocol_"
+                "creation_failed job_id=%s",
+                job_id,
+            )
         flash(str(exc), "danger")
 
     except Exception:

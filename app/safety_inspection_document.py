@@ -32,6 +32,10 @@ class SafetyInspectionDocumentError(
     pass
 
 
+class SafetyInspectionValidationError(SafetyInspectionDocumentError):
+    pass
+
+
 STATE_LABELS = {
     SafetyInspectionResultState
     .NOT_CHECKED.value: "Nicht geprüft",
@@ -373,7 +377,7 @@ def create_safety_inspection_protocol(
         .COMPLETED_WITH_DEFECTS.value,
     }:
         raise (
-            SafetyInspectionDocumentError(
+            SafetyInspectionValidationError(
                 "Ein Prüfprotokoll kann erst "
                 "nach Abschluss der Prüfung "
                 "erstellt werden."
@@ -396,7 +400,7 @@ def create_safety_inspection_protocol(
         and not normalized_reason
     ):
         raise (
-            SafetyInspectionDocumentError(
+            SafetyInspectionValidationError(
                 "Für eine neue "
                 "Protokollversion ist eine "
                 "Korrekturbegründung "

@@ -18,6 +18,7 @@ from app.models import (
     AuditLog,
     SafetyInspectionGroup,
     SafetyInspectionJob,
+    SafetyInspectionProtocol,
     SafetyInspectionResult,
     SafetyInspectionSchedule,
     SafetyInspectionTemplate,
@@ -30,7 +31,7 @@ from app.models import (
     WowiEconomicUnit,
     WowiUseUnit,
 )
-from app.safety_inspection_document import SafetyInspectionDocumentError
+from app.safety_inspection_document import SafetyInspectionDocumentError, SafetyInspectionValidationError
 from app.safety_inspection_service import create_safety_inspection_template
 
 
@@ -568,11 +569,59 @@ class SafetyInspectionTimeTests(unittest.TestCase):
 
     def test_failed_protocol_rolls_back_completion_and_time_credit(self):
         with patch("app.safety_inspection_document.create_safety_inspection_protocol", side_effect=SafetyInspectionDocumentError("Test")):
-            response = self.client.post(self.api_url + "/complete", json={}, headers=self.auth(self.craftsman_id))
+            with self.assertLogs(self.app.logger, level="ERROR"):
+                response = self.client.post(self.api_url + "/complete", json={}, headers=self.auth(self.craftsman_id))
         self.assertEqual(response.status_code, 500)
         with self.app.app_context():
             self.assertEqual(TimeEntry.query.count(), 0)
             self.assertIsNone(db.session.get(SafetyInspectionJob, self.job_id).completed_at)
+
+    def test_protocol_preconditions_are_user_errors_without_administrative_logs(self):
+        manager = self.web_client(self.manager_id)
+        with self.assertNoLogs(self.app.logger, level="WARNING"):
+            response = manager.post(self.job_url + "/protocols")
+        self.assertEqual(response.status_code, 302)
+        with manager.session_transaction() as session:
+            self.assertIn(("danger", "Ein Prüfprotokoll kann erst nach Abschluss der Prüfung erstellt werden."), session["_flashes"])
+        with self.app.app_context():
+            job = db.session.get(SafetyInspectionJob, self.job_id)
+            job.status = "completed"
+            db.session.add(SafetyInspectionProtocol(
+                job=job, version_number=1, document_filename="vorhanden.pdf",
+                document_sha256="a" * 64, created_by_user_id=self.manager_id,
+            ))
+            db.session.commit()
+        with self.assertNoLogs(self.app.logger, level="WARNING"):
+            response = manager.post(self.job_url + "/protocols")
+        self.assertEqual(response.status_code, 302)
+        with manager.session_transaction() as session:
+            self.assertIn(("danger", "Für eine neue Protokollversion ist eine Korrekturbegründung erforderlich."), session["_flashes"])
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionProtocol.query.count(), 1)
+
+    def test_protocol_document_failures_remain_administrative_errors(self):
+        manager = self.web_client(self.manager_id)
+        with patch("app.safety_inspection_protocol_admin.create_safety_inspection_protocol", side_effect=SafetyInspectionDocumentError("PDF-Testfehler")):
+            with self.assertLogs(self.app.logger, level="ERROR") as captured:
+                response = manager.post(self.job_url + "/protocols")
+        self.assertEqual(response.status_code, 302)
+        self.assertIn("PDF-Testfehler", captured.output[0])
+
+    def test_protocol_validation_rolls_back_online_and_offline_completion_without_logging(self):
+        for path, payload in (
+            ("/complete", {}),
+            ("/offline-operations", {"operation_id": str(uuid4()), "job_id": self.job_id, "kind": "complete"}),
+        ):
+            with self.subTest(path=path):
+                with patch("app.safety_inspection_document.create_safety_inspection_protocol", side_effect=SafetyInspectionValidationError("Korrekturbegründung fehlt.")):
+                    with self.assertNoLogs(self.app.logger, level="WARNING"):
+                        response = self.client.post(self.api_url + path, json=payload, headers=self.auth(self.craftsman_id))
+                self.assertEqual(response.status_code, 409, response.json)
+                self.assertEqual(response.json["message"], "Korrekturbegründung fehlt.")
+                with self.app.app_context():
+                    self.assertEqual(TimeEntry.query.count(), 0)
+                    self.assertIsNone(db.session.get(SafetyInspectionJob, self.job_id).completed_at)
+                    self.assertEqual(SafetyInspectionProtocol.query.count(), 0)
 
     def test_actual_duration_is_required_and_replaces_the_allowance(self):
         manager = self.surcharge_manager()

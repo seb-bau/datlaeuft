@@ -186,7 +186,8 @@ class DocumentFinalizationTests(unittest.TestCase):
                 position_id = item.positions[0].id
                 values = self.current_form()
                 values["position_quantity"] = ["keine Zahl", "1"]
-                self.finalize(kind, item, values)
+                with self.assertNoLogs(self.app.logger, level="WARNING"):
+                    self.finalize(kind, item, values)
                 self.assert_original_draft(kind, item, position_id)
         self.assertEqual(self.models.AuditLog.query.count(), 0)
         self.assertEqual(self.models.ErpOutboxOperation.query.count(), 0)
@@ -198,7 +199,8 @@ class DocumentFinalizationTests(unittest.TestCase):
                 position_id = item.positions[0].id
                 values = self.current_form()
                 values["recipient_name"] = ""
-                self.finalize(kind, item, values)
+                with self.assertNoLogs(self.app.logger, level="WARNING"):
+                    self.finalize(kind, item, values)
                 self.assert_original_draft(kind, item, position_id)
         self.assertEqual(self.models.AuditLog.query.count(), 0)
 
@@ -210,9 +212,76 @@ class DocumentFinalizationTests(unittest.TestCase):
                 module = self.invoice_service if kind == "invoice" else self.offer_service
                 error = self.invoice_document.InvoiceDocumentError if kind == "invoice" else self.offer_document.OfferDocumentError
                 with patch.object(module, f"create_{kind}_document", side_effect=error("PDF-Testfehler")):
-                    self.finalize(kind, item, self.current_form())
+                    with self.assertLogs(self.app.logger, level="ERROR") as captured:
+                        self.finalize(kind, item, self.current_form())
+                self.assertIn("_failed", captured.output[0])
+                self.assertIn("PDF-Testfehler", captured.output[0])
                 self.assert_original_draft(kind, item, position_id)
         self.assertEqual(self.models.AuditLog.query.count(), 0)
+
+    def test_missing_craft_is_shown_to_the_user_without_an_administrative_log(self):
+        item = self.document("offer")
+        item.craft_activity = None
+        self.db.session.commit()
+        position_id = item.positions[0].id
+        with self.assertNoLogs(self.app.logger, level="WARNING"):
+            self.finalize("offer", item, {})
+        with self.client.session_transaction() as session:
+            self.assertIn(("danger", "Das Gewerk fehlt."), session["_flashes"])
+        self.assert_original_draft("offer", item, position_id)
+        self.assertEqual(self.models.ErpOutboxOperation.query.count(), 0)
+
+    def test_missing_positions_are_shown_without_logging_for_offers_and_invoices(self):
+        for kind, message in (("invoice", "Die Rechnung enthält keine Positionen."), ("offer", "Das Angebot enthält keine Positionen.")):
+            with self.subTest(kind=kind):
+                item = self.document(kind)
+                item.positions.clear()
+                self.db.session.commit()
+                with self.assertNoLogs(self.app.logger, level="WARNING"):
+                    self.finalize(kind, item, {})
+                with self.client.session_transaction() as session:
+                    self.assertIn(("danger", message), session["_flashes"])
+                self.assertEqual(item.status, "draft")
+                self.assertIsNone(getattr(item, kind + "_number"))
+                self.assertIsNone(item.document_filename)
+        self.assertEqual(self.models.ErpOutboxOperation.query.count(), 0)
+
+    def test_cancellation_requires_a_reason_without_an_administrative_log(self):
+        item = self.document("invoice")
+        item.status = "finalized"
+        item.invoice_number = "TEST-2026-1"
+        self.db.session.commit()
+        with self.assertNoLogs(self.app.logger, level="WARNING"):
+            response = self.client.post(f"/admin/invoices/{item.id}/cancel", data={"reason": ""})
+        self.assertEqual(response.status_code, 302)
+        with self.client.session_transaction() as session:
+            self.assertIn(("danger", "Bitte geben Sie einen Stornogrund an."), session["_flashes"])
+        self.assertEqual(item.status, "finalized")
+        self.assertEqual(self.models.Invoice.query.count(), 1)
+
+    def test_number_configuration_errors_remain_administrative_errors(self):
+        for kind in ("invoice", "offer"):
+            with self.subTest(kind=kind):
+                item = self.document(kind)
+                position_id = item.positions[0].id
+                setattr(self.company, kind + "_number_mask", "ohne-Platzhalter")
+                self.db.session.commit()
+                with self.assertLogs(self.app.logger, level="ERROR") as captured:
+                    self.finalize(kind, item, self.current_form())
+                self.assertIn("nummernmaske", captured.output[0])
+                self.assert_original_draft(kind, item, position_id)
+
+    def test_value_errors_from_document_generation_are_not_treated_as_form_errors(self):
+        for kind in ("invoice", "offer"):
+            with self.subTest(kind=kind):
+                item = self.document(kind)
+                position_id = item.positions[0].id
+                module = self.invoice_service if kind == "invoice" else self.offer_service
+                with patch.object(module, f"create_{kind}_document", side_effect=ValueError("Technischer Rendererfehler")):
+                    with self.assertLogs(self.app.logger, level="ERROR") as captured:
+                        self.finalize(kind, item, self.current_form())
+                self.assertIn("Technischer Rendererfehler", captured.output[0])
+                self.assert_original_draft(kind, item, position_id)
 
     def test_repeated_submission_cannot_change_or_renumber_a_final_document(self):
         for kind in ("invoice", "offer"):
@@ -224,7 +293,8 @@ class DocumentFinalizationTests(unittest.TestCase):
                 position_id = item.positions[0].id
                 values = self.current_form()
                 values["recipient_name"] = "Spätere Änderung"
-                self.finalize(kind, item, values)
+                with self.assertNoLogs(self.app.logger, level="WARNING"):
+                    self.finalize(kind, item, values)
                 self.assert_saved_version(item)
                 self.assertEqual(getattr(item, kind + "_number"), number)
                 self.assertEqual(item.document_sha256, digest)

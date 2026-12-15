@@ -1485,6 +1485,10 @@ class InvoiceFinalizationError(RuntimeError):
     pass
 
 
+class InvoiceValidationError(InvoiceFinalizationError):
+    pass
+
+
 def _finalization_decimal(
     value,
 ) -> Decimal:
@@ -1506,12 +1510,12 @@ def _validate_invoice_for_finalization(
         invoice.status
         != InvoiceStatus.DRAFT.value
     ):
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Nur Entwürfe können festgeschrieben werden."
         )
 
     if invoice.company_code_id is None:
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Das Buchwerk fehlt."
         )
 
@@ -1521,14 +1525,14 @@ def _validate_invoice_for_finalization(
             and invoice.recipient_license_agreement_erp_id is not None
             and agreement_uses_tenant_billing(invoice.recipient_license_agreement_erp_id)
         ):
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Für den Mietvertrag ist eine Firmenrechnung oder ein Mieteranschreiben vorgesehen. "
                 "Bitte wählen Sie den Mietvertrag im Entwurf erneut aus und speichern Sie den Entwurf."
             )
         try:
             invoice_payment_context(invoice, complete=True)
         except ValueError as exc:
-            raise InvoiceFinalizationError(str(exc)) from exc
+            raise InvoiceValidationError(str(exc)) from exc
 
     required_recipient_values = (
         (
@@ -1553,7 +1557,7 @@ def _validate_invoice_for_finalization(
         required_recipient_values
     ):
         if not str(value or "").strip():
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 message
             )
 
@@ -1561,7 +1565,7 @@ def _validate_invoice_for_finalization(
         invoice.service_date_from is None
         and invoice.service_date_to is None
     ):
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Bitte geben Sie mindestens ein "
             "Leistungsdatum an."
         )
@@ -1580,7 +1584,7 @@ def _validate_invoice_for_finalization(
         invoice.service_date_from
         > invoice.service_date_to
     ):
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Das Ende des Leistungszeitraums "
             "darf nicht vor dem Beginn liegen."
         )
@@ -1590,7 +1594,7 @@ def _validate_invoice_for_finalization(
     )
 
     if not positions:
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Die Rechnung enthält keine Positionen."
         )
 
@@ -1601,7 +1605,7 @@ def _validate_invoice_for_finalization(
         if not str(
             position.description or ""
         ).strip():
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Bei Position "
                 f"{position_number} fehlt "
                 "die Bezeichnung."
@@ -1619,13 +1623,13 @@ def _validate_invoice_for_finalization(
                 == InvoiceKind.CANCELLATION.value
         ):
             if quantity >= 0:
-                raise InvoiceFinalizationError(
+                raise InvoiceValidationError(
                     "Die Menge der Stornoposition "
                     f"{position_number} muss "
                     "kleiner als null sein."
                 )
         elif quantity <= 0:
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Die Menge der Position "
                 f"{position_number} muss "
                 "größer als null sein."
@@ -1635,7 +1639,7 @@ def _validate_invoice_for_finalization(
             vat_rate < 0
             or vat_rate > 100
         ):
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Der Umsatzsteuersatz der "
                 f"Position {position_number} "
                 "ist ungültig."
@@ -1652,7 +1656,7 @@ def _validate_invoice_for_finalization(
             == InvoiceKind.CANCELLATION.value
     ):
         if invoice.original_invoice_id is None:
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Der Stornorechnung fehlt die "
                 "Ursprungsrechnung."
             )
@@ -1660,17 +1664,17 @@ def _validate_invoice_for_finalization(
         if not str(
                 invoice.cancellation_reason or ""
         ).strip():
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Der Stornogrund fehlt."
             )
 
         if total_gross >= 0:
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Der Gesamtbetrag der "
                 "Stornorechnung muss negativ sein."
             )
     elif total_gross <= 0:
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Der Rechnungsbetrag muss größer "
             "als null sein."
         )
@@ -1688,14 +1692,14 @@ def _validate_invoice_for_finalization(
             commission.local_status
             == CommissionLocalStatus.DELETED.value
         ):
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Der Auftrag "
                 f"{commission.erp_idnum or commission.id} "
                 "ist gelöscht."
             )
 
         if commission.erp_id is None:
-            raise InvoiceFinalizationError(
+            raise InvoiceValidationError(
                 "Der Auftrag "
                 f"{commission.erp_idnum or commission.id} "
                 "hat keine Wowiport-ID."
@@ -1897,7 +1901,7 @@ def finalize_invoice(
     user: User,
 ) -> InvoiceDocumentResult:
     if invoice.is_external_charge:
-        raise InvoiceFinalizationError("Weiterbelastungen werden ohne eigene Rechnung freigegeben.")
+        raise InvoiceValidationError("Weiterbelastungen werden ohne eigene Rechnung freigegeben.")
     _validate_invoice_for_finalization(
         invoice
     )
@@ -2206,7 +2210,7 @@ def create_cancellation_invoice(
     ).strip()
 
     if not normalized_reason:
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Bitte geben Sie einen Stornogrund an."
         )
 
@@ -2214,7 +2218,7 @@ def create_cancellation_invoice(
         original_invoice.invoice_kind
         != InvoiceKind.INVOICE.value
     ):
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Eine Stornorechnung kann nicht "
             "erneut storniert werden."
         )
@@ -2223,7 +2227,7 @@ def create_cancellation_invoice(
         original_invoice.status
         != InvoiceStatus.FINALIZED.value
     ):
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Nur festgeschriebene Rechnungen "
             "können storniert werden."
         )
@@ -2232,7 +2236,7 @@ def create_cancellation_invoice(
         original_invoice.cancellation_invoice
         is not None
     ):
-        raise InvoiceFinalizationError(
+        raise InvoiceValidationError(
             "Für diese Rechnung existiert bereits "
             "eine Stornorechnung."
         )
