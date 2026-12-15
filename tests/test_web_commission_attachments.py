@@ -1,12 +1,17 @@
 import ast
 import base64
+from collections.abc import Callable
+from copy import deepcopy
+from dataclasses import dataclass
 from datetime import timedelta
 from io import BytesIO
 from unittest.mock import Mock, patch
 import unittest
 
 from flask_jwt_extended import create_access_token
+from flask import current_app
 from sqlalchemy import or_
+from sqlalchemy.exc import OperationalError, SQLAlchemyError
 
 import test_ticket_attachment_selection as attachment_fixtures
 
@@ -24,12 +29,16 @@ class WebCommissionAttachmentTests(unittest.TestCase):
         attachment_fixtures.TicketAttachmentSelectionTests.setUpClass.__func__(cls)
         cls.api.commission_attachment_path = cls.attachment_service.commission_attachment_path
         source = ast.parse((cls.root / "app/erp_sync.py").read_text())
-        functions = [node for node in source.body if isinstance(node, ast.FunctionDef) and node.name in {
+        functions = [node for node in source.body if isinstance(node, (ast.FunctionDef, ast.ClassDef)) and node.name in {
             "enqueue_pending_commission_attachment_uploads", "execute_outbox_operation", "fail_outbox_operation",
+            "_fail_outbox_operation", "finish_outbox_operation", "_finish_outbox_operation", "_run_outbox_transaction",
+            "_save_outbox_result", "_apply_outbox_result", "_status_target", "CommissionOperationResult", "CommissionStatusResult",
         }]
         namespace = {name: getattr(cls.models, name) for name in dir(cls.models)}
         namespace.update(db=cls.db, or_=or_, Any=object, WowiportService=object, timedelta=timedelta,
-                         CommissionStatusResult=object, CommissionStatusConflict=cls.gateway.CommissionStatusConflict,
+                         Callable=Callable, deepcopy=deepcopy, dataclass=dataclass, current_app=current_app,
+                         OperationalError=OperationalError, SQLAlchemyError=SQLAlchemyError,
+                         CommissionStatusConflict=cls.gateway.CommissionStatusConflict,
                          ERP_OPERATION_STATUS=cls.gateway.ERP_OPERATION_STATUS,
                          enqueue_erp_operation=cls.erp.enqueue_erp_operation, require_erp_id=lambda commission: None,
                          audit=lambda *args, **kwargs: None)
@@ -156,7 +165,8 @@ class WebCommissionAttachmentTests(unittest.TestCase):
         operation.state = "processing"
         self.db.session.commit()
         self.remote.upload_commission_attachment.return_value = {"Id": 99, "FileGuid": "uploaded-pdf"}
-        self.erp_functions["execute_outbox_operation"](operation.id, self.remote)
+        result = self.erp_functions["execute_outbox_operation"](operation.id, self.remote)
+        self.erp_functions["finish_outbox_operation"](operation.id, result, service=self.remote)
         self.assertEqual(attachment.erp_sync_state, "synced")
         self.assertEqual(attachment.external_file_guid, "uploaded-pdf")
         self.commission_rows.append({"Id": 99, "FileGuid": "uploaded-pdf", "ExternalDocumentId": attachment.external_document_id, "FileName": "hinweise.pdf"})

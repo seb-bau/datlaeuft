@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from copy import deepcopy
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any, Callable
@@ -268,23 +269,24 @@ def process_outbox_batch(limit: int) -> int:
         if operation_id is None:
             break
 
+        status_result = None
         try:
             if service is None:
                 service = WowiportService()
 
             status_result = execute_outbox_operation(operation_id, service)
-            finish_outbox_operation(operation_id, status_result)
+            finish_outbox_operation(operation_id, status_result, service=service)
         except CommissionStatusConflict as exc:
             current_app.logger.warning(
                 "erp_outbox_status_conflict operation_id=%s error=%s", operation_id, exc,
             )
-            fail_outbox_operation(operation_id, exc)
+            fail_outbox_operation(operation_id, exc, status_result)
         except Exception as exc:
             current_app.logger.exception(
                 "erp_outbox_operation_failed operation_id=%s",
                 operation_id,
             )
-            fail_outbox_operation(operation_id, exc)
+            fail_outbox_operation(operation_id, exc, status_result)
 
         processed += 1
 
@@ -369,6 +371,26 @@ class CommissionStatusResult:
     reconciled_status_id: int | None
 
 
+@dataclass(frozen=True)
+class CommissionOperationResult:
+    commission_id: int
+    attempt_count: int
+    operation_type: str
+    data: dict[str, Any]
+
+
+def _creation_reference_values(commission: Commission) -> dict[str, Any]:
+    return {name: deepcopy(getattr(commission, name)) for name in (
+        "company_code_code", "company_code_erp_id", "creditor_erp_id",
+        "responsible_official_repair_erp_id", "crafts_process_erp_id",
+        "erp_external_identification_number", "sales_tax_code", "sales_tax_erp_id",
+        "crafts_process_type_code", "crafts_process_type_erp_id",
+        "crafts_process_status_code", "crafts_process_status_erp_id", "raw_payload",
+        "building_erp_id", "building_idnum", "apartment_address",
+        "license_agreement_id", "use_unit_id", "use_unit_idnum",
+    )}
+
+
 def _send_commission_status(
     operation: ErpOutboxOperation, service: WowiportService,
 ) -> CommissionStatusResult:
@@ -439,39 +461,52 @@ def _send_commission_status(
 def execute_outbox_operation(
     operation_id: int,
     service: WowiportService,
-) -> CommissionStatusResult | None:
+) -> CommissionStatusResult | CommissionOperationResult:
     operation = db.session.get(ErpOutboxOperation, operation_id)
 
     if operation is None:
         raise RuntimeError("ERP-Outbox-Eintrag wurde nicht gefunden.")
 
+    saved_result = operation.payload.get("execution_result")
+    if saved_result is not None:
+        return CommissionOperationResult(
+            saved_result["commission_id"], operation.attempt_count,
+            saved_result["operation_type"], deepcopy(saved_result["data"]),
+        )
+
     commission = operation.commission
     if commission.approval_state == "pending":
         raise RuntimeError("Der Auftrag wartet noch auf die Freigabe durch einen anderen Sachbearbeiter.")
-    previous_local_status = commission.local_status
+    result = CommissionOperationResult(
+        commission.id, operation.attempt_count, operation.operation_type,
+        {
+            "target": _status_target(commission), "previous_local_status": commission.local_status,
+            "previous_status_id": commission.status_id,
+        },
+    )
     if (
-        previous_local_status == CommissionLocalStatus.CANCELED.value
+        commission.local_status == CommissionLocalStatus.CANCELED.value
         and operation.operation_type != ErpOperationType.CANCEL_COMMISSION_FROM_OFFICE.value
         and operation.operation_type in (*ERP_OPERATION_STATUS, ErpOperationType.CANCEL_COMMISSION.value)
     ):
-        return
+        result.data["skipped"] = True
+        return result
 
     if (
             operation.operation_type
             == ErpOperationType.CREATE_COMMISSION.value
     ):
-        service.resolve_commission_reference_ids(
-            commission
-        )
-        result = (
+        previous_references = _creation_reference_values(commission)
+        service.resolve_commission_reference_ids(commission)
+        response = (
             service.create_commission_waiting_for_acceptance(
                 commission
             )
         )
         result_data = (
-            result.data[0]
-            if isinstance(result.data, list) and result.data
-            else result.data
+            response.data[0]
+            if isinstance(response.data, list) and response.data
+            else response.data
         )
 
         if not isinstance(result_data, dict):
@@ -485,76 +520,33 @@ def execute_outbox_operation(
                 "OPENWOWI hat keine vollständige Auftragsnummer zurückgegeben."
             )
 
-        erp_id = int(erp_id)
-        with db.session.no_autoflush:
-            conflicting_commission_id = db.session.execute(
-                db.select(Commission.id).where(
-                    Commission.erp_id == erp_id,
-                    Commission.id != commission.id,
-                )
-            ).scalar_one_or_none()
-        if conflicting_commission_id is not None:
-            raise RuntimeError(
-                f"Wowiport-ID {erp_id} für Auftrag {commission.id} ist bereits dem lokalen Auftrag "
-                f"{conflicting_commission_id} zugeordnet. Bitte ERP-Ziel und die Spiegelungsstände "
-                "von Backend und Wowiport prüfen. Die bestehende Zuordnung wurde nicht verändert."
-            )
-
-        commission.erp_id = erp_id
-        commission.erp_idnum = str(erp_idnum)
+        references = _creation_reference_values(commission)
+        result.data.update(
+            erp_id=int(erp_id), erp_idnum=str(erp_idnum),
+            references={name: value for name, value in references.items() if value != previous_references[name]},
+            previous_references={name: previous_references[name] for name, value in references.items() if value != previous_references[name]},
+        )
         if commission.is_retrospective:
             external = commission.assignment_type == "external"
             awaits_invoice = external or commission.tenant_charge_requested
-            commission.status_id = 11 if awaits_invoice else 9
-            commission.status_code = "AwaitInvoice" if awaits_invoice else "Done"
-            if commission.tenant_charge_requested:
-                commission.local_status = CommissionLocalStatus.TENANT_CHARGE_REVIEW.value
-            else:
-                commission.local_status = CommissionLocalStatus.AWAITING_INVOICE.value if external else CommissionLocalStatus.DONE.value
+            result.data.update(
+                status_id=11 if awaits_invoice else 9, status_code="AwaitInvoice" if awaits_invoice else "Done",
+                local_status=(
+                    CommissionLocalStatus.TENANT_CHARGE_REVIEW.value if commission.tenant_charge_requested else
+                    CommissionLocalStatus.AWAITING_INVOICE.value if external else CommissionLocalStatus.DONE.value
+                ),
+            )
         else:
-            commission.status_id = 12
-            commission.status_code = "WaitForCraftsmanFeedback"
-            commission.local_status = CommissionLocalStatus.WAITING_FOR_ACCEPTANCE.value
-
-        db.session.flush()
-
-        try:
-            document_result = (
-                sync_commission_documents(
-                    commission=commission,
-                    service=service,
-                    force=True,
-                )
-            )
-
-            current_app.logger.info(
-                "commission_document_sync_completed "
-                "commission_id=%s erp_id=%s result=%s",
-                commission.id,
-                commission.erp_id,
-                document_result,
-            )
-        except SQLAlchemyError:
-            raise
-        except Exception as exc:
-            commission.document_sync_error = (
-                str(exc)[:4000]
-            )
-
-            current_app.logger.exception(
-                "commission_document_sync_failed "
-                "commission_id=%s erp_id=%s",
-                commission.id,
-                commission.erp_id,
+            result.data.update(
+                status_id=12, status_code="WaitForCraftsmanFeedback",
+                local_status=CommissionLocalStatus.WAITING_FOR_ACCEPTANCE.value,
             )
 
     elif operation.operation_type in ERP_OPERATION_STATUS:
         return _send_commission_status(operation, service)
 
     elif operation.operation_type == ErpOperationType.CANCEL_COMMISSION.value:
-        if commission.completion_successful is False:
-            commission.local_status = CommissionLocalStatus.COMPLETION_REVIEW.value
-            commission.completed_at = None
+        return result
 
     elif (
         operation.operation_type
@@ -586,6 +578,7 @@ def execute_outbox_operation(
                 "Das zu übertragende Foto wurde nicht gefunden."
             )
 
+        result.data.update(document_id=photo.id, external_document_id=photo.external_document_id)
         if photo.active:
             uploaded_row = (
                 service.upload_commission_photo(
@@ -614,47 +607,158 @@ def execute_outbox_operation(
                     "OPENWOWI hat keine Dokument-ID zurückgegeben."
                 )
 
-            photo.external_id = (
-                "Commission:"
-                f"{external_file_identity}"
-            )
-            photo.external_entity_name = (
-                "Commission"
-            )
-            photo.external_entity_id = (
-                commission.erp_id
-            )
-            photo.external_updated_at = utc_now()
-
-        photo.erp_sync_state = (
-            CommissionSyncState.SYNCED.value
-        )
-        photo.erp_sync_message = None
-        photo.erp_synced_at = utc_now()
+            result.data["external_id"] = f"Commission:{external_file_identity}"
     elif operation.operation_type == ErpOperationType.UPLOAD_COMMISSION_ATTACHMENT.value:
         require_erp_id(commission)
         attachment = db.session.get(CommissionAttachment, (operation.payload or {}).get("attachment_id"))
         if attachment is None or attachment.commission_id != commission.id:
             raise RuntimeError("Die zu übertragende Datei wurde nicht gefunden.")
+        result.data.update(document_id=attachment.id, external_document_id=attachment.external_document_id)
         if attachment.active:
             uploaded_row = service.upload_commission_attachment(commission, attachment)
             file_guid = uploaded_row.get("FileGuid") or uploaded_row.get("fileGuid") or uploaded_row.get("file_guid")
             file_id = uploaded_row.get("Id") or uploaded_row.get("id")
             if not file_guid and file_id is None:
                 raise RuntimeError("OPENWOWI hat keine Dokument-ID zurückgegeben.")
-            attachment.external_file_guid = file_guid
-            attachment.external_id = str(file_id or file_guid)
-            attachment.source_entity_name = "Commission"
-            attachment.source_entity_id = commission.erp_id
-            attachment.external_updated_at = utc_now()
-        attachment.erp_sync_state = CommissionSyncState.SYNCED.value
-        attachment.erp_sync_message = None
-        attachment.erp_synced_at = utc_now()
+            result.data.update(external_file_guid=file_guid, external_id=str(file_id or file_guid))
     else:
         raise RuntimeError(
             f"Unbekannte ERP-Operation: {operation.operation_type}"
         )
 
+    return result
+
+
+def _save_outbox_result(operation_id: int, result: CommissionOperationResult) -> None:
+    operation = db.session.get(ErpOutboxOperation, operation_id, with_for_update=True, populate_existing=True)
+    if (
+        operation is None or operation.state != ErpOutboxState.PROCESSING.value
+        or operation.attempt_count != result.attempt_count
+    ):
+        db.session.rollback()
+        return
+    operation.payload = {**operation.payload, "execution_result": {
+        "commission_id": result.commission_id, "operation_type": result.operation_type,
+        "data": deepcopy(result.data),
+    }}
+    db.session.commit()
+
+
+def _merge_creation_payload(previous: Any, current: Any, expected: Any) -> Any:
+    if current == previous or current == expected:
+        return deepcopy(expected)
+    if not all(value is None or isinstance(value, dict) for value in (previous, current, expected)):
+        raise CommissionStatusConflict("Die Auftragsdaten haben sich während der Übertragung geändert.")
+    previous, current, expected = previous or {}, current or {}, expected or {}
+    merged = deepcopy(current)
+    missing = object()
+    for key in previous.keys() | expected.keys():
+        previous_value = previous.get(key, missing)
+        expected_value = expected.get(key, missing)
+        if expected_value == previous_value:
+            continue
+        current_value = current.get(key, missing)
+        if current_value != previous_value and current_value != expected_value:
+            raise CommissionStatusConflict("Die Auftragsdaten haben sich während der Übertragung geändert.")
+        if expected_value is missing:
+            merged.pop(key, None)
+        else:
+            merged[key] = deepcopy(expected_value)
+    return merged
+
+
+def _apply_outbox_result(
+    commission: Commission, operation: ErpOutboxOperation, result: CommissionOperationResult,
+    service: WowiportService | None,
+) -> None:
+    data = result.data
+    if result.operation_type != operation.operation_type:
+        raise CommissionStatusConflict("Die ERP-Aktion wurde während der Übertragung geändert.")
+    if data.get("skipped"):
+        return
+    if (
+        commission.deleted_at is not None or commission.local_status == CommissionLocalStatus.DELETED.value
+        or commission.approval_state == "pending"
+    ):
+        raise CommissionStatusConflict("Der Auftrag wurde während der Übertragung gelöscht oder wartet auf Freigabe.")
+    target = data["target"]
+    current_target = _status_target(commission)
+    created_target = {**target, "erp_id": data.get("erp_id"), "erp_idnum": data.get("erp_idnum")}
+    if current_target != target and not (
+        operation.operation_type == ErpOperationType.CREATE_COMMISSION.value and current_target == created_target
+    ):
+        raise CommissionStatusConflict("Die Auftrags- oder Handwerkerzuordnung hat sich während der Übertragung geändert.")
+
+    previous_local_status = commission.local_status
+    if operation.operation_type == ErpOperationType.CREATE_COMMISSION.value:
+        erp_id = data["erp_id"]
+        conflicting_commission_id = db.session.execute(
+            db.select(Commission.id).where(Commission.erp_id == erp_id, Commission.id != commission.id)
+        ).scalar_one_or_none()
+        if conflicting_commission_id is not None:
+            raise CommissionStatusConflict(
+                f"Wowiport-ID {erp_id} für Auftrag {commission.id} ist bereits dem lokalen Auftrag "
+                f"{conflicting_commission_id} zugeordnet. Bitte ERP-Ziel und die Spiegelungsstände "
+                "von Backend und Wowiport prüfen. Die bestehende Zuordnung wurde nicht verändert."
+            )
+        for name, value in data["references"].items():
+            current_value = getattr(commission, name)
+            if name == "raw_payload":
+                value = _merge_creation_payload(data["previous_references"][name], current_value, value)
+            elif current_value != data["previous_references"][name] and current_value != value:
+                raise CommissionStatusConflict("Die Auftragsdaten haben sich während der Übertragung geändert.")
+            setattr(commission, name, deepcopy(value))
+        commission.erp_id = erp_id
+        commission.erp_idnum = data["erp_idnum"]
+        if commission.status_id in (None, data["previous_status_id"], data["status_id"]):
+            commission.status_id = data["status_id"]
+            commission.status_code = data["status_code"]
+            if commission.local_status == data["previous_local_status"]:
+                commission.local_status = data["local_status"]
+        db.session.flush()
+        try:
+            document_result = sync_commission_documents(
+                commission=commission, service=service or WowiportService(), force=True,
+            )
+            current_app.logger.info(
+                "commission_document_sync_completed commission_id=%s erp_id=%s result=%s",
+                commission.id, commission.erp_id, document_result,
+            )
+        except SQLAlchemyError:
+            raise
+        except Exception as exc:
+            commission.document_sync_error = str(exc)[:4000]
+            current_app.logger.exception(
+                "commission_document_sync_failed commission_id=%s erp_id=%s", commission.id, commission.erp_id,
+            )
+    elif operation.operation_type == ErpOperationType.CANCEL_COMMISSION.value:
+        if commission.completion_successful is False:
+            commission.local_status = CommissionLocalStatus.COMPLETION_REVIEW.value
+            commission.completed_at = None
+    else:
+        is_photo = operation.operation_type == ErpOperationType.UPLOAD_COMMISSION_PHOTO.value
+        document = db.session.get(
+            CommissionPhoto if is_photo else CommissionAttachment, data["document_id"],
+            with_for_update=True, populate_existing=True,
+        )
+        if (
+            document is None or document.commission_id != commission.id
+            or document.external_document_id != data["external_document_id"]
+        ):
+            raise CommissionStatusConflict("Die zugehörige Datei hat sich während der Übertragung geändert.")
+        if "external_id" in data:
+            document.external_id = data["external_id"]
+            if is_photo:
+                document.external_entity_name = "Commission"
+                document.external_entity_id = commission.erp_id
+            else:
+                document.external_file_guid = data["external_file_guid"]
+                document.source_entity_name = "Commission"
+                document.source_entity_id = commission.erp_id
+            document.external_updated_at = utc_now()
+        document.erp_sync_state = CommissionSyncState.SYNCED.value
+        document.erp_sync_message = None
+        document.erp_synced_at = utc_now()
     commission.synced_at = utc_now()
     if commission.local_status != previous_local_status:
         commission.status_changed_at = commission.synced_at
@@ -696,18 +800,25 @@ def _apply_commission_status(
         commission.status_changed_at = commission.synced_at
 
 
-def finish_outbox_operation(operation_id: int, status_result: CommissionStatusResult | None) -> None:
-    if status_result is None:
-        _finish_outbox_operation(operation_id, None)
-        return
-
+def finish_outbox_operation(
+    operation_id: int, status_result: CommissionStatusResult | CommissionOperationResult | None,
+    *, service: WowiportService | None = None,
+) -> None:
+    if isinstance(status_result, CommissionOperationResult):
+        _run_outbox_transaction(
+            lambda: _save_outbox_result(operation_id, status_result),
+            stage="save_result", operation_id=operation_id,
+        )
     _run_outbox_transaction(
-        lambda: _finish_outbox_operation(operation_id, status_result),
+        lambda: _finish_outbox_operation(operation_id, status_result, service=service),
         stage="finish", operation_id=operation_id,
     )
 
 
-def _finish_outbox_operation(operation_id: int, status_result: CommissionStatusResult | None) -> None:
+def _finish_outbox_operation(
+    operation_id: int, status_result: CommissionStatusResult | CommissionOperationResult | None,
+    *, service: WowiportService | None = None,
+) -> None:
     if status_result is not None:
         commission = db.session.get(Commission, status_result.commission_id, with_for_update=True, populate_existing=True)
         operation = db.session.get(ErpOutboxOperation, operation_id, with_for_update=True, populate_existing=True)
@@ -719,7 +830,10 @@ def _finish_outbox_operation(operation_id: int, status_result: CommissionStatusR
             return
         if commission is None or operation.commission_id != commission.id:
             raise CommissionStatusConflict("Der zugehörige lokale Auftrag wurde nicht gefunden.")
-        _apply_commission_status(commission, operation, status_result)
+        if isinstance(status_result, CommissionOperationResult):
+            _apply_outbox_result(commission, operation, status_result, service)
+        else:
+            _apply_commission_status(commission, operation, status_result)
     else:
         operation = db.session.get(ErpOutboxOperation, operation_id)
         if operation is None:
@@ -757,7 +871,7 @@ def _finish_outbox_operation(operation_id: int, status_result: CommissionStatusR
         {
             "operation_type": operation.operation_type,
             "operation_id": operation.id,
-            **({"reconciled_status_id": status_result.reconciled_status_id} if status_result and status_result.reconciled_status_id else {}),
+            **({"reconciled_status_id": status_result.reconciled_status_id} if isinstance(status_result, CommissionStatusResult) and status_result.reconciled_status_id else {}),
         },
     )
 
@@ -767,13 +881,33 @@ def _finish_outbox_operation(operation_id: int, status_result: CommissionStatusR
 def fail_outbox_operation(
     operation_id: int,
     error: Exception,
+    result: CommissionStatusResult | CommissionOperationResult | None = None,
 ) -> None:
-    db.session.rollback()
-    operation = db.session.get(ErpOutboxOperation, operation_id)
+    _run_outbox_transaction(
+        lambda: _fail_outbox_operation(operation_id, error, result),
+        stage="fail", operation_id=operation_id,
+    )
+
+
+def _fail_outbox_operation(
+    operation_id: int,
+    error: Exception,
+    result: CommissionStatusResult | CommissionOperationResult | None,
+) -> None:
+    operation = db.session.get(ErpOutboxOperation, operation_id, with_for_update=True, populate_existing=True)
 
     if operation is None or operation.state == ErpOutboxState.SUCCEEDED.value:
         db.session.rollback()
         return
+
+    if result is not None and operation.attempt_count != result.attempt_count:
+        db.session.rollback()
+        return
+    if isinstance(result, CommissionOperationResult):
+        operation.payload = {**operation.payload, "execution_result": {
+            "commission_id": result.commission_id, "operation_type": result.operation_type,
+            "data": deepcopy(result.data),
+        }}
 
     delay_seconds = min(
         30 * (2 ** min(max(operation.attempt_count - 1, 0), 7)),
