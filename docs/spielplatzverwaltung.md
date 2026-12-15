@@ -12,6 +12,8 @@ Die Verwaltung befindet sich unter Verkehrssicherung → Spielplätze. Sie verwe
 
 Ein Platz ohne Geräte erhält weiterhin die allgemeinen Prüfpunkte. Fehlt für ein vorhandenes Gerät ein veröffentlichter Baustein der benötigten Prüfart, wird ein Erzeugungsfehler angezeigt. Das Gerät wird nicht stillschweigend ausgelassen.
 
+Eigene Prüfplanhinweise werden neutral dargestellt. Die Datenmigration `df93c6b0a251` entfernt einmalig die importierten Textblöcke „INTERVALL PRÜFEN: Bestandsangabe …“ mit dem zugehörigen Konformitätshinweis sowie „Erste Prüfung ab Startdatum; frühere Prüfdaten unbekannt …“ aus Spielplatz-Prüfplänen. Andere Notizen und normale Prüfgruppen bleiben erhalten. Die ursprünglichen und bereinigten Texte werden im Änderungsprotokoll gespeichert. Zeitpläne, Prüffristen und bestehende Prüfaufträge werden durch diese Bereinigung nicht geändert. Ein Downgrade stellt nur seit der Bereinigung unveränderte Hinweise wieder her.
+
 ## Gerätebestand und Freigabe
 
 Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
@@ -48,15 +50,15 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 
 ## Einführung
 
-Vor dem Backend-Start werden die Alembic-Migrationen bis ce48f6a0b213 eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
+Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `df93c6b0a251` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
 
 ## Fehlende GPS-Koordinaten gesammelt ermitteln
 
-Die Spielplatzübersicht bietet für Verwaltungsberechtigte „Fehlende GPS-Koordinaten ermitteln“. Die Sammelseite enthält aktive und deaktivierte Spielplätze, bei denen mindestens eine Koordinate fehlt. Vorhandene oder teilweise ausgefüllte Koordinaten werden beibehalten; unvollständige Einträge können anschließend manuell vervollständigt werden.
+Die Spielplatzübersicht bietet für Verwaltungsberechtigte „Fehlende GPS-Koordinaten ermitteln“, solange mindestens einem Spielplatz eine Koordinate fehlt. Sind bei allen Spielplätzen beide Koordinaten hinterlegt oder noch keine Spielplätze erfasst, wird die Schaltfläche ausgeblendet. Die Sammelseite enthält aktive und deaktivierte Spielplätze, bei denen mindestens eine Koordinate fehlt. Vorhandene oder teilweise ausgefüllte Koordinaten werden beibehalten; unvollständige Einträge können anschließend manuell vervollständigt werden. Die Sammelseite zeigt den Bearbeitungsstatus ohne Koordinatenwerte.
 
 Ist ein Gebäude derselben Wirtschaftseinheit zugeordnet und fehlt die eigene Adresse oder entspricht sie der Gebäudeadresse, werden vorhandene gültige Gebäudekoordinaten übernommen. Sonst wird die eigene Adresse über die vorhandene Geoapify-Konfiguration abgefragt. Ohne eigene Adresse kann die Adresse des zugeordneten Gebäudes verwendet werden. Die externe Abfrage wird nur bei aktiviertem Geocoding und hinterlegtem API-Schlüssel ausgeführt. Der konfigurierte Mindestabstand zwischen Anfragen wird auch in der Sammelverarbeitung berücksichtigt.
 
-Automatisch gespeichert werden nur gültige Koordinaten eines Gebäude- oder Ortstreffers (`building` oder `amenity`) mit einem Geoapify-Vertrauenswert von mindestens 0,9. Straßen-, Ortsmittelpunkte und unsichere Treffer bleiben zur manuellen Prüfung offen. Adress- und Gebäudepositionen sind Näherungen und bestätigen nicht die exakte Lage eines Spielplatzes. Die GPS-Position ist auf der Detailseite sichtbar und kann in den Stammdaten korrigiert werden.
+Automatisch gespeichert werden nur gültige Koordinaten eines Gebäude- oder Ortstreffers (`building` oder `amenity`) mit einem Geoapify-Vertrauenswert von mindestens 0,9. Straßen-, Ortsmittelpunkte und unsichere Treffer bleiben zur manuellen Prüfung offen. Adress- und Gebäudepositionen sind Näherungen und bestätigen nicht die exakte Lage eines Spielplatzes. Die Koordinaten werden ausschließlich in der Stammdatenbearbeitung angezeigt und können dort korrigiert werden. Die Spielplatz-Detailansicht enthält keinen GPS-Bereich.
 
 Die Seite muss während der Verarbeitung geöffnet bleiben. Es wird nacheinander gearbeitet und jedes Ergebnis einzeln gespeichert. „Anhalten“ lässt die laufende Ermittlung noch abschließen. Nach einer Unterbrechung kann die Verarbeitung fortgesetzt oder für die verbleibenden fehlenden Koordinaten erneut gestartet werden. Ein Verbindungsfehler oder eine Störung des Geocoding-Dienstes hält weitere Abrufe an; bereits gespeicherte Ergebnisse bleiben erhalten.
 

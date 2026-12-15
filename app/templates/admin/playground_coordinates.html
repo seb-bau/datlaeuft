@@ -25,12 +25,11 @@
 <div class="alert alert-warning d-none" id="coordinate-error" role="alert"></div>
 <noscript><div class="alert alert-warning">Bitte JavaScript aktivieren, um die Sammelaktion zu starten.</div></noscript>
 <div class="card"><div class="card-body table-responsive">
-  <table class="table table-sm"><thead><tr><th>Spielplatz</th><th>Adresse</th><th>GPS-Koordinaten</th><th>Ergebnis</th></tr></thead><tbody>
+  <table class="table table-sm"><thead><tr><th>Spielplatz</th><th>Adresse</th><th>Ergebnis</th></tr></thead><tbody>
     {% for item in items %}
     <tr data-coordinate-url="{{ url_for('playgrounds.fill_coordinates', playground_id=item.id) }}" data-revision="{{ item.revision }}">
       <td><a href="{{ url_for('playgrounds.detail', playground_id=item.id) }}">{{ item.name }}</a>{% if not item.active %} <span class="badge text-bg-secondary">Deaktiviert</span>{% endif %}</td>
       <td>{{ item.address or 'Keine eigene Adresse' }}</td>
-      <td data-coordinate-value>{{ item.latitude if item.latitude is not none else '–' }} / {{ item.longitude if item.longitude is not none else '–' }}</td>
       <td data-coordinate-result>Noch nicht bearbeitet</td>
     </tr>
     {% endfor %}

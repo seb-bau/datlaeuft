@@ -115,8 +115,21 @@ def save_error(error):
 @login_required
 @safety_inspection_review_required
 def index():
+    items = (
+        Playground.query.outerjoin(
+            WowiEconomicUnit,
+            WowiEconomicUnit.erp_id == Playground.economic_unit_erp_id,
+        )
+        .add_columns(WowiEconomicUnit.id_num)
+        .order_by(Playground.name)
+        .all()
+    )
     return render_template(
-        "admin/playgrounds.html", items=Playground.query.order_by(Playground.name).all()
+        "admin/playgrounds.html",
+        items=items,
+        has_missing_coordinates=any(
+            item.latitude is None or item.longitude is None for item, _ in items
+        ),
     )
 
 
