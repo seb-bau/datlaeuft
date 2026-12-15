@@ -35,6 +35,7 @@ from .playground_service import (
     generate_playground_inspections,
     published_component,
     record_playground_change,
+    scope_equipment,
     validate_equipment,
     validate_playground,
     validate_playground_plan,
@@ -515,9 +516,33 @@ def types(type_id=None):
             return redirect(url_for("playgrounds.types", type_id=item.id))
         except (ValueError, IntegrityError) as exc:
             save_error(exc)
+    playground_usage = None
+    if type_id:
+        playground_usage = []
+        on = date.today()
+        playgrounds = (
+            Playground.query.filter(
+                Playground.equipment.any(
+                    PlaygroundEquipment.equipment_type_id == type_id
+                )
+            )
+            .options(selectinload(Playground.equipment))
+            .order_by(Playground.name, Playground.id)
+            .all()
+        )
+        for playground in playgrounds:
+            equipment_count = sum(
+                equipment.equipment_type_id == type_id
+                for equipment in scope_equipment(playground, on)
+            )
+            if equipment_count:
+                playground_usage.append(
+                    {"playground": playground, "equipment_count": equipment_count}
+                )
     return render_template(
         "admin/playground_types.html",
         item=item,
+        playground_usage=playground_usage,
         items=PlaygroundEquipmentType.query.order_by(
             PlaygroundEquipmentType.name
         ).all(),
