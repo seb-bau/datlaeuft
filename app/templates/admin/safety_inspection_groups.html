@@ -201,6 +201,15 @@
             >
               Bearbeiten
             </a>
+            <form
+              method="post"
+              action="{{ url_for('safety_inspection_admin.group_delete', group_id=item.id) }}"
+              class="d-inline"
+              onsubmit="return confirm('Diese Prüfgruppe mit allen zugehörigen unbearbeiteten Prüfaufträgen endgültig löschen? Prüfdetailplan und Prüfzeitplan bleiben erhalten.');"
+            >
+              <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+              <button class="btn btn-sm btn-outline-danger" type="submit">Löschen</button>
+            </form>
           </td>
         </tr>
         {% endfor %}
