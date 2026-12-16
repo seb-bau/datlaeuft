@@ -181,7 +181,7 @@
                   'admin.commissions',
                   'Aufträge',
                   'clipboard-check',
-                  request.path.startswith('/admin/commissions')
+                  request.path.startswith('/admin/commissions') and not is_commission_review
                 ) }}
 
                 {{ sidebar_link(
@@ -211,7 +211,7 @@
                   'admin.commission_reviews',
                   'Auftragsprüfung',
                   'check2-circle',
-                  request.path.startswith('/admin/commission-reviews')
+                  request.path.startswith('/admin/commission-reviews') or is_commission_review
                 ) }}
 
               {% if current_user.is_admin %}

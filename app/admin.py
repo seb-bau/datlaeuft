@@ -9192,6 +9192,8 @@ def commission_detail(
         Commission,
         commission_id,
     )
+    list_return_url = commission_list_return_url()
+    is_commission_review = list_return_url.partition("?")[0] == url_for("admin.commission_reviews")
 
     process_infos: list[ProcessInfo] = []
     process_info_sync_error: str | None = None
@@ -9247,7 +9249,7 @@ def commission_detail(
         commission_id=item.id, active=True,
     ).order_by(CommissionAttachment.created_at.desc(), CommissionAttachment.id.desc()).all()
 
-    appointment_requests = (
+    appointment_requests = [] if is_commission_review else (
         CommissionAppointmentRequest.query
         .filter_by(
             commission_id=item.id
@@ -9331,8 +9333,9 @@ def commission_detail(
     return render_template(
         "admin/commission_detail.html",
         item=item,
-        list_return_url=commission_list_return_url(),
-        manual_appointment_text=format_manual_appointment(item),
+        list_return_url=list_return_url,
+        is_commission_review=is_commission_review,
+        manual_appointment_text=None if is_commission_review else format_manual_appointment(item),
         format_execution_datetime=format_local_datetime,
         wowiport_url=commission_wowiport_url(item),
         can_approve=can_approve_commission(item, current_user),
@@ -9349,7 +9352,7 @@ def commission_detail(
         ),
         process_infos=process_infos,
         process_info_sync_error=process_info_sync_error,
-        office_users=User.query.filter(
+        office_users=[] if is_commission_review else User.query.filter(
             User.is_active_flag.is_(True),
             or_(
                 User.is_admin.is_(True),
