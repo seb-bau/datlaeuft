@@ -1282,6 +1282,7 @@ def serialize_safety_inspection_job(
             "replacement_job_id": job.replacement_job_id,
             "replaces_job_ids": [previous.id for previous in job.replaced_jobs],
             "inspection_kind": (job.scope_data or {}).get("inspection_kind"),
+            "inspection_kind_label": (job.scope_data or {}).get("inspection_kind_label"),
             "equipment": (job.scope_data or {}).get("equipment", []),
             "supplements": [{"id": child.id, "status": child.status, "due_to": child.due_to.isoformat()} for child in supplements],
             "has_pending_supplements": any(child.status not in {"completed", "completed_with_defects", "canceled"} for child in supplements),
@@ -1305,6 +1306,10 @@ def serialize_safety_inspection_result(
         ),
     )
 
+    block = None
+    if result.equipment_id is not None and result.job.playground_id is not None:
+        block = (result.job.scope_data or {}).get("block_sections", {}).get(result.section_key)
+
     return {
         "id": result.id,
         "public_id": result.public_id,
@@ -1313,6 +1318,7 @@ def serialize_safety_inspection_result(
         "catalog_position": result.item_catalog_position,
         "section_key": result.section_key,
         "section_title": result.section_title,
+        **({"playground_block": block} if block else {}),
         "description": result.item_description,
         "help_text": result.item_help_text,
         "required": result.required,

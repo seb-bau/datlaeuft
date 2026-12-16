@@ -7,6 +7,7 @@ from .audit import audit
 from .extensions import db
 from .models import (
     PlaygroundEquipmentProfile,
+    PlaygroundInspectionBlock,
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionResult,
@@ -21,6 +22,7 @@ RESULT_DELETE_REASON = "Ein Prüfauftrag enthält noch Prüfpunkte aus dieser Vo
 GROUP_DELETE_REASON = "Bitte zuerst der Prüfgruppe einen anderen Prüfdetailplan zuordnen."
 PLAYGROUND_DELETE_REASON = "Bitte zuerst im Spielplatz-Prüfplan einen anderen Prüfbaustein auswählen."
 PROFILE_DELETE_REASON = "Bitte zuerst die Zuordnung zum Gerätetyp entfernen."
+BLOCK_DELETE_REASON = "Bitte zuerst die Zuordnung unter „Spielplätze → Gemeinsame Vorlagen“ entfernen."
 
 
 def _delete_checks(template_id):
@@ -43,12 +45,17 @@ def _delete_checks(template_id):
         PlaygroundEquipmentProfile.query.with_entities(PlaygroundEquipmentProfile.id)
         .filter_by(template_id=template_id)
     )
+    blocks = (
+        PlaygroundInspectionBlock.query.with_entities(PlaygroundInspectionBlock.id)
+        .filter_by(template_id=template_id)
+    )
     return (
         (jobs, JOB_DELETE_REASON),
         (results, RESULT_DELETE_REASON),
         (groups.filter(SafetyInspectionGroup.playground_id.is_(None)), GROUP_DELETE_REASON),
         (groups.filter(SafetyInspectionGroup.playground_id.is_not(None)), PLAYGROUND_DELETE_REASON),
         (profiles, PROFILE_DELETE_REASON),
+        (blocks, BLOCK_DELETE_REASON),
     )
 
 

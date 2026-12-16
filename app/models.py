@@ -5466,6 +5466,39 @@ class PlaygroundEquipmentProfile(db.Model):
     template: Mapped["SafetyInspectionTemplate"] = relationship()
 
 
+class PlaygroundInspectionLabel(db.Model):
+    __tablename__ = "playground_inspection_label"
+
+    inspection_kind: Mapped[str] = mapped_column(db.String(30), primary_key=True)
+    label: Mapped[str] = mapped_column(db.String(100), nullable=False)
+
+
+playground_block_type = db.Table(
+    "playground_block_type",
+    db.Column("block_id", db.ForeignKey("playground_inspection_block.id"), primary_key=True),
+    db.Column("equipment_type_id", db.ForeignKey("playground_equipment_type.id"), primary_key=True),
+)
+
+
+class PlaygroundInspectionBlock(db.Model):
+    __tablename__ = "playground_inspection_block"
+    __table_args__ = (
+        UniqueConstraint("inspection_kind", "template_id", name="uq_playground_block_template"),
+        db.CheckConstraint("placement IN ('before', 'after')", name="ck_playground_block_placement"),
+        db.CheckConstraint("position_index > 0", name="ck_playground_block_position"),
+    )
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    inspection_kind: Mapped[str] = mapped_column(db.String(30), nullable=False)
+    template_id: Mapped[int] = mapped_column(db.ForeignKey("safety_inspection_template.id"), nullable=False, index=True)
+    placement: Mapped[str] = mapped_column(db.String(10), nullable=False)
+    position_index: Mapped[int] = mapped_column(nullable=False)
+    all_types: Mapped[bool] = mapped_column(default=False, server_default=false(), nullable=False)
+    revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
+    template: Mapped["SafetyInspectionTemplate"] = relationship()
+    equipment_types: Mapped[list["PlaygroundEquipmentType"]] = relationship(secondary=playground_block_type)
+
+
 class PlaygroundEquipment(db.Model):
     __tablename__ = "playground_equipment"
     __table_args__ = (UniqueConstraint("playground_id", "identifier", name="uq_playground_equipment_identifier"),)

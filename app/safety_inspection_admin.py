@@ -32,6 +32,7 @@ from .extensions import db
 from .inspection_category_icons import category_icon_response, update_category_icon
 from .models import (
     PlaygroundEquipmentProfile,
+    PlaygroundInspectionBlock,
     CraftActivity,
     SafetyInspectionDefect,
     SafetyInspectionDefectStatus,
@@ -697,7 +698,11 @@ def template_edit(template_id: int) -> Any:
             requested_usage = request.form.get("usage", template.usage)
             if requested_usage not in {"plan", "component"}:
                 raise ValueError("Die Verwendung ist ungültig.")
-            if requested_usage != template.usage and (template.used_for_jobs or template.groups or PlaygroundEquipmentProfile.query.filter_by(template_id=template.id).first()):
+            if requested_usage != template.usage and (
+                template.used_for_jobs or template.groups
+                or PlaygroundEquipmentProfile.query.filter_by(template_id=template.id).first()
+                or PlaygroundInspectionBlock.query.filter_by(template_id=template.id).first()
+            ):
                 raise ValueError("Die Verwendung eines zugeordneten Detailplans kann nicht geändert werden.")
             template.usage = requested_usage
             template.active = (

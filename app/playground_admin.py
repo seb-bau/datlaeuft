@@ -20,6 +20,8 @@ from .models import (
     PlaygroundEquipment,
     PlaygroundEquipmentProfile,
     PlaygroundEquipmentType,
+    PlaygroundInspectionBlock,
+    PlaygroundInspectionLabel,
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionSchedule,
@@ -33,6 +35,7 @@ from .playground_service import (
     EQUIPMENT_STATES,
     INSPECTION_KINDS,
     generate_playground_inspections,
+    inspection_labels,
     published_component,
     record_playground_change,
     scope_equipment,
@@ -212,7 +215,7 @@ def assign():
     ).order_by(Playground.name, Playground.id).all()
     return render_template(
         "admin/playground_assignment.html", playgrounds=playgrounds,
-        users=available_playground_inspectors(), kinds=INSPECTION_KINDS,
+        users=available_playground_inspectors(), kinds=inspection_labels(),
         selected_ids=set(request.form.getlist("playground_ids")), error=error,
     ), status
 
@@ -375,7 +378,7 @@ def detail(playground_id):
         jobs=jobs,
         history=history,
         orders=orders,
-        kinds=INSPECTION_KINDS,
+        kinds=inspection_labels(),
         states=EQUIPMENT_STATES,
         job_states={
             "planned": "Geplant",
@@ -475,6 +478,107 @@ def equipment_edit(playground_id, equipment_id=None):
     )
 
 
+@playgrounds_bp.post("/blocks/labels")
+@login_required
+@safety_inspection_manage_required
+def save_inspection_labels():
+    try:
+        labels = {key: text_field(key, 100, required=True) for key in INSPECTION_KINDS}
+        if len({value.casefold() for value in labels.values()}) != len(labels):
+            raise ValueError("Bitte jede Prüfart eindeutig benennen.")
+        for key, label in labels.items():
+            db.session.merge(PlaygroundInspectionLabel(inspection_kind=key, label=label))
+        audit("playground.inspection_labels_saved", "playground_inspection_label", metadata=labels)
+        db.session.commit()
+        flash("Bezeichnungen der Prüfarten gespeichert.", "success")
+    except (ValueError, IntegrityError) as exc:
+        save_error(exc)
+    return redirect(url_for("playgrounds.blocks"))
+
+
+def save_block(item):
+    kind = request.form.get("inspection_kind")
+    placement = request.form.get("placement")
+    target = request.form.get("target")
+    if kind not in INSPECTION_KINDS or placement not in {"before", "after"}:
+        raise ValueError("Bitte eine gültige Prüfart und Position auswählen.")
+    if target not in {"all", "selected"}:
+        raise ValueError("Bitte den Geltungsbereich der Vorlage auswählen.")
+    position = integer_field("position_index", True)
+    template = db.session.get(SafetyInspectionTemplate, integer_field("template_id", True), with_for_update=True)
+    published_component(template)
+    types = []
+    if target == "selected":
+        values = request.form.getlist("equipment_types")
+        if not values or any(not value.isdecimal() or len(value) > 10 or int(value) > 2**31 - 1 for value in values):
+            raise ValueError("Bitte mindestens einen gültigen Gerätetyp auswählen.")
+        type_ids = {int(value) for value in values}
+        types = PlaygroundEquipmentType.query.filter(PlaygroundEquipmentType.id.in_(type_ids)).all()
+        if len(types) != len(type_ids):
+            raise ValueError("Ein Gerätetyp ist nicht mehr verfügbar.")
+    if item.id is not None:
+        item.revision += 1
+    item.inspection_kind = kind
+    item.template = template
+    item.position_index = position
+    item.placement = placement
+    item.all_types = target == "all"
+    item.equipment_types = types
+    db.session.add(item)
+    db.session.flush()
+    audit("playground.block_saved", "playground_inspection_block", item.id, {
+        "inspection_kind": kind, "template_id": template.id, "position_index": position,
+        "placement": placement, "all_types": item.all_types, "type_ids": sorted(entry.id for entry in types),
+    })
+
+
+@playgrounds_bp.route("/blocks", methods=["GET", "POST"])
+@playgrounds_bp.route("/blocks/<int:block_id>", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def blocks(block_id=None):
+    item = PlaygroundInspectionBlock(placement="before", position_index=1)
+    if block_id is not None:
+        item = db.session.get(PlaygroundInspectionBlock, block_id, with_for_update=request.method == "POST")
+        if item is None:
+            abort(404)
+    if request.method == "POST":
+        try:
+            check_revision(item)
+            if request.form.get("action") == "remove" and item.id is not None:
+                audit("playground.block_removed", "playground_inspection_block", item.id, {
+                    "inspection_kind": item.inspection_kind, "template_id": item.template_id,
+                })
+                db.session.delete(item)
+            else:
+                save_block(item)
+            db.session.commit()
+            flash("Zuordnung der Vorlage aktualisiert.", "success")
+            return redirect(url_for("playgrounds.blocks"))
+        except (ValueError, IntegrityError) as exc:
+            save_error(exc)
+    selected = (
+        request.form.getlist("equipment_types") if request.method == "POST"
+        else [str(entry.id) for entry in item.equipment_types]
+    )
+    return render_template(
+        "admin/playground_blocks.html", item=item, kinds=inspection_labels(), selected=selected,
+        default_labels=INSPECTION_KINDS,
+        items=PlaygroundInspectionBlock.query.options(
+            selectinload(PlaygroundInspectionBlock.equipment_types),
+            selectinload(PlaygroundInspectionBlock.template),
+        ).order_by(
+            PlaygroundInspectionBlock.inspection_kind,
+            PlaygroundInspectionBlock.placement.desc(),
+            PlaygroundInspectionBlock.position_index, PlaygroundInspectionBlock.id,
+        ).all(),
+        components=SafetyInspectionTemplate.query.filter_by(usage="component", active=True)
+        .filter(SafetyInspectionTemplate.versions.any(status="published"))
+        .order_by(SafetyInspectionTemplate.name).all(),
+        types=PlaygroundEquipmentType.query.order_by(PlaygroundEquipmentType.name).all(),
+    )
+
+
 @playgrounds_bp.route("/types", methods=["GET", "POST"])
 @playgrounds_bp.route("/types/<int:type_id>", methods=["GET", "POST"])
 @login_required
@@ -559,7 +663,7 @@ def types(type_id=None):
         items=PlaygroundEquipmentType.query.order_by(
             PlaygroundEquipmentType.name
         ).all(),
-        kinds=INSPECTION_KINDS,
+        kinds=inspection_labels(),
         components=SafetyInspectionTemplate.query.filter_by(
             usage="component", active=True
         )
@@ -586,7 +690,7 @@ def plan_edit(playground_id, plan_id=None):
             active=True,
         )
     )
-    if item.playground_id is not None and item.playground_id != playground.id:
+    if plan_id is not None and item.playground_id != playground.id:
         abort(404)
     if request.method == "POST":
         try:
@@ -654,7 +758,7 @@ def plan_edit(playground_id, plan_id=None):
         "admin/playground_plan_form.html",
         item=item,
         playground=playground,
-        kinds=INSPECTION_KINDS,
+        kinds=inspection_labels(),
         components=SafetyInspectionTemplate.query.filter_by(
             usage="component", active=True
         )
