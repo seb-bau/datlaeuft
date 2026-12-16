@@ -456,13 +456,37 @@ class PlaygroundTests(unittest.TestCase):
                         rf'<option value="{self.manager.id}"\s+selected',
                     )
 
+    def test_general_component_identifies_the_playground_plan_as_the_blocker(self):
+        manager = self.web()
+        path = f"/admin/safety-inspections/templates/{self.base.id}"
+        self.assertIn("im Spielplatz-Prüfplan", manager.get(path).text)
+        self.assertEqual(manager.post(path + "/delete").status_code, 302)
+        self.assertIsNotNone(db.session.get(type(self.base), self.base.id))
+
     def test_template_component_is_protected_when_assigned_to_device_type(self):
-        response = self.web().post(
-            f"/admin/safety-inspections/templates/{self.device.id}/delete",
-            follow_redirects=True,
-        )
+        manager = self.web()
+        path = f"/admin/safety-inspections/templates/{self.device.id}"
+        self.assertIn("Gerätetyp", manager.get(path).text)
+        response = manager.post(path + "/delete", follow_redirects=True)
         self.assertEqual(response.status_code, 200)
         self.assertIsNotNone(db.session.get(type(self.device), self.device.id))
+
+    def test_device_component_is_protected_by_job_results_after_profile_removal(self):
+        equipment = self.equipment("A")
+        job = self.generate()
+        PlaygroundEquipmentProfile.query.filter_by(template_id=self.device.id).delete()
+        self.device.used_for_jobs = False
+        db.session.commit()
+        self.assertNotEqual(job.template_version.template_id, self.device.id)
+        device_id = self.device.id
+        path = f"/admin/safety-inspections/templates/{device_id}"
+        manager = self.web()
+        self.assertIn("Prüfauftrag enthält noch Prüfpunkte", manager.get(path).text)
+        self.assertNotIn(path + "/delete", manager.get("/admin/safety-inspections/templates").text)
+        self.assertEqual(manager.post(path + "/delete").status_code, 302)
+        self.assertIsNotNone(db.session.get(type(self.device), device_id))
+        result = SafetyInspectionResult.query.filter_by(equipment_id=equipment.id).one()
+        self.assertEqual(result.template_item.template_version.template_id, device_id)
 
     def test_old_mobile_clients_keep_their_existing_list_compatible(self):
         self.generate()

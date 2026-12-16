@@ -110,7 +110,7 @@
             {{ "Ja" if item.active else "Nein" }}
           </td>
 
-                    <td class="text-end">
+          <td class="text-end">
             {% if draft_version %}
             <a
               class="btn btn-sm btn-primary"
@@ -140,10 +140,12 @@
             <button
               class="btn btn-sm btn-outline-danger"
               type="button"
+              aria-describedby="deleteReason-{{ item.id }}"
               disabled
             >
               Löschen
             </button>
+            <div class="small text-muted mt-1" id="deleteReason-{{ item.id }}">{{ delete_reason }}</div>
             {% else %}
             <form
               method="post"

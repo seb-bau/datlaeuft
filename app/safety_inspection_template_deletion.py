@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from sqlalchemy import case
 from sqlalchemy.orm.attributes import set_committed_value
 
 from .audit import audit
@@ -8,64 +9,65 @@ from .models import (
     PlaygroundEquipmentProfile,
     SafetyInspectionGroup,
     SafetyInspectionJob,
+    SafetyInspectionResult,
     SafetyInspectionTemplate,
     SafetyInspectionTemplateItem,
     SafetyInspectionTemplateVersion,
 )
 
 
-JOB_DELETE_REASON = (
-    "Mit diesem Prüfdetailplan wurden bereits Prüfaufträge angelegt. "
-    "Eine Löschung ist nicht möglich."
-)
-GROUP_DELETE_REASON = (
-    "Dieser Prüfdetailplan ist noch einer Prüfgruppe zugeordnet. "
-    "Bitte der Prüfgruppe zuerst einen anderen Prüfdetailplan zuordnen."
-)
+JOB_DELETE_REASON = "Wird noch in mindestens einem Prüfauftrag verwendet."
+RESULT_DELETE_REASON = "Ein Prüfauftrag enthält noch Prüfpunkte aus dieser Vorlage."
+GROUP_DELETE_REASON = "Bitte zuerst der Prüfgruppe einen anderen Prüfdetailplan zuordnen."
+PLAYGROUND_DELETE_REASON = "Bitte zuerst im Spielplatz-Prüfplan einen anderen Prüfbaustein auswählen."
+PROFILE_DELETE_REASON = "Bitte zuerst die Zuordnung zum Gerätetyp entfernen."
+
+
+def _delete_checks(template_id):
+    jobs = (
+        SafetyInspectionJob.query.with_entities(SafetyInspectionJob.id)
+        .join(SafetyInspectionJob.template_version)
+        .filter(SafetyInspectionTemplateVersion.template_id == template_id)
+    )
+    results = (
+        SafetyInspectionResult.query.with_entities(SafetyInspectionResult.id)
+        .join(SafetyInspectionResult.template_item)
+        .join(SafetyInspectionTemplateItem.template_version)
+        .filter(SafetyInspectionTemplateVersion.template_id == template_id)
+    )
+    groups = (
+        SafetyInspectionGroup.query.with_entities(SafetyInspectionGroup.id)
+        .filter_by(template_id=template_id)
+    )
+    profiles = (
+        PlaygroundEquipmentProfile.query.with_entities(PlaygroundEquipmentProfile.id)
+        .filter_by(template_id=template_id)
+    )
+    return (
+        (jobs, JOB_DELETE_REASON),
+        (results, RESULT_DELETE_REASON),
+        (groups.filter(SafetyInspectionGroup.playground_id.is_(None)), GROUP_DELETE_REASON),
+        (groups.filter(SafetyInspectionGroup.playground_id.is_not(None)), PLAYGROUND_DELETE_REASON),
+        (profiles, PROFILE_DELETE_REASON),
+    )
 
 
 def get_safety_inspection_template_delete_reasons(templates):
     template_ids = [template.id for template in templates]
-    used_template_ids = set()
-    assigned_template_ids = set()
-
+    reason = case(*[
+        (query.exists(), message)
+        for query, message in _delete_checks(SafetyInspectionTemplate.id)
+    ])
+    reasons = dict.fromkeys(template_ids, "Der Prüfdetailplan ist nicht mehr verfügbar. Bitte die Seite neu laden.")
     for offset in range(0, len(template_ids), 500):
-        selected_ids = template_ids[offset:offset + 500]
-        used_rows = (
-            SafetyInspectionTemplateVersion.query
-            .with_entities(SafetyInspectionTemplateVersion.template_id)
-            .join(
-                SafetyInspectionJob,
-                SafetyInspectionJob.template_version_id
-                == SafetyInspectionTemplateVersion.id,
-            )
-            .filter(
-                SafetyInspectionTemplateVersion.template_id.in_(selected_ids)
-            )
-            .distinct()
+        rows = (
+            SafetyInspectionTemplate.query
+            .with_entities(SafetyInspectionTemplate.id, reason)
+            .filter(SafetyInspectionTemplate.id.in_(template_ids[offset:offset + 500]))
             .all()
         )
-        assigned_rows = (
-            SafetyInspectionGroup.query
-            .with_entities(SafetyInspectionGroup.template_id)
-            .filter(SafetyInspectionGroup.template_id.in_(selected_ids))
-            .distinct()
-            .all()
-        )
-        used_template_ids.update(row.template_id for row in used_rows)
-        assigned_template_ids.update(row.template_id for row in assigned_rows)
-        assigned_template_ids.update(row.template_id for row in PlaygroundEquipmentProfile.query.with_entities(PlaygroundEquipmentProfile.template_id).filter(PlaygroundEquipmentProfile.template_id.in_(selected_ids)).all())
-
-    return {
-        template.id: (
-            JOB_DELETE_REASON
-            if template.used_for_jobs or template.id in used_template_ids
-            else GROUP_DELETE_REASON
-            if template.id in assigned_template_ids
-            else None
-        )
-        for template in templates
-    }
+        reasons.update(rows)
+    return reasons
 
 
 def delete_safety_inspection_template(template_id, user):
@@ -78,9 +80,6 @@ def delete_safety_inspection_template(template_id, user):
     if template is None:
         raise LookupError(template_id)
 
-    if template.used_for_jobs:
-        raise ValueError(JOB_DELETE_REASON)
-
     versions = (
         SafetyInspectionTemplateVersion.query
         .filter_by(template_id=template.id)
@@ -89,33 +88,6 @@ def delete_safety_inspection_template(template_id, user):
         .populate_existing()
         .all()
     )
-    existing_job = (
-        SafetyInspectionJob.query
-        .with_entities(SafetyInspectionJob.id)
-        .join(
-            SafetyInspectionTemplateVersion,
-            SafetyInspectionJob.template_version_id
-            == SafetyInspectionTemplateVersion.id,
-        )
-        .filter(SafetyInspectionTemplateVersion.template_id == template.id)
-        .with_for_update(of=SafetyInspectionJob)
-        .first()
-    )
-    if existing_job is not None:
-        raise ValueError(JOB_DELETE_REASON)
-
-    existing_group = (
-        SafetyInspectionGroup.query
-        .with_entities(SafetyInspectionGroup.id)
-        .filter_by(template_id=template.id)
-        .with_for_update()
-        .first()
-    )
-    if PlaygroundEquipmentProfile.query.filter_by(template_id=template.id).first() is not None:
-        raise ValueError(GROUP_DELETE_REASON)
-    if existing_group is not None:
-        raise ValueError(GROUP_DELETE_REASON)
-
     items = (
         SafetyInspectionTemplateItem.query
         .join(
@@ -129,6 +101,10 @@ def delete_safety_inspection_template(template_id, user):
         .populate_existing()
         .all()
     )
+    for query, reason in _delete_checks(template.id):
+        if query.with_for_update().first() is not None:
+            raise ValueError(reason)
+
     items_by_version = {version.id: [] for version in versions}
 
     for item in items:

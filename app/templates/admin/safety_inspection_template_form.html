@@ -76,7 +76,10 @@
     </form>
     {% endif %}
     {% if delete_reason %}
-    <button class="btn btn-outline-danger" type="button" disabled>Löschen</button>
+    <button class="btn btn-outline-danger" type="button" aria-describedby="deleteReason-{{ item.id }}" disabled>
+      Löschen
+    </button>
+    <div class="w-100 small text-muted" id="deleteReason-{{ item.id }}">{{ delete_reason }}</div>
     {% else %}
     <form
       method="post"
