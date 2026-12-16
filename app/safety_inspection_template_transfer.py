@@ -54,6 +54,18 @@ def _boolean(value, default, label):
     raise TemplateTransferError(f"{label}: Bitte Ja oder Nein verwenden.")
 
 
+def _not_present_settings(value, *, inherit=False):
+    field = value.get("allow_not_present")
+    mode = str(field).strip().casefold()
+    if inherit and mode == "planvorgabe":
+        field = None
+    if mode == "ohne begründung":
+        return {"allow_not_present": True, "require_not_present_note": False}
+    allowed = _boolean(field, None, "Nicht vorhanden zulassen")
+    require_note = _boolean(value.get("require_not_present_note"), True, "Begründung erforderlich")
+    return {"allow_not_present": allowed, "require_not_present_note": allowed is not True or require_note}
+
+
 def normalize_template_rows(payload):
     if not isinstance(payload, list) or len(payload) > MAX_ROWS:
         raise TemplateTransferError(f"Ein Plan darf höchstens {MAX_ROWS} Zeilen enthalten.")
@@ -80,10 +92,12 @@ def normalize_template_rows(payload):
                                       "Katalogposition") if row_type == "check" else "",
         }
         for key, label, default in FLAG_FIELDS:
-            field = value.get(key)
-            if key == "allow_not_present" and str(field).strip().casefold() == "planvorgabe":
-                field = None
-            row[key] = _boolean(field, default, label) if row_type == "check" else False
+            if key == "allow_not_present":
+                row.update(_not_present_settings(
+                    value if row_type == "check" else {"allow_not_present": False}, inherit=True,
+                ))
+            else:
+                row[key] = _boolean(value.get(key), default, label) if row_type == "check" else False
         rows.append(row)
     if len(json.dumps(rows, ensure_ascii=False).encode("utf-8")) > 1024 * 1024:
         raise TemplateTransferError("Der Planinhalt ist zu umfangreich; maximal 1 MB ist möglich.")
@@ -97,6 +111,7 @@ def template_item_rows(version):
             "title": item.title, "description": item.description or "",
             "help_text": item.help_text or "",
             "catalog_position": item.catalog_position or "",
+            "require_not_present_note": item.require_not_present_note,
             **{key: getattr(item, key) for key, _, _ in FLAG_FIELDS},
         }
         for item in sorted(version.items, key=lambda item: item.position_index)
@@ -115,7 +130,7 @@ def normalize_plan_data(value):
         "legal_reference": _text(value.get("legal_reference"), 10000, "Rechtsgrundlage"),
         "change_note": _text(value.get("change_note"), 10000, "Änderungshinweis"),
         "active": _boolean(value.get("active"), True, "Aktiv"),
-        "allow_not_present": _boolean(value.get("allow_not_present"), None, "Nicht vorhanden zulassen"),
+        **_not_present_settings(value),
     }
 
 
@@ -140,13 +155,19 @@ def _flag_text(value):
     return "Ja" if value else "Nein"
 
 
+def _export_flag(row, key):
+    if key == "allow_not_present" and row[key] and not row["require_not_present_note"]:
+        return "Ohne Begründung"
+    return _flag_text(row[key])
+
+
 def export_template_file(file_format, plan, payload):
     plan = normalize_plan_data(plan)
     rows = normalize_template_rows(payload)
     table = [list(COLUMNS), [
         "Plan", plan["name"], plan["description"], plan["change_note"],
         plan["legal_reference"], _flag_text(plan["active"]),
-        *(_flag_text(plan[key]) if plan.get(key) is not None else "" for key, _, _ in FLAG_FIELDS),
+        *(_export_flag(plan, key) if plan.get(key) is not None else "" for key, _, _ in FLAG_FIELDS),
         "",
     ]]
     for row in rows:
@@ -154,7 +175,7 @@ def export_template_file(file_format, plan, payload):
             "Überschrift" if row["row_type"] == "heading" else "Prüfpunkt",
             row["title"], row["description"], row["help_text"], "", "",
             *(
-                _flag_text(row[key]) if row["row_type"] == "check" else ""
+                _export_flag(row, key) if row["row_type"] == "check" else ""
                 for key, _, _ in FLAG_FIELDS
             ),
             row["catalog_position"],

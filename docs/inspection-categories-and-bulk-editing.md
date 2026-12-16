@@ -1,6 +1,6 @@
 # Prüfkategorien und Massenänderungen
 
-Vor dem Start des aktualisierten Backends mit `flask db upgrade` die Migrationen bis einschließlich `ce82b58fe943` einspielen. Bestehende Pläne erlauben zunächst „Nicht vorhanden“. Ihre Prüfpunkte folgen der Planvorgabe. Bereits ausdrücklich gesperrte Punkte bleiben gesperrt. Die Migration `ab47c3d95e22` ergänzt die objektbezogenen Zeitzuschläge. Bestehende Prüfaufträge und Zeitbuchungen bleiben unverändert.
+Vor dem Start des aktualisierten Backends mit `flask db upgrade` die Migrationen bis einschließlich `4f2c8a93de71` einspielen. Bei allen bisherigen Detailplänen und Prüfbausteinen bleibt die Begründung für „Nicht vorhanden“ Pflicht, sofern die Bewertung zugelassen ist. Bestehende Sperren, Ausnahmen und Prüfaufträge bleiben erhalten. Die Migration `ab47c3d95e22` ergänzt die objektbezogenen Zeitzuschläge. Bestehende Zeitbuchungen bleiben unverändert.
 
 Die Migration `3b7e9f1a5c62` erhält bestehende Kategorien. Sie verwenden zunächst das Platzhaltersymbol.
 
@@ -10,21 +10,24 @@ Die authentifizierte API liefert `GET /api/safety-inspections/categories` sowie 
 
 Unter **Prüfdetailpläne → Massenänderung** lassen sich Kategorie, Zeitabfrage in älteren App-Versionen, Zeitpauschale und die Vorgabe für „Nicht vorhanden“ für mehrere Detailpläne und Prüfbausteine ändern. „Alle sichtbaren Zeilen auswählen“ berücksichtigt die Suche nach Name oder Kategorie. Bereits ausgewählte ausgeblendete Zeilen bleiben ausgewählt und zählen zur Gesamtzahl.
 
-## „Nicht vorhanden“ zulassen oder sperren
+## „Nicht vorhanden“ mit oder ohne Begründung
 
-Unter **Verkehrssicherung → Prüfdetailpläne** den Plan öffnen und die Planvorgabe wählen. Bei einer veröffentlichten Version genügt „Vorgabe speichern“. Beim Bearbeiten eines Entwurfs wird die Planvorgabe bereits mit „Entwurf speichern“ für alle Versionen wirksam. Die Massenänderung setzt dieselbe Vorgabe für alle ausgewählten Pläne.
+Unter **Verkehrssicherung → Prüfdetailpläne** den Detailplan oder Prüfbaustein öffnen. Unter **Planvorgabe für „Nicht vorhanden“** stehen **Zulassen mit Begründung**, **Zulassen ohne Begründung** und **Sperren** zur Auswahl. Die erste Option ist bei neuen Plänen voreingestellt. Bei einer veröffentlichten Version genügt **Vorgabe speichern**. Beim Bearbeiten eines Entwurfs wird die Planvorgabe bereits mit **Entwurf speichern** für alle Versionen wirksam. Die Massenänderung setzt dieselbe Vorgabe für alle ausgewählten Pläne.
 
-Für eine Ausnahme im Entwurf beim Prüfpunkt unter **Vorgaben** eine der drei Möglichkeiten wählen und die Version veröffentlichen.
+Für eine Ausnahme im Entwurf beim Prüfpunkt unter **Vorgaben** die gewünschte Regel wählen und die Version veröffentlichen.
 
-| Auswahl | Wirkung |
+| Auswahl am Prüfpunkt | Wirkung |
 | --- | --- |
 | Planvorgabe | Der Punkt folgt auch späteren Änderungen der Planvorgabe. |
-| Immer zulassen | „Nicht vorhanden“ bleibt bei diesem Punkt auch bei gesperrtem Plan möglich. |
-| Immer sperren | „Nicht vorhanden“ bleibt bei diesem Punkt auch bei erlaubtem Plan gesperrt. |
+| Zulassen mit Begründung | Der Prüfer muss eine Begründung angeben. |
+| Zulassen ohne Begründung | Der Prüfer kann die Bewertung ohne Text abgeben. |
+| Sperren | Die Bewertung steht für diesen Punkt nicht zur Auswahl. |
 
-Beim Erstellen eines Prüfauftrags wird die gültige Regel je Prüfpunkt übernommen. Für Spielplätze gilt die Vorgabe des jeweiligen Prüfbausteins. Bereits angelegte Prüfaufträge behalten ihre Regeln, auch wenn sie noch offen oder offline in Bearbeitung sind. In WattNu lässt sich eine gesperrte Bewertung auch über „Weitere Optionen“ nicht auswählen. Bei einer erlaubten Bewertung ist die Begründung weiterhin Pflicht. Eine eingestellte Fotopflicht bleibt während der Sperre gespeichert.
+Beim Erstellen eines Prüfauftrags wird die gültige Regel je Prüfpunkt übernommen. Für Spielplätze gilt die Vorgabe des jeweiligen Prüfbausteins. Bereits angelegte Prüfaufträge behalten ihre Regeln, auch wenn sie noch offen oder offline in Bearbeitung sind. Eine Fotopflicht gilt unabhängig von der Begründungspflicht und bleibt während einer Sperre gespeichert. Bei Mängeln ist weiterhin eine Beschreibung erforderlich.
 
-In CSV- und XLSX-Dateien enthält die Spalte „Nicht vorhanden zulassen“ in der Planzeile „Ja“ oder „Nein“. Bei Prüfpunkten stehen „Ja“ und „Nein“ für ausdrückliche Ausnahmen. „Planvorgabe“ oder eine leere Zelle übernimmt die Regel des Plans. Beim Import wird die Planzeile nur mit „Planangaben aus der Datei übernehmen“ übernommen. Fehlt die Vorgabe in der Planzeile, bleibt die bestehende Auswahl erhalten.
+Die API liefert je Ergebnis `allow_not_present` und `require_not_present_note`. Fehlt das zweite Feld, verlangt WattNu weiterhin eine Begründung. Ältere App-Versionen fragen auch bei optionaler Begründung nach einem Text.
+
+In CSV- und XLSX-Dateien bedeutet „Ja“ in der Spalte „Nicht vorhanden zulassen“ weiterhin „Zulassen mit Begründung“. „Ohne Begründung“ erlaubt die Bewertung ohne Text. „Nein“ sperrt sie. Bei Prüfpunkten übernimmt „Planvorgabe“ oder eine leere Zelle die Regel des Plans. Beim Import wird die Planzeile nur mit „Planangaben aus der Datei übernehmen“ übernommen. Fehlt die Vorgabe in der Planzeile, bleibt die bestehende Auswahl erhalten.
 
 ## Zeitpauschalen ändern
 

@@ -1,0 +1,134 @@
+{% extends "base.html" %}
+{% block title %}Gemeinsame Vorlagen für Spielgeräte{% endblock %}
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+  <h1 class="h3 mb-0">Gemeinsame Vorlagen für Spielgeräte</h1>
+  <a class="btn btn-outline-secondary" href="{{ url_for('playgrounds.index') }}">Zu den Spielplätzen</a>
+</div>
+<p>Der Platzbaustein gilt einmal für den gesamten Spielplatz. Gemeinsame Vorlagen ergänzen jedes passende Gerät. Die <a href="{{ url_for('playgrounds.types') }}">Gerätebausteine</a> bleiben erforderlich.</p>
+<div class="card mb-3">
+  <div class="card-body">
+    <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+      <h2 class="h5 mb-0">Zuordnungen</h2>
+      {% if item.id %}<a class="btn btn-outline-primary" href="{{ url_for('playgrounds.blocks') }}#assignment">Neue Zuordnung</a>{% endif %}
+    </div>
+    {% if items %}
+    <div class="list-group list-group-flush">
+      {% for entry in items %}
+      <div class="list-group-item px-0{% if entry.id == item.id %} fw-semibold{% endif %}">
+        <div class="row g-2 align-items-center">
+          <div class="col-lg-5 text-break">
+            <div class="fw-semibold">
+              {{ entry.template.name }}
+              {% if not entry.template.active %}<span class="badge text-bg-warning">Deaktiviert</span>{% endif %}
+            </div>
+            <div class="small text-muted">
+              {{ kinds[entry.inspection_kind] }} · {{ 'Anfang' if entry.placement == 'before' else 'Ende' }} · Position {{ entry.position_index }}
+            </div>
+          </div>
+          <div class="col-lg-5 text-break">
+            {{ 'Alle Gerätetypen' if entry.all_types else entry.equipment_types|map(attribute='name')|sort|join(', ') }}
+          </div>
+          <div class="col-lg-2 text-lg-end">
+            {% if entry.id == item.id %}
+            <a href="#assignment" aria-current="true">In Bearbeitung</a>
+            {% else %}
+            <a href="{{ url_for('playgrounds.blocks', block_id=entry.id) }}#assignment">Bearbeiten</a>
+            {% endif %}
+          </div>
+        </div>
+      </div>
+      {% endfor %}
+    </div>
+    {% else %}
+    <p class="text-muted mb-0">Es wurden noch keine gemeinsamen Vorlagen zugeordnet.</p>
+    {% endif %}
+  </div>
+</div>
+<div class="card mb-3" id="assignment">
+  <div class="card-body">
+    <h2 class="h5">{{ 'Zuordnung bearbeiten' if item.id else 'Neue Zuordnung' }}</h2>
+    <p>Die Prüfpunkte pflegst du zentral in der <a href="{{ url_for('safety_inspection_admin.templates') }}">Detailplanverwaltung</a>. Neue Prüfaufträge verwenden die zuletzt veröffentlichte Version.</p>
+    <form method="post">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      {% if item.id %}<input type="hidden" name="revision" value="{{ item.revision }}">{% endif %}
+      <div class="row g-3">
+        <div class="col-md-6">
+          <label class="form-label" for="template_id">Veröffentlichter Prüfbaustein</label>
+          <select class="form-select" name="template_id" id="template_id" required>
+            <option value="">Bitte auswählen</option>
+            {% for component in components %}
+            <option value="{{ component.id }}" {% if request.form.get('template_id', item.template_id)|string == component.id|string %}selected{% endif %}>{{ component.name }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="inspection_kind">Prüfart</label>
+          <select class="form-select" name="inspection_kind" id="inspection_kind" required>
+            {% for key, label in kinds.items() %}
+            <option value="{{ key }}" {% if request.form.get('inspection_kind', item.inspection_kind) == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="placement">Position am Gerät</label>
+          <select class="form-select" name="placement" id="placement" required>
+            {% for key, label in [('before', 'Am Anfang'), ('after', 'Am Ende')] %}
+            <option value="{{ key }}" {% if request.form.get('placement', item.placement) == key %}selected{% endif %}>{{ label }}</option>
+            {% endfor %}
+          </select>
+        </div>
+        <div class="col-md-6">
+          <label class="form-label" for="position_index">Reihenfolge an dieser Position</label>
+          <input class="form-control" name="position_index" id="position_index" type="number" min="1" max="2147483647" value="{{ request.form.get('position_index', item.position_index) }}" required>
+          <div class="form-text">Kleinere Zahlen erscheinen zuerst.</div>
+        </div>
+        <fieldset class="col-md-6">
+          <legend class="form-label fs-6">Geltungsbereich</legend>
+          {% set target = request.form.get('target', 'all' if item.all_types else 'selected') %}
+          <label class="d-block mb-2"><input class="form-check-input" type="radio" name="target" value="selected" {% if target == 'selected' %}checked{% endif %}> Ausgewählte Gerätetypen</label>
+          <label class="d-block"><input class="form-check-input" type="radio" name="target" value="all" {% if target == 'all' %}checked{% endif %}> Alle jetzigen und künftigen Gerätetypen</label>
+        </fieldset>
+        <fieldset class="col-md-6">
+          <legend class="form-label fs-6">Auswahl der Gerätetypen</legend>
+          <div class="border rounded p-2 overflow-auto" style="max-height: 15rem">
+            {% for entry in types %}
+            <label class="d-block"><input type="checkbox" class="form-check-input" name="equipment_types" value="{{ entry.id }}" {% if entry.id|string in selected %}checked{% endif %}> {{ entry.name }}</label>
+            {% else %}
+            <a href="{{ url_for('playgrounds.types') }}">Ersten Gerätetyp anlegen</a>
+            {% endfor %}
+          </div>
+          <div class="form-text">Die Auswahl gilt nur für „Ausgewählte Gerätetypen“.</div>
+        </fieldset>
+      </div>
+      <button class="btn btn-primary mt-3" name="action" value="save">Zuordnung speichern</button>
+    </form>
+    {% if item.id %}
+    <details class="mt-3">
+      <summary>Zuordnung entfernen</summary>
+      <form method="post" class="mt-2">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="revision" value="{{ item.revision }}">
+        <p>Der Baustein „{{ item.template.name }}“ und alle vorhandenen Prüfaufträge bleiben erhalten.</p>
+        <button class="btn btn-outline-danger" name="action" value="remove">Zuordnung jetzt entfernen</button>
+      </form>
+    </details>
+    {% endif %}
+  </div>
+</div>
+<details class="card card-body mb-3">
+  <summary>Bezeichnungen der Prüfarten anpassen</summary>
+  <form method="post" class="mt-3" action="{{ url_for('playgrounds.save_inspection_labels') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <div class="row g-3">
+      {% for key, label in kinds.items() %}
+      <div class="col-md-4">
+        <label class="form-label" for="label_{{ key }}">{{ default_labels[key] }}</label>
+        <input class="form-control" id="label_{{ key }}" name="{{ key }}" maxlength="100" required value="{{ label }}">
+      </div>
+      {% endfor %}
+    </div>
+    <button class="btn btn-outline-primary mt-3">Bezeichnungen speichern</button>
+  </form>
+</details>
+{% endblock %}

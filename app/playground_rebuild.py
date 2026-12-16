@@ -11,6 +11,7 @@ from .models import AuditLog, Playground, SafetyInspectionJob, utc_now
 from .playground_service import (
     compose_scope,
     create_playground_job,
+    inspection_labels,
     validate_playground_plan,
 )
 
@@ -44,6 +45,7 @@ def open_playground_jobs(playground_id=None, locking=False):
 def rebuild_preview(playground_id=None, on=None, locking=False):
     on = on or date.today()
     jobs = open_playground_jobs(playground_id, locking)
+    labels = inspection_labels() if jobs else {}
     families = defaultdict(list)
     for job in jobs:
         root = job
@@ -73,11 +75,14 @@ def rebuild_preview(playground_id=None, on=None, locking=False):
                 base, components, equipment = compose_scope(group, batch["on"])
                 batch["point_count"] = sum(
                     item.row_type != "heading"
-                    for _, version in components for item in version.items
+                    for _, version, _ in components for item in version.items
                 )
                 configuration.update({
-                    "base": base.id, "equipment": equipment,
-                    "versions": [(item.id if item else None, version.id) for item, version in components],
+                    "base": base.id, "equipment": equipment, "inspection_kind_label": labels[group.inspection_kind],
+                    "versions": [
+                        (item.id if item else None, version.id, placement, version.template.name)
+                        for item, version, placement in components
+                    ],
                 })
             except ValueError as exc:
                 errors.append(f"{group.playground.name} · {group.name}: {exc}")

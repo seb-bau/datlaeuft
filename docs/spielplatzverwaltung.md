@@ -14,6 +14,42 @@ Ein Platz ohne Geräte erhält weiterhin die allgemeinen Prüfpunkte. Fehlt für
 
 Eigene Prüfplanhinweise werden neutral dargestellt. Die Datenmigration `df93c6b0a251` entfernt einmalig die importierten Textblöcke „INTERVALL PRÜFEN: Bestandsangabe …“ mit dem zugehörigen Konformitätshinweis sowie „Erste Prüfung ab Startdatum; frühere Prüfdaten unbekannt …“ aus Spielplatz-Prüfplänen. Andere Notizen und normale Prüfgruppen bleiben erhalten. Die ursprünglichen und bereinigten Texte werden im Änderungsprotokoll gespeichert. Zeitpläne, Prüffristen und bestehende Prüfaufträge werden durch diese Bereinigung nicht geändert. Ein Downgrade stellt nur seit der Bereinigung unveränderte Hinweise wieder her.
 
+## Prüfarten und gemeinsame Vorlagen
+
+Unter **Verkehrssicherung → Spielplätze → Gemeinsame Vorlagen** lassen sich die Anzeigenamen der drei Prüfarten ändern. Die Schlüssel bleiben erhalten. Die bisherige operative Inspektion dient als Verschleißprüfung und kann mit eigenem Prüfplan, Zeitplan, Platzbaustein und Prüfer geführt werden.
+
+| Schlüssel | Vorgabe für die Anzeige |
+| --- | --- |
+| `visual` | Sichtprüfung |
+| `operational` | Verschleißprüfung |
+| `annual` | Jahresprüfung |
+
+1. Den Baustein für den gesamten Platz einmal in der Detailplanverwaltung veröffentlichen und bei den betreffenden Spielplatzplänen auswählen. Er erscheint einmal pro Auftrag, auch auf einem Platz ohne Geräte.
+2. Gerätespezifische Bausteine wie bisher je Gerätetyp und Prüfart zuordnen. Eine gemeinsame Vorlage allein ersetzt diese Zuordnung nicht.
+3. Einen weiteren Prüfbaustein mit den gemeinsam verwendeten Prüfpunkten veröffentlichen. Unter **Gemeinsame Vorlagen** den Baustein, die Prüfart und die Position am Anfang oder Ende auswählen.
+4. Eine positive Zahl für die Reihenfolge eintragen. An jeder Position gilt die aufsteigende Reihenfolge. Bei Gleichstand entscheidet die ID der Zuordnung.
+5. Einzelne Gerätetypen auswählen oder die Vorlage für alle jetzigen und künftigen Gerätetypen aktivieren. Eine Vorlage lässt sich für mehrere Prüfarten getrennt konfigurieren.
+
+Ist derselbe Baustein zusätzlich direkt einem Gerätetyp zugeordnet, erscheint er bei diesem Gerät nur einmal an der gewählten Vorlagenposition. Neu veröffentlichte Versionen gelten für neu erzeugte Prüfpunkte. Das Entfernen einer Zuordnung lässt den Prüfbaustein und vorhandene Ergebnisse bestehen. Für einen bewussten Austausch offener Aufträge steht die vorhandene Neuerstellung mit Vorschau zur Verfügung.
+
+WattNu zeigt die Vorlagen am jeweiligen Gerät eingeklappt mit der Zahl offener Punkte an. **Alle nicht vorhanden** berücksichtigt nur zulässige offene Punkte dieser Vorlage am ausgewählten Gerät. Die App fragt nur dann nach einer gemeinsamen Begründung, wenn mindestens einer dieser Punkte sie verlangt. Sie ergänzt den Text nur an den betreffenden Punkten und erhält vorhandene Notizen. Die [Planvorgabe für „Nicht vorhanden“](inspection-categories-and-bulk-editing.md) wird je Prüfbaustein eingestellt. Bereits bewertete oder ausgenommene Punkte bleiben unverändert. Fehlt ein Pflichtfoto, bleibt der Punkt offen. Die App speichert die Änderungen gemeinsam lokal und synchronisiert sie mit der jeweiligen Ergebnisversion. Prüfungen ohne Spielplatzzuordnung und alte Aufträge ohne Vorlagendaten behalten die gewohnten Abschnitte.
+
+### Pflege über die Flask-Shell
+
+Die Migration legt keine Gerätetypen, Vorlagen, Prüfpunkte oder Zuordnungen an. Bei einer Einrichtung über die Flask-Shell stehen in `app.models` folgende Felder zur Verfügung.
+
+| Modell | Verwendung |
+| --- | --- |
+| `SafetyInspectionGroup` | `playground_id`, `inspection_kind` und `template_id` für den einmaligen Platzbaustein |
+| `SafetyInspectionTemplate` | `allow_not_present=True` und `require_not_present_note=False` erlauben die Bewertung ohne Begründung. |
+| `SafetyInspectionTemplateItem` | `allow_not_present=None` übernimmt beide Vorgaben des Bausteins. Bei `True` gilt die eigene Einstellung `require_not_present_note`, bei `False` ist die Bewertung gesperrt. |
+| `PlaygroundEquipmentProfile` | `equipment_type_id`, `inspection_kind` und `template_id` für die gerätespezifischen Bausteine |
+| `PlaygroundInspectionBlock` | Je Prüfart und Baustein eine Zeile mit `inspection_kind`, `template_id`, `placement` (`before` oder `after`) und `position_index` ab 1 |
+| `PlaygroundInspectionBlock.all_types` | Bei `True` alle Gerätetypen einbeziehen. Bei `False` der Beziehung `equipment_types` die gewünschten `PlaygroundEquipmentType`-Objekte zuweisen. |
+| `PlaygroundInspectionLabel` | Optional einen eigenen Anzeigenamen als `label` je `inspection_kind` setzen |
+
+Die verwendeten Vorlagen müssen aktive, veröffentlichte Prüfbausteine mit `usage="component"` sein. Bei manuellen Änderungen an einer bestehenden Zuordnung die `revision` erhöhen, damit ein bereits geöffnetes Formular die Änderung erkennt.
+
 ## Gerätebestand und Freigabe
 
 Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
@@ -50,7 +86,7 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 
 ## Einführung
 
-Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `df93c6b0a251` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
+Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `4f2c8a93de71` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
 
 ## Fehlende GPS-Koordinaten gesammelt ermitteln
 

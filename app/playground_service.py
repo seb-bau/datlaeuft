@@ -5,15 +5,20 @@ from hashlib import sha256
 import json
 from uuid import NAMESPACE_URL, uuid4, uuid5
 
+from sqlalchemy.orm import joinedload, selectinload
 
 from .audit import audit
 from .extensions import db
 from .models import (
     Playground,
     PlaygroundEquipmentProfile,
+    PlaygroundEquipmentType,
+    PlaygroundInspectionBlock,
+    PlaygroundInspectionLabel,
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionResult,
+    SafetyInspectionTemplate,
     WowiBuilding,
     WowiEconomicUnit,
     utc_now,
@@ -28,9 +33,9 @@ from .safety_inspection_service import (
 
 
 INSPECTION_KINDS = {
-    "visual": "Sichtkontrolle",
-    "operational": "Operative Inspektion",
-    "annual": "Jährliche Hauptinspektion",
+    "visual": "Sichtprüfung",
+    "operational": "Verschleißprüfung",
+    "annual": "Jahresprüfung",
 }
 EQUIPMENT_STATES = {
     "planned": "Geplant",
@@ -40,6 +45,14 @@ EQUIPMENT_STATES = {
     "blocked": "Gesperrt",
     "removed": "Abgebaut",
 }
+
+
+def inspection_labels():
+    labels = INSPECTION_KINDS.copy()
+    for entry in PlaygroundInspectionLabel.query.all():
+        if entry.inspection_kind in labels and entry.label.strip():
+            labels[entry.inspection_kind] = entry.label.strip()
+    return labels
 
 
 def published_component(template):
@@ -179,27 +192,69 @@ def scope_equipment(playground, on):
     )
 
 
+def equipment_components(kind, equipment):
+    type_ids = {item.equipment_type_id for item in equipment}
+    if not type_ids:
+        return {}
+    profiles = (
+        PlaygroundEquipmentProfile.query.filter(
+            PlaygroundEquipmentProfile.inspection_kind == kind,
+            PlaygroundEquipmentProfile.equipment_type_id.in_(type_ids),
+        )
+        .options(joinedload(PlaygroundEquipmentProfile.template).selectinload(SafetyInspectionTemplate.versions))
+        .order_by(PlaygroundEquipmentProfile.id)
+        .all()
+    )
+    blocks = (
+        PlaygroundInspectionBlock.query.filter_by(inspection_kind=kind)
+        .filter(db.or_(
+            PlaygroundInspectionBlock.all_types.is_(True),
+            PlaygroundInspectionBlock.equipment_types.any(PlaygroundEquipmentType.id.in_(type_ids)),
+        ))
+        .options(
+            selectinload(PlaygroundInspectionBlock.equipment_types),
+            joinedload(PlaygroundInspectionBlock.template).selectinload(SafetyInspectionTemplate.versions),
+        )
+        .order_by(PlaygroundInspectionBlock.position_index, PlaygroundInspectionBlock.id)
+        .all()
+    )
+    core = {key: [] for key in type_ids}
+    shared = {key: [] for key in type_ids}
+    for profile in profiles:
+        core[profile.equipment_type_id].append(profile.template)
+    for block in blocks:
+        targets = type_ids if block.all_types else type_ids.intersection(entry.id for entry in block.equipment_types)
+        for key in targets:
+            shared[key].append(block)
+    by_type = {}
+    for item in equipment:
+        type_id = item.equipment_type_id
+        if type_id in by_type:
+            continue
+        if not core[type_id]:
+            raise ValueError(f"Für „{item.name}“ fehlt ein Prüfbaustein für {inspection_labels()[kind]}.")
+        selected = shared[type_id]
+        shared_ids = {block.template_id for block in selected}
+        by_type[type_id] = (
+            [(published_component(block.template), "before") for block in selected if block.placement == "before"]
+            + [(published_component(template), None) for template in core[type_id] if template.id not in shared_ids]
+            + [(published_component(block.template), "after") for block in selected if block.placement == "after"]
+        )
+    return by_type
+
+
 def compose_scope(group, on, base_version=None, equipment_ids=None):
     base_version = base_version or published_component(group.template)
-    components = [(None, base_version)]
+    components = [(None, base_version, None)]
     equipment_data = []
-    for equipment in scope_equipment(group.playground, on):
-        if equipment_ids is not None and equipment.id not in equipment_ids:
-            continue
-        profiles = (
-            PlaygroundEquipmentProfile.query.filter_by(
-                equipment_type_id=equipment.equipment_type_id,
-                inspection_kind=group.inspection_kind,
-            )
-            .order_by(PlaygroundEquipmentProfile.id)
-            .all()
-        )
-        if not profiles:
-            raise ValueError(
-                f"Für „{equipment.name}“ fehlt ein Prüfbaustein für {INSPECTION_KINDS[group.inspection_kind]}."
-            )
-        versions = [published_component(profile.template) for profile in profiles]
-        components.extend((equipment, version) for version in versions)
+    devices = [
+        item for item in scope_equipment(group.playground, on)
+        if equipment_ids is None or item.id in equipment_ids
+    ]
+    by_type = equipment_components(group.inspection_kind, devices)
+    for equipment in devices:
+        versions = by_type[equipment.equipment_type_id]
+        components.extend((equipment, version, placement) for version, placement in versions)
         equipment_data.append(
             {
                 "id": equipment.id,
@@ -216,32 +271,27 @@ def compose_scope(group, on, base_version=None, equipment_ids=None):
                 "inventory_recorded_on": equipment.inventory_recorded_on.isoformat()
                 if equipment.inventory_recorded_on else None,
                 "commissioning_reference": equipment.commissioning_reference,
-                "template_versions": [version.id for version in versions],
+                "template_versions": [version.id for version, _ in versions],
             }
         )
     return base_version, components, equipment_data
 
 
-def append_component(job, equipment, version):
-    title = (
-        f"{equipment.identifier} · {equipment.name}"
-        if equipment
-        else "Spielplatz allgemein"
-    )
-    section = str(
-        uuid5(
-            NAMESPACE_URL,
-            f"{job.public_id}:{equipment.public_id if equipment else 'site'}:{version.id}",
-        )
-    )
+def append_component(job, equipment, version, placement, existing_keys, block_sections):
+    equipment_label = f"{equipment.identifier} · {equipment.name}" if equipment else None
+    title = equipment_label or version.template.name
+    if placement:
+        title = f"{title} – {version.template.name}"
+    section = str(uuid5(
+        NAMESPACE_URL,
+        f"{job.public_id}:{equipment.public_id if equipment else 'site'}:{equipment.revision if equipment else 0}:{version.id}",
+    ))
+    block_key = section
+    heading = None
     for item in sorted(version.items, key=lambda value: value.position_index):
         if item.row_type == "heading":
             section = str(uuid5(NAMESPACE_URL, f"{section}:{item.stable_key}"))
-            title = (
-                f"{equipment.identifier} · {equipment.name} – {item.title}"
-                if equipment
-                else item.title
-            )
+            heading = item.title
             continue
         key = str(
             uuid5(
@@ -249,25 +299,33 @@ def append_component(job, equipment, version):
                 f"{equipment.public_id if equipment else 'site'}:{equipment.revision if equipment else 0}:{version.id}:{item.stable_key}",
             )
         )
-        if any(result.item_key == key for result in job.results):
+        if key in existing_keys:
             continue
+        existing_keys.add(key)
+        if placement:
+            block_sections[section] = {
+                "key": block_key, "title": version.template.name,
+                "heading": heading, "placement": placement,
+            }
+        section_title = title
+        if heading:
+            section_title = f"{title} – {heading}" if equipment else heading
         job.results.append(
             SafetyInspectionResult(
                 template_item=item,
                 item_key=key,
                 position_index=len(job.results),
                 equipment=equipment,
-                equipment_label=f"{equipment.identifier} · {equipment.name}"
-                if equipment
-                else None,
+                equipment_label=equipment_label[:255] if equipment_label else None,
                 section_key=section,
-                section_title=title,
+                section_title=section_title[:255],
                 item_title=item.title,
                 item_description=item.description,
                 item_help_text=item.help_text,
                 item_catalog_position=item.catalog_position,
                 required=item.required,
                 allow_not_present=item.effective_allow_not_present,
+                require_not_present_note=item.effective_require_not_present_note,
                 photo_required_no_defect=item.photo_required_no_defect,
                 photo_required_not_present=item.photo_required_not_present,
                 photo_required_defect_info=item.photo_required_defect_info,
@@ -275,6 +333,15 @@ def append_component(job, equipment, version):
             )
         )
     version.template.used_for_jobs = True
+
+
+def append_components(job, components):
+    existing_keys = {result.item_key for result in job.results}
+    block_sections = dict(job.scope_data.get("block_sections", {}))
+    for equipment, version, placement in components:
+        append_component(job, equipment, version, placement, existing_keys, block_sections)
+    if block_sections:
+        job.scope_data = {**job.scope_data, "block_sections": block_sections}
 
 
 def create_playground_job(
@@ -332,6 +399,7 @@ def create_playground_job(
             "playground_name": playground.name,
             "revision": playground.revision,
             "inspection_kind": group.inspection_kind,
+            "inspection_kind_label": inspection_labels()[group.inspection_kind],
             "equipment": equipment_data,
             "location": playground.location,
             "site_revision": playground.site_revision,
@@ -339,8 +407,7 @@ def create_playground_job(
         },
     )
     db.session.add(job)
-    for equipment, version in components:
-        append_component(job, equipment, version)
+    append_components(job, components)
     db.session.flush()
     audit(
         "playground.inspection_created",
@@ -410,9 +477,13 @@ def reconcile_playground_job(job, on):
                 result.state = "not_present"
                 result.note = result.excluded_reason
                 result.required = False
-        for equipment, version in components:
-            if equipment and equipment.id in changed:
-                append_component(job, equipment, version)
+        append_components(job, (
+            entry for entry in components if entry[0] and entry[0].id in changed
+        ))
+        equipment_data = [
+            entry if entry["id"] in changed else previous.get(entry["id"], entry)
+            for entry in equipment_data
+        ]
         unit = validate_playground(playground)
         job.economic_unit_erp_id = unit.erp_id
         job.economic_unit_idnum = unit.id_num

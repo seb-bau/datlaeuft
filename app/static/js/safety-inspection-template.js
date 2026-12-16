@@ -23,9 +23,23 @@
     </div></td>`;
   }
 
+  function notPresentMode(item) {
+    if (item.allow_not_present == null) return "";
+    if (!item.allow_not_present) return "no";
+    return item.require_not_present_note === false ? "without_note" : "yes";
+  }
+
+  function notPresentSettings(mode) {
+    return {
+      allow_not_present: mode === "" ? null : mode !== "no",
+      require_not_present_note: mode !== "without_note",
+    };
+  }
+
   function updateNotPresentOption(select) {
-    const allowed = notPresentDefault.value === "yes";
-    select.options[0].textContent = allowed ? "Planvorgabe (erlaubt)" : "Planvorgabe (gesperrt)";
+    const allowed = notPresentDefault.value !== "no";
+    const labels = {yes: "mit Begründung", without_note: "ohne Begründung", no: "gesperrt"};
+    select.options[0].textContent = "Planvorgabe (" + labels[notPresentDefault.value] + ")";
     const photo = select.closest("td").querySelector('[data-field="photo_required_not_present"]');
     photo.disabled = !config.editable || select.value === "no" || (select.value === "" && !allowed);
   }
@@ -49,11 +63,13 @@
       .filter(([key]) => key !== "photo_required_defect_urgent")
       .map(([key, label]) => {
         if (key === "allow_not_present") {
+          const mode = notPresentMode(row);
           return `<label class="d-block my-1 small">„Nicht vorhanden“
             <select class="form-select form-select-sm" data-field="${key}" ${disabled}>
               <option value="">Planvorgabe</option>
-              <option value="yes" ${row[key] === true ? "selected" : ""}>Immer zulassen</option>
-              <option value="no" ${row[key] === false ? "selected" : ""}>Immer sperren</option>
+              <option value="yes" ${mode === "yes" ? "selected" : ""}>Zulassen mit Begründung</option>
+              <option value="without_note" ${mode === "without_note" ? "selected" : ""}>Zulassen ohne Begründung</option>
+              <option value="no" ${mode === "no" ? "selected" : ""}>Sperren</option>
             </select>
           </label>`;
         }
@@ -92,7 +108,7 @@
       config.flags.forEach(([key]) => {
         const field = element.querySelector(`[data-field="${key}"]`);
         if (key === "allow_not_present" && field) {
-          row[key] = field.value === "" ? null : field.value === "yes";
+          Object.assign(row, notPresentSettings(field.value));
         } else {
           row[key] = row.row_type === "check" && Boolean(field?.checked);
         }
@@ -115,7 +131,7 @@
       legal_reference: form.elements.legal_reference.value,
       change_note: form.elements.change_note.value,
       active: form.elements.active.checked,
-      allow_not_present: notPresentDefault.value === "yes",
+      ...notPresentSettings(notPresentDefault.value),
     };
   }
 
@@ -224,7 +240,7 @@
         });
         form.elements.active.checked = imported.plan.active;
         if (typeof imported.plan.allow_not_present === "boolean") {
-          notPresentDefault.value = imported.plan.allow_not_present ? "yes" : "no";
+          notPresentDefault.value = notPresentMode(imported.plan);
         }
       }
       renderItems();
