@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from sqlalchemy import tuple_
+
 from .audit import audit
 from .extensions import db
-from .models import SafetyInspectionTimeSurcharge
+from .models import SafetyInspectionJob, SafetyInspectionTimeSurcharge
 from .safety_inspection_import import (
     MAX_IMPORT_ROWS,
     OBJECT_MODELS,
@@ -14,6 +16,36 @@ from .safety_inspection_import import (
 def validate_total_minutes(allowance: int | None, surcharge: int) -> None:
     if (allowance or 0) + surcharge > 2**31 - 1:
         raise ValueError("Die Zeitpauschale einschließlich Zuschlag ist zu hoch.")
+
+
+def inspection_time_allowances(jobs: list[SafetyInspectionJob]) -> dict[int, tuple[int, int | None]]:
+    eligible = [
+        job for job in jobs
+        if not job.is_terminal and job.parent_job_id is None and job.template_version.template.time_allowance_minutes
+    ]
+    keys = list({
+        (job.template_version.template_id, job.object_level, job.object_erp_id)
+        for job in eligible if job.object_erp_id is not None
+    })
+    model = SafetyInspectionTimeSurcharge
+    surcharges = {}
+    for offset in range(0, len(keys), 300):
+        rows = model.query.filter(
+            tuple_(model.template_id, model.object_type, model.object_erp_id).in_(keys[offset:offset + 300])
+        )
+        for row in rows:
+            surcharges[row.template_id, row.object_type, row.object_erp_id] = row.minutes
+
+    allowances = {}
+    for job in eligible:
+        template = job.template_version.template
+        surcharge = surcharges.get((template.id, job.object_level, job.object_erp_id))
+        minutes = template.time_allowance_minutes
+        if surcharge is not None:
+            validate_total_minutes(minutes, surcharge)
+            minutes += surcharge
+        allowances[job.id] = (minutes, surcharge)
+    return allowances
 
 
 def validate_allowance_changes(allowances):

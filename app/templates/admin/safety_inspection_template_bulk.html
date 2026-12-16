@@ -28,7 +28,7 @@
           {% endfor %}
         </select>
         {% if field.name == "requires_duration" %}
-        <div class="form-text">Bei aktiver Erfassung zählt die tatsächliche Prüfzeit statt der Pauschale.</div>
+        <div class="form-text">Die aktuelle App fragt die Prüfzeit immer ab. Die Pauschale einschließlich Objektzuschlag ist ein änderbarer Vorschlag.</div>
         {% elif field.name == "allow_not_present" %}
         <div class="form-text">Gilt für neue Prüfaufträge. Ausnahmen einzelner Prüfpunkte bleiben erhalten.</div>
         {% endif %}
@@ -54,7 +54,7 @@
             <th class="d-none d-xl-table-cell">Verwendung</th>
             <th class="d-none d-xl-table-cell">Kategorie</th>
             <th class="d-none d-xl-table-cell">Aktiv</th>
-            <th class="d-none d-sm-table-cell">Tatsächliche Prüfzeit</th>
+            <th class="d-none d-sm-table-cell">Zeitabfrage in älteren App-Versionen</th>
             <th class="d-none d-sm-table-cell">Zeitpauschale</th>
             <th style="width: 9.5rem">Neu (Min.)</th>
           </tr>
@@ -71,7 +71,7 @@
                   {{ item.name }}
                   <span class="d-block small text-muted">„Nicht vorhanden“ laut Plan {{ "erlaubt" if item.allow_not_present else "gesperrt" }}</span>
                   <span class="d-block d-xl-none small text-muted">{{ usage }} · {{ item.category.name }}{% if not item.active %} · Inaktiv{% endif %}</span>
-                  <span class="d-block d-sm-none small">Pauschale {{ allowance }}{% if item.requires_duration %} · Tatsächliche Prüfzeit aktiv{% endif %}</span>
+                  <span class="d-block d-sm-none small">Pauschale {{ allowance }}{% if item.requires_duration %} · Zeitabfrage in älteren App-Versionen aktiv{% endif %}</span>
                 </span>
               </label>
             </td>

@@ -1,7 +1,7 @@
 {% extends "base.html" %}
 {% block title %}Objektbezogene Zeitzuschläge{% endblock %}
 {% block content %}
-{% set active = item.time_allowance_minutes and not item.requires_duration %}
+{% set active = item.time_allowance_minutes %}
 {% set maximum = 2147483647 - (item.time_allowance_minutes or 0) %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
   <div>
@@ -12,11 +12,11 @@
 </div>
 {% if not active %}
 <div class="alert alert-warning">
-  {% if item.requires_duration %}Die tatsächliche Prüfzeit wird erfasst.{% else %}Es ist keine Zeitpauschale hinterlegt.{% endif %}
-  Die Zuschläge bleiben gespeichert und werden aktuell nicht gebucht.
+  Es ist keine Zeitpauschale hinterlegt. Die Zuschläge bleiben gespeichert und werden erst mit einer Pauschale berücksichtigt.
 </div>
 {% endif %}
 <p>Der Zuschlag gilt für alle Versionen dieses Plans und nur für das gewählte Objekt auf derselben Prüfebene.
+  Die App schlägt die Pauschale einschließlich Zuschlag vor. Gebucht wird die bestätigte Gesamtzeit.
   Änderungen gelten auch für offene Prüfaufträge. Bereits gebuchte Zeiten bleiben erhalten.</p>
 
 {% if preview %}

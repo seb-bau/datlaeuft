@@ -252,6 +252,33 @@ class PlaygroundTests(unittest.TestCase):
         ).json["item"]
         self.assertTrue(payload["playground"]["has_pending_supplements"])
 
+    def test_supplement_accepts_its_own_time_without_suggesting_the_main_allowance_twice(self):
+        self.base.time_allowance_minutes = 35
+        job = self.generate()
+        db.session.commit()
+        details = self.client.post(
+            "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+        )
+        self.assertEqual(details.json["items"][0]["suggested_duration_minutes"], 35)
+        device = self.equipment("A")
+        record_playground_change(self.playground, self.manager, "Neues Gerät", device)
+        db.session.flush()
+        supplement = job.supplements[0]
+        for result in supplement.results:
+            result.state = "no_defect"
+        db.session.commit()
+        path = f"/api/safety-inspections/{supplement.id}"
+        item = self.client.get(path, headers=self.auth()).json["item"]
+        self.assertIsNone(item["suggested_duration_minutes"])
+        response = self.client.post(
+            path + "/complete",
+            json={"scope_version": supplement.scope_version, "duration_minutes": 8},
+            headers=self.auth(),
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(supplement.time_entry.minutes, 8)
+        self.assertIsNone(job.time_entry)
+
     def test_closed_job_and_protocol_survive_inventory_change(self):
         self.equipment("A")
         job = self.generate()
