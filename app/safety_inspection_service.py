@@ -182,6 +182,7 @@ def create_safety_inspection_revision(
                     allow_not_present=(
                         item.allow_not_present
                     ),
+                    require_not_present_note=item.require_not_present_note,
                     photo_required_no_defect=(
                         item
                         .photo_required_no_defect
@@ -962,6 +963,7 @@ def create_safety_inspection_job(
                 ),
                 required=item.required,
                 allow_not_present=item.effective_allow_not_present,
+                require_not_present_note=item.effective_require_not_present_note,
                 photo_required_no_defect=(
                     item.photo_required_no_defect
                 ),
@@ -1322,12 +1324,9 @@ def validate_safety_inspection_results(
             )
 
         if (
-                result.state
-                == (
-                SafetyInspectionResultState
-                        .NOT_PRESENT.value
-        )
-                and not result.note
+            result.state == SafetyInspectionResultState.NOT_PRESENT.value
+            and result.require_not_present_note is not False
+            and not (result.note or "").strip()
         ):
             raise ValueError(
                 f"Für „{result.display_title}“ "

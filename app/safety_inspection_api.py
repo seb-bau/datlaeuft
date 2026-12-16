@@ -1323,6 +1323,7 @@ def serialize_safety_inspection_result(
         "help_text": result.item_help_text,
         "required": result.required,
         "allow_not_present": result.allow_not_present,
+        "require_not_present_note": result.require_not_present_note,
         "equipment_id": result.equipment_id,
         "equipment_label": result.equipment_label,
         "excluded_reason": result.excluded_reason,

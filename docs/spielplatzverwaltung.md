@@ -32,7 +32,7 @@ Unter **Verkehrssicherung → Spielplätze → Gemeinsame Vorlagen** lassen sich
 
 Ist derselbe Baustein zusätzlich direkt einem Gerätetyp zugeordnet, erscheint er bei diesem Gerät nur einmal an der gewählten Vorlagenposition. Neu veröffentlichte Versionen gelten für neu erzeugte Prüfpunkte. Das Entfernen einer Zuordnung lässt den Prüfbaustein und vorhandene Ergebnisse bestehen. Für einen bewussten Austausch offener Aufträge steht die vorhandene Neuerstellung mit Vorschau zur Verfügung.
 
-WattNu zeigt die Vorlagen am jeweiligen Gerät eingeklappt mit der Zahl offener Punkte an. **Alle nicht vorhanden** übernimmt eine gemeinsame Begründung nur für zulässige offene Punkte dieser Vorlage am ausgewählten Gerät. Bereits bewertete oder ausgenommene Punkte bleiben unverändert. Fehlt ein Pflichtfoto, bleibt der Punkt offen. Die App speichert die Änderungen gemeinsam lokal und synchronisiert sie mit der jeweiligen Ergebnisversion. Prüfungen ohne Spielplatzzuordnung und alte Aufträge ohne Vorlagendaten behalten die gewohnten Abschnitte.
+WattNu zeigt die Vorlagen am jeweiligen Gerät eingeklappt mit der Zahl offener Punkte an. **Alle nicht vorhanden** berücksichtigt nur zulässige offene Punkte dieser Vorlage am ausgewählten Gerät. Die App fragt nur dann nach einer gemeinsamen Begründung, wenn mindestens einer dieser Punkte sie verlangt. Sie ergänzt den Text nur an den betreffenden Punkten und erhält vorhandene Notizen. Die [Planvorgabe für „Nicht vorhanden“](inspection-categories-and-bulk-editing.md) wird je Prüfbaustein eingestellt. Bereits bewertete oder ausgenommene Punkte bleiben unverändert. Fehlt ein Pflichtfoto, bleibt der Punkt offen. Die App speichert die Änderungen gemeinsam lokal und synchronisiert sie mit der jeweiligen Ergebnisversion. Prüfungen ohne Spielplatzzuordnung und alte Aufträge ohne Vorlagendaten behalten die gewohnten Abschnitte.
 
 ### Pflege über die Flask-Shell
 
@@ -41,6 +41,8 @@ Die Migration legt keine Gerätetypen, Vorlagen, Prüfpunkte oder Zuordnungen an
 | Modell | Verwendung |
 | --- | --- |
 | `SafetyInspectionGroup` | `playground_id`, `inspection_kind` und `template_id` für den einmaligen Platzbaustein |
+| `SafetyInspectionTemplate` | `allow_not_present=True` und `require_not_present_note=False` erlauben die Bewertung ohne Begründung. |
+| `SafetyInspectionTemplateItem` | `allow_not_present=None` übernimmt beide Vorgaben des Bausteins. Bei `True` gilt die eigene Einstellung `require_not_present_note`, bei `False` ist die Bewertung gesperrt. |
 | `PlaygroundEquipmentProfile` | `equipment_type_id`, `inspection_kind` und `template_id` für die gerätespezifischen Bausteine |
 | `PlaygroundInspectionBlock` | Je Prüfart und Baustein eine Zeile mit `inspection_kind`, `template_id`, `placement` (`before` oder `after`) und `position_index` ab 1 |
 | `PlaygroundInspectionBlock.all_types` | Bei `True` alle Gerätetypen einbeziehen. Bei `False` der Beziehung `equipment_types` die gewünschten `PlaygroundEquipmentType`-Objekte zuweisen. |
@@ -84,7 +86,7 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 
 ## Einführung
 
-Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `ea41bf83f296` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
+Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `4f2c8a93de71` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
 
 ## Fehlende GPS-Koordinaten gesammelt ermitteln
 

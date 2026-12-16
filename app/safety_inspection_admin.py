@@ -231,6 +231,7 @@ def templates() -> Any:
 
     return render_template(
         "admin/safety_inspection_templates.html",
+        not_present_options=NOT_PRESENT_OPTIONS,
         items=items,
         delete_reasons=get_safety_inspection_template_delete_reasons(items),
         version_status_labels={
@@ -307,7 +308,9 @@ def template_new() -> Any:
             template.usage = request.form.get("usage", "plan")
             template.category = _selected_category()
             template.requires_duration = "requires_duration" in request.form
-            template.allow_not_present = _not_present_default(request.form.get("allow_not_present", "yes"))
+            template.allow_not_present, template.require_not_present_note = _not_present_default(
+                request.form.get("allow_not_present", "yes")
+            )
             if template.usage not in {"plan", "component"}:
                 raise ValueError("Die Verwendung des Detailplans ist ungültig.")
             db.session.commit()
@@ -319,7 +322,11 @@ def template_new() -> Any:
                 "safety_inspection.template_created",
                 "safety_inspection_template",
                 template.id,
-                {"time_allowance_minutes": template.time_allowance_minutes, "allow_not_present": template.allow_not_present},
+                {
+                    "time_allowance_minutes": template.time_allowance_minutes,
+                    "allow_not_present": template.allow_not_present,
+                    "require_not_present_note": template.require_not_present_note,
+                },
             )
             db.session.commit()
             flash(
@@ -337,6 +344,7 @@ def template_new() -> Any:
 
     return render_template(
         "admin/safety_inspection_template_new.html",
+        not_present_options=NOT_PRESENT_OPTIONS,
         categories=_category_choices(),
     )
 
@@ -393,10 +401,17 @@ def category_icon(category_id):
     return category_icon_response(db.get_or_404(SafetyInspectionCategory, category_id))
 
 
+NOT_PRESENT_OPTIONS = {
+    "yes": "Zulassen mit Begründung",
+    "without_note": "Zulassen ohne Begründung",
+    "no": "Sperren",
+}
+
+
 def _not_present_default(value):
-    if value not in {"yes", "no"}:
+    if value not in NOT_PRESENT_OPTIONS:
         raise ValueError("Bitte für „Nicht vorhanden“ eine gültige Vorgabe auswählen.")
-    return value == "yes"
+    return value != "no", value != "without_note"
 
 
 def _template_bulk_fields(categories):
@@ -407,7 +422,7 @@ def _template_bulk_fields(categories):
          "choices": [("yes", "Aktivieren"), ("no", "Deaktivieren")]},
         {"name": "time_allowance_minutes", "label": "Zeitpauschale (Minuten)", "convert": _time_allowance_minutes},
         {"name": "allow_not_present", "label": "„Nicht vorhanden“", "convert": _not_present_default,
-         "choices": [("yes", "Zulassen"), ("no", "Sperren")]},
+         "choices": list(NOT_PRESENT_OPTIONS.items())},
     ]
 
 
@@ -419,7 +434,11 @@ def _template_bulk_changes(fields, ids):
             continue
         if "choices" in field and value not in {choice[0] for choice in field["choices"]}:
             raise ValueError(f"Die Auswahl für ‚{field['label']}‘ ist ungültig.")
-        shared[field["name"]] = field["convert"](value)
+        converted = field["convert"](value)
+        if field["name"] == "allow_not_present":
+            shared["allow_not_present"], shared["require_not_present_note"] = converted
+        else:
+            shared[field["name"]] = converted
 
     changes = {template_id: shared.copy() for template_id in ids}
     for template_id, values in changes.items():
@@ -475,7 +494,10 @@ def template_bulk():
             flash("Die Massenänderung konnte nicht gespeichert werden. Bitte erneut versuchen.", "danger")
             status = 409
     items = SafetyInspectionTemplate.query.options(selectinload(SafetyInspectionTemplate.category)).order_by(SafetyInspectionTemplate.name, SafetyInspectionTemplate.id).all()
-    return render_template("admin/safety_inspection_template_bulk.html", items=items, fields=fields, selected_ids=selected_ids), status
+    return render_template(
+        "admin/safety_inspection_template_bulk.html", items=items, fields=fields,
+        selected_ids=selected_ids, not_present_options=NOT_PRESENT_OPTIONS,
+    ), status
 
 
 @safety_inspection_admin_bp.post("/admin/safety-inspections/templates/<int:template_id>/category")
@@ -498,13 +520,18 @@ def template_category(template_id: int) -> Any:
 
 
 def _save_not_present_default(template):
-    allowed = _not_present_default(request.form.get("allow_not_present"))
-    if template.allow_not_present != allowed:
+    allowed, require_note = _not_present_default(request.form.get("allow_not_present"))
+    if (template.allow_not_present, template.require_not_present_note) != (allowed, require_note):
         audit(
             "safety_inspection.template_not_present_updated", "safety_inspection_template", template.id,
-            {"previous": template.allow_not_present, "allow_not_present": allowed},
+            {
+                "previous": template.allow_not_present, "allow_not_present": allowed,
+                "previous_require_not_present_note": template.require_not_present_note,
+                "require_not_present_note": require_note,
+            },
         )
         template.allow_not_present = allowed
+        template.require_not_present_note = require_note
 
 
 @safety_inspection_admin_bp.post("/admin/safety-inspections/templates/<int:template_id>/not-present")
@@ -744,6 +771,7 @@ def template_edit(template_id: int) -> Any:
 
     return render_template(
         "admin/safety_inspection_template_form.html",
+        not_present_options=NOT_PRESENT_OPTIONS,
         item=template,
         delete_reason=get_safety_inspection_template_delete_reasons([template])[template.id],
         version=version,

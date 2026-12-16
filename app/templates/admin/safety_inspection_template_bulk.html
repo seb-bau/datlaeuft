@@ -69,7 +69,7 @@
                 <input class="form-check-input flex-shrink-0" type="checkbox" name="template_ids" value="{{ item.id }}" aria-label="{{ item.name }} auswählen" {% if item.id|string in selected_ids %}checked{% endif %}>
                 <span class="text-break">
                   {{ item.name }}
-                  <span class="d-block small text-muted">„Nicht vorhanden“ laut Plan {{ "erlaubt" if item.allow_not_present else "gesperrt" }}</span>
+                  <span class="d-block small text-muted">„Nicht vorhanden“ · {{ not_present_options[item.not_present_mode] }}</span>
                   <span class="d-block d-xl-none small text-muted">{{ usage }} · {{ item.category.name }}{% if not item.active %} · Inaktiv{% endif %}</span>
                   <span class="d-block d-sm-none small">Pauschale {{ allowance }}{% if item.requires_duration %} · Zeitabfrage in älteren App-Versionen aktiv{% endif %}</span>
                 </span>

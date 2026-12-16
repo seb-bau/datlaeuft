@@ -55,6 +55,7 @@ class PlaygroundBlockTests(unittest.TestCase):
         self.block("Ende", placement="after", types=[self.equipment_type])
         self.block("Zweiter Teil", position=2)
         first = self.block("Erster Teil")
+        first.template.require_not_present_note = False
         first.template.versions[0].items.extend([
             SafetyInspectionTemplateItem(title="Abschnitt", position_index=1, row_type="heading"),
             SafetyInspectionTemplateItem(title="Zusatz", position_index=2, allow_not_present=False),
@@ -82,6 +83,7 @@ class PlaygroundBlockTests(unittest.TestCase):
         self.assertNotEqual(rows[1]["playground_block"]["key"], rows[6]["playground_block"]["key"])
         self.assertEqual(rows[2]["playground_block"]["heading"], "Abschnitt")
         self.assertFalse(rows[2]["allow_not_present"])
+        self.assertEqual([index for index, row in enumerate(rows) if not row["require_not_present_note"]], [1, 6, 11])
         offline = self.client.post(
             "/api/safety-inspections/offline-details", headers=self.auth(), json={"ids": [job.id]},
         ).json["items"][0]
@@ -167,6 +169,7 @@ class PlaygroundBlockTests(unittest.TestCase):
     def test_parallel_regular_and_operational_inspections_keep_their_own_rules(self):
         self.equipment("A")
         wear = self.block("Gemeinsamer Teil", kind="operational")
+        wear.template.require_not_present_note = False
         wear.template.versions[0].items[0].photo_required_not_present = True
         db.session.add(PlaygroundEquipmentProfile(
             equipment_type=self.equipment_type, inspection_kind="operational", template=self.device,
@@ -208,11 +211,15 @@ class PlaygroundBlockTests(unittest.TestCase):
             f"/api/safety-inspections/{job.id}/offline-operations", headers=self.auth(),
             json={
                 "operation_id": str(uuid4()), "job_id": job.id, "kind": "result", "result_id": result.id,
-                "state": "not_present", "note": "Geprüft", "version": result.version,
+                "state": "not_present", "version": result.version,
             },
         )
         self.assertEqual(response.status_code, 200, response.json)
+        self.assertIsNone(result.note)
         with self.assertRaisesRegex(ValueError, "Foto"):
+            validate_safety_inspection_results([result])
+        result.state = "defect_info"
+        with self.assertRaisesRegex(ValueError, "Beschreibung"):
             validate_safety_inspection_results([result])
 
 

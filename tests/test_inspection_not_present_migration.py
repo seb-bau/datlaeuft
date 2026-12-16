@@ -4,6 +4,7 @@ import unittest
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
 from alembic.script import ScriptDirectory
+from alembic.util import load_python_file
 import sqlalchemy as sa
 
 
@@ -39,3 +40,27 @@ class InspectionNotPresentMigrationTests(unittest.TestCase):
             self.assertEqual(execute(values).scalars().all(), [False, False, True, True])
             self.assertEqual(execute("SELECT * FROM safety_inspection_result ORDER BY template_item_id").all(), [(1, 1), (2, 0)])
             self.assertFalse(execute("PRAGMA foreign_key_check").all())
+
+    def test_existing_rules_and_results_require_a_note_after_upgrade(self):
+        directory = Path(__file__).resolve().parents[1] / "migrations" / "versions"
+        migration = load_python_file(directory, "4f2c8a93de71_inspection_not_present_note.py")
+        engine = sa.create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        tables = ("safety_inspection_template", "safety_inspection_template_item", "safety_inspection_result")
+        with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+            execute = connection.exec_driver_sql
+            for table in tables:
+                execute(f"CREATE TABLE {table} (id INTEGER PRIMARY KEY, allow_not_present BOOLEAN)")
+                execute(f"INSERT INTO {table} VALUES (1, 1), (2, 0)")
+            execute("INSERT INTO safety_inspection_template_item VALUES (3, NULL)")
+            migration.upgrade()
+            for table in tables:
+                execute(f"INSERT INTO {table} (id, allow_not_present) VALUES (4, 1)")
+                self.assertEqual(execute(f"SELECT DISTINCT require_not_present_note FROM {table}").scalars().all(), [True])
+                execute(f"UPDATE {table} SET require_not_present_note = 0 WHERE id = 4")
+            migration.downgrade()
+            for table in tables:
+                expected = [(1, 1), (2, 0)]
+                if table == "safety_inspection_template_item":
+                    expected.append((3, None))
+                self.assertEqual(execute(f"SELECT * FROM {table} ORDER BY id").all(), expected + [(4, 1)])

@@ -26,8 +26,9 @@
     <div class="mb-3">
       <label class="form-label" for="notPresentDefault">Planvorgabe für „Nicht vorhanden“</label>
       <select class="form-select" name="allow_not_present" id="notPresentDefault">
-        <option value="yes">Zulassen</option>
-        <option value="no" {% if request.form.get("allow_not_present") == "no" %}selected{% endif %}>Sperren</option>
+        {% for value, label in not_present_options.items() %}
+        <option value="{{ value }}" {% if request.form.get("allow_not_present", "yes") == value %}selected{% endif %}>{{ label }}</option>
+        {% endfor %}
       </select>
       <div class="form-text">Beim Bearbeiten lassen sich Ausnahmen für einzelne Prüfpunkte festlegen.</div>
     </div>

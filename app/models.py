@@ -5573,6 +5573,7 @@ class SafetyInspectionTemplate(db.Model):
     category: Mapped[SafetyInspectionCategory] = relationship(back_populates="templates")
     requires_duration: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=False, server_default=false())
     allow_not_present: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=True, server_default=true())
+    require_not_present_note: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=True, server_default=true())
     time_allowance_minutes: Mapped[int | None] = mapped_column(db.Integer)
     used_for_jobs: Mapped[bool] = mapped_column(
         db.Boolean,
@@ -5631,6 +5632,12 @@ class SafetyInspectionTemplate(db.Model):
     time_surcharges: Mapped[list["SafetyInspectionTimeSurcharge"]] = relationship(
         cascade="all, delete-orphan",
     )
+
+    @property
+    def not_present_mode(self) -> str:
+        if not self.allow_not_present:
+            return "no"
+        return "without_note" if self.require_not_present_note is False else "yes"
 
 
 class SafetyInspectionTimeSurcharge(db.Model):
@@ -5824,6 +5831,7 @@ class SafetyInspectionTemplateItem(db.Model):
         nullable=False,
     )
     allow_not_present: Mapped[bool | None] = mapped_column(db.Boolean)
+    require_not_present_note: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=True, server_default=true())
     photo_required_no_defect: Mapped[
         bool
     ] = mapped_column(
@@ -5868,6 +5876,12 @@ class SafetyInspectionTemplateItem(db.Model):
         if self.allow_not_present is not None:
             return self.allow_not_present
         return self.template_version.template.allow_not_present
+
+    @property
+    def effective_require_not_present_note(self) -> bool:
+        if self.allow_not_present is not None:
+            return self.require_not_present_note is not False
+        return self.template_version.template.require_not_present_note is not False
 
 
 class SafetyInspectionSchedule(db.Model):
@@ -6733,6 +6747,7 @@ class SafetyInspectionResult(db.Model):
         server_default=true(),
         nullable=False,
     )
+    require_not_present_note: Mapped[bool] = mapped_column(db.Boolean, nullable=False, default=True, server_default=true())
     photo_required_no_defect: Mapped[
         bool
     ] = mapped_column(

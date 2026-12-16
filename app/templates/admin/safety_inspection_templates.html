@@ -59,7 +59,7 @@
             <div class="fw-semibold">
               {{ item.name }} <span class="badge text-bg-secondary">{{ "Prüfbaustein" if item.usage == "component" else "Detailplan" }}</span>
             </div>
-            <div class="small text-muted">„Nicht vorhanden“ laut Plan {{ "erlaubt" if item.allow_not_present else "gesperrt" }}</div>
+            <div class="small text-muted">„Nicht vorhanden“ · {{ not_present_options[item.not_present_mode] }}</div>
 
             {% if item.description %}
             <div class="small text-muted">
