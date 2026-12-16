@@ -94,7 +94,7 @@ def contractor_valid_on(contractor: Any, on_date: date) -> bool:
     return True
 
 
-def _list_return_url(endpoint: str, parameter: str) -> str:
+def _list_return_url(endpoint: str, parameter: str, *other_endpoints: str) -> str:
     fallback = url_for(endpoint)
     value = request.values.get(parameter, "")
     if "\\" in value or any(ord(character) < 32 or ord(character) == 127 for character in value):
@@ -103,13 +103,15 @@ def _list_return_url(endpoint: str, parameter: str) -> str:
         parsed = urlsplit(value)
     except ValueError:
         return fallback
-    if parsed.scheme or parsed.netloc or parsed.path != fallback:
+    if parsed.scheme or parsed.netloc:
         return fallback
-    return fallback + ("?" + parsed.query if parsed.query else "")
+    if parsed.path != fallback and not any(parsed.path == url_for(other) for other in other_endpoints):
+        return fallback
+    return parsed.path + ("?" + parsed.query if parsed.query else "")
 
 
 def commission_list_return_url() -> str:
-    return _list_return_url("admin.commissions", "return_to")
+    return _list_return_url("admin.commissions", "return_to", "admin.commission_reviews")
 
 
 def ticket_list_return_url() -> str:

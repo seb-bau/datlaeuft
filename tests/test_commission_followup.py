@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from flask import Flask, template_rendered
 from flask_login import login_user
+from lxml import html
 import sqlalchemy as sa
 from sqlalchemy.engine import make_url
 from sqlalchemy.exc import OperationalError
@@ -204,6 +205,89 @@ class CommissionFollowupTests(unittest.TestCase):
         response, context = self.view("/admin/commissions?local_status=rejected")
         self.assertEqual([item.id for item in context["items"]], [self.source.id])
         self.assertIn("Abgelehnt", response.get_data(as_text=True))
+
+    def test_compact_details_are_limited_to_the_review_list_and_keep_its_filters(self):
+        self.db.session.add(self.models.AuditLog(
+            entity_type="commission", entity_id=str(self.source.id), action="commission.create.web",
+        ))
+        self.db.session.commit()
+        response, context = self.view("/admin/commission-reviews?status=rejected")
+        review_link, = html.fromstring(response.text).xpath('//a[normalize-space()="A-9001"]/@href')
+        detail = html.fromstring(self.client.get(review_link).text)
+        hidden_labels = (
+            "Priorität speichern", "Lokaler Status", "Wowiport-Status", "ERP-Synchronisierung", "Monteur",
+            "Aktuelle Mieterkontakte", "Sachbearbeitung speichern", "Auftragsabschluss", "Terminvereinbarung",
+        )
+        for label in hidden_labels:
+            self.assertNotIn(label, detail.text_content())
+        self.assertFalse(detail.xpath('//*[@id="commissionPriority" or @id="tenantContacts" or @id="localOfficial"]'))
+        self.assertFalse(detail.xpath('//a[@href="#tenantContacts"] | //script[contains(@src, "tenant_contacts.js")]'))
+        for label in ("Neu erteilen", "Zur Kenntnis genommen", "Nicht zuständig", "Auftragsdaten",
+                      "Zusatzinformationen", "Auftragspositionen", "Armatur tauschen", "Dateien und Fotos"):
+            self.assertIn(label, detail.text_content())
+        history, = detail.xpath('//details[summary[normalize-space()="Verlauf"]]')
+        self.assertNotIn("open", history.attrib)
+        self.assertIn("Auftrag im Web erfasst", history.text_content())
+        self.assertEqual(detail.xpath('//a[normalize-space()="Zurück"]/@href'), [context["review_list_url"]])
+        redirect = self.client.post(f"/admin/commissions/{self.source.id}/attachments",
+                                    data={"return_to": context["review_list_url"]})
+        self.assertEqual(redirect.location, review_link)
+
+        response = self.client.get("/admin/commissions?local_status=rejected")
+        order_link, = html.fromstring(response.text).xpath('//a[normalize-space()="A-9001"]/@href')
+        for path in (order_link, f"/admin/commissions/{self.source.id}"):
+            with self.subTest(path=path):
+                detail = html.fromstring(self.client.get(path).text)
+                for label in hidden_labels:
+                    self.assertIn(label, detail.text_content())
+                self.assertFalse(detail.xpath('//details[summary[normalize-space()="Verlauf"]]'))
+                self.assertIn("Auftrag im Web erfasst", detail.text_content())
+
+    def test_review_omits_only_duplicate_position_text_and_keeps_distinct_details(self):
+        response, _ = self.view("/admin/commission-reviews")
+        link, = html.fromstring(response.text).xpath('//a[normalize-space()="A-9001"]/@href')
+        position = self.source.positions[0]
+        self.source.title = position.commission_text
+        self.db.session.commit()
+        detail = html.fromstring(self.client.get(link).text)
+        self.assertEqual(detail.text_content().count("Armatur tauschen"), 1)
+        self.assertIn("Schlüssel abholen", detail.text_content())
+        table, = detail.xpath('//table[.//th[normalize-space()="Artikelnummer"]]')
+        self.assertEqual(len(table.xpath('.//th')), len(table.xpath('.//td')))
+        self.assertIn("7", table.xpath('.//td/text()'))
+        regular = html.fromstring(self.client.get(f"/admin/commissions/{self.source.id}").text)
+        self.assertEqual(regular.text_content().count("Armatur tauschen"), 2)
+
+        position.commission_text = None
+        position.internal_description = self.source.title
+        self.db.session.commit()
+        detail = html.fromstring(self.client.get(link).text)
+        self.assertEqual(detail.text_content().count("Armatur tauschen"), 1)
+
+        self.source.positions.append(self.models.CommissionPosition(
+            position_index=1, commission_text="Abfluss prüfen", units=1,
+        ))
+        self.db.session.commit()
+        detail = html.fromstring(self.client.get(link).text)
+        texts = detail.xpath('//table[.//th[normalize-space()="Auftragstext"]]//tbody/tr/td[3]/text()')
+        self.assertEqual(texts, ["Armatur tauschen", "Abfluss prüfen"])
+
+    def test_pending_order_links_open_the_same_review_without_priority_editor(self):
+        order = self.models.Commission(
+            title="Heizung prüfen", created_by=self.creator, local_status="waiting_for_approval",
+            approval_state="pending", approval_approver=self.reviewer,
+        )
+        self.db.session.add(order)
+        self.db.session.commit()
+        self.login(self.reviewer)
+        response, context = self.view("/admin/commission-reviews?status=waiting_for_approval")
+        links = html.fromstring(response.text).xpath('//tbody//a/@href')
+        self.assertEqual(len(links), 2)
+        self.assertEqual(links[0], links[1])
+        detail = html.fromstring(self.client.get(links[1]).text)
+        self.assertFalse(detail.xpath('//select[@name="priority"]'))
+        self.assertEqual(detail.xpath('//form[@action=$url]//input[@name="return_to"]/@value',
+                                      url=f"/admin/commissions/{order.id}/approve"), [context["review_list_url"]])
 
     def test_foremen_see_every_creators_review_without_receiving_their_resolution_permissions(self):
         self.login(self.reviewer)

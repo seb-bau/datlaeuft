@@ -130,6 +130,7 @@
 
         <tbody>
           {% for item in items %}
+          {% set detail_url = url_for('admin.commission_detail', commission_id=item.id, return_to=review_list_url) %}
           <tr
             class="{% if item.local_status == 'completion_review' %}table-danger{% elif item.local_status == 'tenant_charge_review' %}table-warning{% endif %}"
           >
@@ -153,7 +154,7 @@
             </td>
 
             <td>
-              <a href="{{ url_for('admin.commission_detail', commission_id=item.id) }}">
+              <a href="{{ detail_url }}">
                 {{ item.erp_idnum or item.code or item.id }}
               </a>
             </td>
@@ -245,7 +246,7 @@
               </div>
               {% endif %}
               {% if item.approval_state == 'pending' %}
-              <a class="btn btn-sm btn-primary" href="{{ url_for('admin.commission_detail', commission_id=item.id) }}">Freigabe prüfen</a>
+              <a class="btn btn-sm btn-primary" href="{{ detail_url }}">Freigabe prüfen</a>
               {% endif %}
             </td>
           </tr>

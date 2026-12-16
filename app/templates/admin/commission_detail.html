@@ -135,6 +135,7 @@
 <div class="alert alert-success py-2">Freigegeben durch {{ item.approved_by.display_name if item.approved_by else 'einen anderen Sachbearbeiter' }} am {{ format_execution_datetime(item.approved_at) }}.</div>
 {% endif %}
 
+{% if not is_commission_review %}
 <form method="post"
       action="{{ url_for('admin.commission_priority', commission_id=item.id) }}"
       class="card card-body shadow-sm mb-4">
@@ -161,6 +162,7 @@
     {% endif %}
   </div>
 </form>
+{% endif %}
 
 {% if item.local_status == "completion_review" %}
 <div class="alert {{ 'alert-secondary' if item.review_resolved_at else 'alert-danger' }}">
@@ -193,6 +195,7 @@
 </div>
 {% endif %}
 
+{% if not is_commission_review %}
 <div class="row g-3 mb-4">
   <div class="col-md-3">
     <div class="card shadow-sm h-100">
@@ -253,6 +256,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 
 <div class="card shadow-sm mb-4">
   <div class="card-header fw-semibold">
@@ -275,10 +279,15 @@
             <td>{{ item.apartment_location or "–" }}</td>
           </tr>
           <tr>
+            {% if is_commission_review and item.object_type == 'license_agreement' %}
+            <th>Ansprechpartner</th>
+            <td colspan="3">{{ item.contact_person or "–" }}</td>
+            {% else %}
             <th>Mieter</th>
             <td>{% if item.object_type == 'license_agreement' %}<a href="#tenantContacts">Aktuelle Mieterkontakte</a>{% else %}{{ item.tenant_name or "–" }}{% endif %}</td>
             <th>Ansprechpartner</th>
             <td>{{ item.contact_person or "–" }}</td>
+            {% endif %}
           </tr>
           {% for label, value in [('Melder', item.reporter), ('Weitere Betroffene', item.other_affected)] %}
           {% if value and value|trim %}
@@ -322,6 +331,7 @@
   </div>
 </div>
 
+{% if not is_commission_review %}
 {% if item.object_type == 'license_agreement' %}
 <div class="card shadow-sm mb-4">
   <div class="card-body">
@@ -385,6 +395,7 @@
     </form>
   </div>
 </div>
+{% endif %}
 
 <div
   class="card shadow-sm mb-4"
@@ -510,6 +521,9 @@
   </div>
 </div>
 
+{% set single_position = item.positions[0] if is_commission_review and item.positions|length == 1 else none %}
+{% set duplicate_text = single_position and (single_position.commission_text or single_position.description or '')|trim == item.display_title|trim %}
+{% set duplicate_description = duplicate_text and (single_position.internal_description or '')|trim == item.display_title|trim %}
 <div class="card shadow-sm mb-4">
   <div class="card-header fw-semibold">
     Auftragspositionen
@@ -521,8 +535,8 @@
           <tr>
             <th>Position</th>
             <th>Artikelnummer</th>
-            <th>Auftragstext</th>
-            <th>Interne Beschreibung</th>
+            {% if not duplicate_text %}<th>Auftragstext</th>{% endif %}
+            {% if not duplicate_description %}<th>Interne Beschreibung</th>{% endif %}
             <th>Menge</th>
             <th>Leistungskatalog-ID</th>
             <th>Gewerk-ID</th>
@@ -533,8 +547,8 @@
           <tr>
             <td>{{ position.position_number or position.position_index + 1 }}</td>
             <td>{{ position.display_article_number }}</td>
-            <td>{{ position.commission_text or position.description or "" }}</td>
-            <td>{{ position.internal_description or "" }}</td>
+            {% if not duplicate_text %}<td>{{ position.commission_text or position.description or "" }}</td>{% endif %}
+            {% if not duplicate_description %}<td>{{ position.internal_description or "" }}</td>{% endif %}
             <td>{{ position.units }}</td>
             <td>{{ position.service_catalog_erp_id or "" }}</td>
             <td>{{ position.craft_activity_erp_id or "" }}</td>
@@ -552,6 +566,7 @@
   </div>
 </div>
 
+{% if not is_commission_review %}
 {% if item.completion_submitted_at or item.completion_successful is not none %}
 <div class="card shadow-sm mb-4">
   <div class="card-header fw-semibold">
@@ -666,6 +681,7 @@
     </div>
   </div>
 </div>
+{% endif %}
 
 <div class="card shadow-sm mb-4">
   <div class="card-header fw-semibold">
@@ -766,9 +782,14 @@
 </div>
 
 <div class="card shadow-sm">
+  {% if is_commission_review %}
+  <details>
+    <summary class="card-header fw-semibold">Verlauf</summary>
+  {% else %}
   <div class="card-header fw-semibold">
     Verlauf
   </div>
+  {% endif %}
   <div class="card-body p-0">
     <div class="table-responsive">
       <table class="table table-sm table-striped datatable mb-0 detail-table">
@@ -807,11 +828,14 @@
       </table>
     </div>
   </div>
+  {% if is_commission_review %}</details>{% endif %}
 </div>
 {% include 'admin/_document_preview.html' %}
 {% endblock %}
 
 {% block scripts %}
+{% if not is_commission_review %}
 <script src="{{ url_for('static', filename='js/tenant_contacts.js') }}" defer></script>
+{% endif %}
 {% endblock %}
 
