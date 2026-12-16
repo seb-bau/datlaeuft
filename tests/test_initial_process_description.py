@@ -129,6 +129,7 @@ class InitialProcessDescriptionTests(unittest.TestCase):
             "format_manual_appointment": lambda item: "", "format_local_datetime": str,
             "commission_wowiport_url": lambda item: None, "can_approve_commission": lambda *args: False,
             "commission_list_return_url": lambda: "/admin/commissions",
+            "url_for": {"admin.commission_reviews": "/admin/commission-reviews"}.__getitem__,
             "external_commission_or_404": lambda public_id: self.commission,
             "external_commission_photos": lambda item: [], "WowiportService": lambda: self.remote,
             "or_": or_, "uuid4": uuid4,
