@@ -402,7 +402,7 @@ def _template_bulk_fields(categories):
     return [
         {"name": "category_id", "label": "Kategorie", "convert": int,
          "choices": [(str(category.id), category.name) for category in categories]},
-        {"name": "requires_duration", "label": "Tatsächliche Prüfzeit", "convert": lambda value: value == "yes",
+        {"name": "requires_duration", "label": "Zeitabfrage in älteren App-Versionen", "convert": lambda value: value == "yes",
          "choices": [("yes", "Aktivieren"), ("no", "Deaktivieren")]},
         {"name": "time_allowance_minutes", "label": "Zeitpauschale (Minuten)", "convert": _time_allowance_minutes},
         {"name": "allow_not_present", "label": "„Nicht vorhanden“", "convert": _not_present_default,

@@ -37,7 +37,6 @@ from .models import (
     SafetyInspectionTemplateItem,
     SafetyInspectionTemplateVersion,
     SafetyInspectionTemplateVersionStatus,
-    SafetyInspectionTimeSurcharge,
     TimeEntry,
     User,
     WowiBuilding,
@@ -60,7 +59,7 @@ from .push_service import (
     enqueue_safety_inspection_push,
     enqueue_urgent_safety_defect_push,
 )
-from .safety_inspection_surcharges import validate_total_minutes
+from .safety_inspection_surcharges import inspection_time_allowances
 
 
 @dataclass(frozen=True)
@@ -1158,25 +1157,17 @@ def complete_safety_inspection_job(
 ) -> list[SafetyInspectionDefect]:
     ensure_job_editable(job, user)
     template = job.template_version.template
-    if template.requires_duration:
+    if duration_minutes is not None or template.requires_duration:
         if type(duration_minutes) is not int or not 1 <= duration_minutes <= 1440:
             raise ValueError("Bitte die tatsächliche Prüfzeit in ganzen Minuten zwischen 1 und 1440 eingeben.")
-    elif duration_minutes is not None:
-        raise ValueError("Dieser Prüfdetailplan verwendet keine tatsächliche Prüfzeit. Bitte die Prüfung neu laden.")
     validate_safety_inspection_results(
         job.results
     )
 
     job.time_surcharge_minutes = None
     minutes = duration_minutes
-    if not template.requires_duration and job.parent_job_id is None:
-        minutes = template.time_allowance_minutes
-        if minutes is not None and job.object_erp_id is not None:
-            surcharge = db.session.get(SafetyInspectionTimeSurcharge, (template.id, job.object_level, job.object_erp_id))
-            if surcharge is not None:
-                validate_total_minutes(minutes, surcharge.minutes)
-                minutes += surcharge.minutes
-                job.time_surcharge_minutes = surcharge.minutes
+    if duration_minutes is None:
+        minutes, job.time_surcharge_minutes = inspection_time_allowances([job]).get(job.id, (None, None))
 
     defects = []
 

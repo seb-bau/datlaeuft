@@ -8,7 +8,7 @@ Unter Prüfungen → Prüfdetailpläne → Kategorien verwalten können berechti
 
 Die authentifizierte API liefert `GET /api/safety-inspections/categories` sowie `GET /api/safety-inspections/categories/{id}/icon`. Der Symbolabruf liefert ein PNG oder HTTP 204 für das Platzhaltersymbol. HTTP 404 kennzeichnet eine unbekannte Kategorie. Symbole werden in WattNu einmal pro Kategorie und Benutzer/Backend dauerhaft gespeichert. Änderungen werden dort bewusst erst über Einstellungen → Prüfungen → Kategorie-Symbole neu einlesen übernommen.
 
-Unter **Prüfdetailpläne → Massenänderung** lassen sich Kategorie, tatsächliche Prüfzeit, Zeitpauschale und die Vorgabe für „Nicht vorhanden“ für mehrere Detailpläne und Prüfbausteine ändern. „Alle sichtbaren Zeilen auswählen“ berücksichtigt die Suche nach Name oder Kategorie. Bereits ausgewählte ausgeblendete Zeilen bleiben ausgewählt und zählen zur Gesamtzahl.
+Unter **Prüfdetailpläne → Massenänderung** lassen sich Kategorie, Zeitabfrage in älteren App-Versionen, Zeitpauschale und die Vorgabe für „Nicht vorhanden“ für mehrere Detailpläne und Prüfbausteine ändern. „Alle sichtbaren Zeilen auswählen“ berücksichtigt die Suche nach Name oder Kategorie. Bereits ausgewählte ausgeblendete Zeilen bleiben ausgewählt und zählen zur Gesamtzahl.
 
 ## „Nicht vorhanden“ zulassen oder sperren
 
@@ -33,7 +33,15 @@ In CSV- und XLSX-Dateien enthält die Spalte „Nicht vorhanden zulassen“ in d
 3. Bei Bedarf unter „Neu (Min.)“ einen eigenen Wert eintragen. Dieser hat für die jeweilige Zeile Vorrang. Mit `0` lässt sich die Pauschale entfernen. Sind beide Felder leer, bleibt die bisherige Pauschale erhalten.
 4. Die Anzahl der ausgewählten Zeilen prüfen und die Änderungen übernehmen.
 
-Bei aktivierter tatsächlicher Prüfzeit werden die erfassten Minuten gebucht. Die gespeicherte Pauschale kommt erst zum Einsatz, wenn die tatsächliche Prüfzeit deaktiviert ist. Die Einstellungen gelten für alle Versionen eines Detailplans und auch für offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Zeiten bleiben erhalten.
+Die Einstellungen gelten für alle Versionen eines Detailplans und auch für offene Prüfaufträge. Veröffentlichte Prüfinhalte und bereits gebuchte Zeiten bleiben erhalten.
+
+## Prüfzeit in WattNu bestätigen
+
+WattNu fragt bei jedem Abschluss die gesamte Prüfzeit ab. Der Prüfer kann die vorgeschlagene Zeit bestätigen oder ändern. Ohne Pauschale bleibt das Feld leer und der Prüfer muss 1 bis 1440 ganze Minuten eingeben. Auch eine Ergänzungsprüfung am Spielplatz benötigt eine eigene Zeitangabe. Die Pauschale der Hauptprüfung wird dafür kein zweites Mal vorgeschlagen.
+
+Das Backend zuerst aktualisieren. Es liefert die Vorgabe pro Auftrag als `suggested_duration_minutes`. WattNu übermittelt die bestätigte Gesamtzeit als `duration_minutes`. Diese Zeit wird auch dann gebucht, wenn sich der Plan vor der Synchronisierung eines Offline-Abschlusses ändert.
+
+Die Option „Prüfzeit auch in älteren App-Versionen abfragen“ betrifft die bisherige Zeitabfrage. Ist sie aktiv, verlangt das Backend auch dort eine Zeitangabe. Sonst gilt für ältere Abschlüsse ohne übermittelte Minuten die beim Eingang gültige Pauschale einschließlich Zuschlag. Fehlt die Pauschale, entsteht in diesem Fall nur das Protokoll.
 
 Der Server prüft die vollständige Auswahl und alle Änderungswerte vor dem Speichern. Änderungen und Audit-Einträge werden gemeinsam in einer Transaktion gespeichert. Pro geändertem Detailplan werden Benutzer, vorherige und neue Werte protokolliert. Die Berechtigung entspricht der Einzelbearbeitung.
 
@@ -55,4 +63,4 @@ Die Spalte „Zuschlag“ ist optional. Der gemeinsame Wert im Formular gilt fü
 
 Der Zuschlag gilt für alle Versionen des Detailplans und genau das geprüfte Objekt, bestimmt durch Prüfebene und ERP-ID. Ein Gebäudezuschlag gilt damit nur für Prüfungen am Gebäude. Prüfungen einzelner Nutzungseinheiten benötigen eigene Regeln. Spielplatzprüfungen und Prüfbausteine erhalten keine eigenen Objektzuschläge.
 
-Beim Abschluss im Backend zählt die dann gültige Pauschale, auch bei der Synchronisierung von Offline-Abschlüssen. Bei 20 Minuten Grundpauschale und 10 Minuten Zuschlag werden 30 Minuten gebucht. Steigt die Grundpauschale auf 25 Minuten, werden künftig 35 Minuten gebucht. Ohne Grundpauschale oder bei aktivierter tatsächlicher Prüfzeit bleiben die Zuschläge gespeichert und ruhen. In abgeschlossenen Prüfaufträgen ist die gebuchte Aufteilung auch nach späteren Änderungen sichtbar.
+Bei 20 Minuten Grundpauschale und 10 Minuten Zuschlag schlägt WattNu 30 Minuten vor. Ändert der Prüfer den Wert auf 25 Minuten, bucht das Backend genau 25 Minuten. Der Zuschlag ist im Vorschlag bereits enthalten. Ohne Grundpauschale bleiben die Zuschläge gespeichert und ruhen.

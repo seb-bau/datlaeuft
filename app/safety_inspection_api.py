@@ -54,6 +54,7 @@ from .safety_inspection_service import (
     ensure_job_editable,
     update_safety_inspection_result,
 )
+from .safety_inspection_surcharges import inspection_time_allowances
 from .utils import ensure_utc, iso_datetime
 from .safety_inspection_document import (
     SafetyInspectionDocumentError,
@@ -210,6 +211,7 @@ def safety_inspections() -> Any:
     progress_by_job = _safety_inspection_progress_by_job(
         [item.id for item in items]
     )
+    allowances = inspection_time_allowances(items)
     query_duration_ms = (perf_counter() - query_started_at) * 1000
 
     serialization_started_at = perf_counter()
@@ -219,6 +221,7 @@ def safety_inspections() -> Any:
                 item,
                 user,
                 progress=progress_by_job[item.id],
+                allowances=allowances,
             )
             for item in items
         ],
@@ -467,6 +470,12 @@ def update_safety_inspection_result_api(
     )
 
 
+def _completion_duration_minutes(data: dict[str, Any]) -> int | None:
+    if "duration_minutes" in data and data["duration_minutes"] is None:
+        raise ValueError("Bitte die Prüfzeit in Minuten eingeben.")
+    return data.get("duration_minutes")
+
+
 @safety_inspection_api_bp.post(
     "/safety-inspections/<int:job_id>/complete"
 )
@@ -498,7 +507,7 @@ def complete_safety_inspection(
             overall_note=data.get(
                 "overall_note"
             ),
-            duration_minutes=data.get("duration_minutes"),
+            duration_minutes=_completion_duration_minutes(data),
         )
 
         audit(
@@ -1120,7 +1129,11 @@ def serialize_safety_inspection_job(
     viewer: User,
     include_details: bool = False,
     progress: dict[str, int] | None = None,
+    allowances: dict[int, tuple[int, int | None]] | None = None,
 ) -> dict[str, Any]:
+    if allowances is None:
+        allowances = inspection_time_allowances([job])
+    suggested_minutes, _ = allowances.get(job.id, (None, None))
     if progress is None:
         progress = {
             "result_count": len(job.results),
@@ -1230,6 +1243,7 @@ def serialize_safety_inspection_job(
         "visit": job.visit_data,
         "overall_note": job.overall_note,
         "duration_minutes": job.duration_minutes,
+        "suggested_duration_minutes": suggested_minutes,
         "started_at": iso_datetime(
             job.started_at
         ),
@@ -1527,9 +1541,10 @@ def safety_inspection_offline_details() -> Any:
             lock_playground_scope(item)
     db.session.commit()
     by_id = {item.id: item for item in items}
+    allowances = inspection_time_allowances(items)
     return jsonify({
         "items": [
-            serialize_safety_inspection_job(by_id[job_id], user, include_details=True)
+            serialize_safety_inspection_job(by_id[job_id], user, include_details=True, allowances=allowances)
             for job_id in ids
             if job_id in by_id
         ],
@@ -1817,7 +1832,7 @@ def safety_inspection_offline_operation(job_id: int) -> Any:
                 user,
                 overall_note=data.get("overall_note"),
                 occurred_at=occurred_at,
-                duration_minutes=data.get("duration_minutes"),
+                duration_minutes=_completion_duration_minutes(data),
             )
 
         job.updated_at = utc_now()

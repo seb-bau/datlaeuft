@@ -452,7 +452,9 @@ class SafetyInspectionTimeTests(unittest.TestCase):
 
     def test_time_allowance_is_editable_on_a_published_detail_plan(self):
         manager = self.web_client(self.manager_id)
-        self.assertIn(b'name="time_allowance_minutes"', manager.get(self.template_url).data)
+        page = manager.get(self.template_url).get_data(as_text=True)
+        self.assertIn('name="time_allowance_minutes"', page)
+        self.assertIn("Die aktuelle App fragt die Prüfzeit bei jedem Abschluss ab.", page)
         response = manager.post(self.template_url + "/time-allowance", data={"time_allowance_minutes": "45"})
         self.assertEqual(response.status_code, 302)
         invalid = manager.post(
@@ -552,7 +554,7 @@ class SafetyInspectionTimeTests(unittest.TestCase):
             self.assertEqual(entry.minutes, 35)
             self.assertIsNotNone(entry.safety_inspection_protocol_id)
 
-    def test_job_without_allowance_creates_only_the_protocol(self):
+    def test_legacy_completion_without_allowance_creates_only_the_protocol(self):
         manager = self.surcharge_manager()
         self.assertEqual(manager.post(self.surcharge_url, data={
             "action": "save", "target": "economic_unit:7", "minutes": "5",
@@ -630,6 +632,10 @@ class SafetyInspectionTimeTests(unittest.TestCase):
         }).status_code, 302)
         manager.post(self.template_url + "/time-allowance", data={"time_allowance_minutes": "35", "requires_duration": "on"})
         headers = self.auth(self.craftsman_id)
+        item = self.client.get(self.api_url, headers=headers).json["item"]
+        self.assertEqual(item["suggested_duration_minutes"], 45)
+        self.assertIsNone(item["duration_minutes"])
+        self.assertEqual(self.client.post(self.api_url + "/complete", json={}, headers=headers).status_code, 409)
         for duration in (None, 0, -1, 1441, True, 2.5, "30"):
             response = self.client.post(self.api_url + "/complete", json={"duration_minutes": duration}, headers=headers)
             self.assertEqual(response.status_code, 409, response.json)
@@ -665,11 +671,84 @@ class SafetyInspectionTimeTests(unittest.TestCase):
             entry = TimeEntry.query.one()
             self.assertEqual((entry.minutes, entry.service_date), (73, occurred_at.date()))
 
-    def test_flat_rate_plan_rejects_an_unexpected_duration(self):
-        response = self.client.post(self.api_url + "/complete", json={"duration_minutes": 62}, headers=self.auth(self.craftsman_id))
-        self.assertEqual(response.status_code, 409)
+    def test_flat_rate_suggests_the_total_online_and_offline_and_books_the_confirmed_value_once(self):
+        manager = self.surcharge_manager()
+        self.assertEqual(manager.post(self.surcharge_url, data={
+            "action": "save", "target": "economic_unit:7", "minutes": "10",
+        }).status_code, 302)
+        headers = self.auth(self.craftsman_id)
+        listing = self.client.get("/api/safety-inspections", headers=headers)
+        detail = self.client.get(self.api_url, headers=headers)
+        offline = self.client.post("/api/safety-inspections/offline-details", json={"ids": [self.job_id]}, headers=headers)
+        for item in (listing.json["items"][0], detail.json["item"], offline.json["items"][0]):
+            self.assertFalse(item["template"]["requires_duration"])
+            self.assertEqual(item["suggested_duration_minutes"], 45)
+            self.assertIsNone(item["duration_minutes"])
+        response = self.client.post(self.api_url + "/complete", json={"duration_minutes": 45}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["item"]["duration_minutes"], 45)
+        self.assertIsNone(response.json["item"]["suggested_duration_minutes"])
         with self.app.app_context():
+            entry = TimeEntry.query.one()
+            self.assertEqual((entry.minutes, entry.work_minutes), (45, 45))
+
+    def test_flat_rate_can_be_edited_and_validates_whole_minutes(self):
+        headers = self.auth(self.craftsman_id)
+        self.assertEqual(self.client.get(self.api_url, headers=headers).json["item"]["suggested_duration_minutes"], 35)
+        for duration in (None, 0, -1, 1441, True, 2.5, "30"):
+            with self.subTest(duration=duration):
+                response = self.client.post(self.api_url + "/complete", json={"duration_minutes": duration}, headers=headers)
+                self.assertEqual(response.status_code, 409, response.json)
+        response = self.client.post(self.api_url + "/complete", json={"duration_minutes": 62}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        with self.app.app_context():
+            entry = TimeEntry.query.one()
+            self.assertEqual((entry.minutes, entry.work_minutes, entry.safety_inspection_job.duration_minutes), (62, 62, 62))
+
+    def test_without_allowance_there_is_no_suggestion_and_entered_minutes_are_booked(self):
+        with self.app.app_context():
+            db.session.get(SafetyInspectionTemplate, self.template_id).time_allowance_minutes = None
+            db.session.commit()
+        headers = self.auth(self.craftsman_id)
+        item = self.client.get(self.api_url, headers=headers).json["item"]
+        self.assertIsNone(item["suggested_duration_minutes"])
+        response = self.client.post(self.api_url + "/complete", json={"duration_minutes": 1}, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        with self.app.app_context():
+            self.assertEqual(TimeEntry.query.one().minutes, 1)
+
+    def test_offline_completion_rejects_empty_or_invalid_minutes_before_booking(self):
+        headers = self.auth(self.craftsman_id)
+        path = self.api_url + "/offline-operations"
+        for value in (None, 0, False, 2.5, 1441):
+            with self.subTest(value=value):
+                operation = {"operation_id": str(uuid4()), "job_id": self.job_id, "kind": "complete", "duration_minutes": value}
+                response = self.client.post(path, json=operation, headers=headers)
+                self.assertEqual(response.status_code, 409, response.json)
+        with self.app.app_context():
+            self.assertIsNone(db.session.get(SafetyInspectionJob, self.job_id).completed_at)
             self.assertEqual(TimeEntry.query.count(), 0)
+            self.assertEqual(SafetyInspectionProtocol.query.count(), 0)
+
+    def test_offline_flat_rate_override_survives_later_surcharge_changes_and_replays(self):
+        manager = self.surcharge_manager()
+        headers = self.auth(self.craftsman_id)
+        data = {"action": "save", "target": "economic_unit:7", "minutes": "10"}
+        self.assertEqual(manager.post(self.surcharge_url, data=data).status_code, 302)
+        self.assertEqual(self.client.get(self.api_url, headers=headers).json["item"]["suggested_duration_minutes"], 45)
+        occurred_at = datetime.combine(date.today() - timedelta(days=1), time(12), ZoneInfo("Europe/Berlin"))
+        operation = {"operation_id": str(uuid4()), "job_id": self.job_id, "kind": "complete",
+                     "occurred_at": occurred_at.isoformat(), "duration_minutes": 38}
+        self.assertEqual(manager.post(self.surcharge_url, data={**data, "minutes": "15"}).status_code, 302)
+        path = self.api_url + "/offline-operations"
+        response = self.client.post(path, json=operation, headers=headers)
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(self.client.post(path, json=operation, headers=headers).json, response.json)
+        with self.app.app_context():
+            entry = TimeEntry.query.one()
+            self.assertEqual((entry.minutes, entry.work_minutes, entry.service_date), (38, 38, occurred_at.date()))
+            self.assertEqual(entry.safety_inspection_job.duration_minutes, 38)
+            self.assertIsNone(entry.safety_inspection_job.time_surcharge_minutes)
 
     def test_categories_can_be_created_assigned_after_publication_and_filtered(self):
         manager = self.web_client(self.manager_id)
