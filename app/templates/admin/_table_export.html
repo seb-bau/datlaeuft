@@ -1,0 +1,20 @@
+{% macro table_export(table_id, filename, title) %}
+<div class="dropdown" data-export-table="{{ table_id }}" data-filename="{{ filename }}" data-sheet="{{ title }}">
+  <button
+    type="button"
+    class="btn btn-outline-primary dropdown-toggle"
+    data-bs-toggle="dropdown"
+    aria-expanded="false"
+    aria-label="{{ title }} exportieren"
+    disabled
+  >
+    <i class="bi bi-download me-1" aria-hidden="true"></i>
+    <span>Exportieren</span>
+  </button>
+  <ul class="dropdown-menu dropdown-menu-end">
+    <li><button type="button" class="dropdown-item" data-format="csv">CSV (.csv)</button></li>
+    <li><button type="button" class="dropdown-item" data-format="xlsx">Excel (.xlsx)</button></li>
+  </ul>
+  <div class="small text-danger mt-1" role="alert" hidden></div>
+</div>
+{% endmacro %}
