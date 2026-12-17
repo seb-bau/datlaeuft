@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "admin/_table_export.html" import table_export %}
 {% block title %}Prüfgruppe{% endblock %}
 {% block content %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
@@ -650,13 +651,17 @@
           ></div>
         </div>
 
-        <input
-          id="previewFilter"
-          class="form-control"
-          type="search"
-          placeholder="Vorschau durchsuchen"
-          style="max-width: 320px"
-        >
+        <div class="d-flex flex-wrap align-items-center gap-2">
+          <input
+            id="previewFilter"
+            class="form-control"
+            type="search"
+            placeholder="Vorschau durchsuchen"
+            aria-label="Vorschau durchsuchen"
+            style="width: 320px; max-width: 100%"
+          >
+          {{ table_export("previewTable", "pruefgruppen-objekte", "Betroffene Objekte") }}
+        </div>
       </div>
 
       <div
@@ -669,6 +674,7 @@
         style="max-height: 480px"
       >
         <table
+          id="previewTable"
           class="table table-sm table-striped align-middle mb-0"
         >
           <thead class="table-light sticky-top">
@@ -842,6 +848,7 @@ function escapeHtml(value) {
 function invalidateObjectPreview() {
   objectPreview.classList.add("d-none");
   previewRows = [];
+  previewTableBody.replaceChildren();
 }
 
 function renderPreviewRows() {
@@ -861,6 +868,10 @@ function renderPreviewRows() {
         )
       ))
     : previewRows;
+
+  previewSummary.textContent = filterValue
+    ? `${visibleRows.length} von ${previewRows.length} angezeigt`
+    : `${previewRows.length} ${previewRows.length === 1 ? "Objekt" : "Objekte"} betroffen`;
 
   if (!visibleRows.length) {
     previewTableBody.innerHTML = `
@@ -950,6 +961,8 @@ async function loadObjectPreview() {
 
     const payload = await response.json();
 
+    if (objectPreview.classList.contains("d-none")) return;
+
     if (!response.ok) {
       throw new Error(
         payload.error
@@ -958,9 +971,6 @@ async function loadObjectPreview() {
     }
 
     previewRows = payload.items || [];
-    previewSummary.textContent =
-      `${payload.count} Objekte betroffen`;
-
     if (payload.count === 0) {
       previewState.className =
         "alert alert-warning py-2 mb-3";
@@ -1383,6 +1393,7 @@ targetTableBody.addEventListener(
     );
 
     renderTargets();
+    invalidateObjectPreview();
   }
 );
 
@@ -1459,4 +1470,7 @@ filterTaskTemplates();
 updateAssignmentUi();
 updateCorrectiveOrdersUi();
 </script>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/table_export.js') }}"></script>
 {% endblock %}

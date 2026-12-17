@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "admin/_table_export.html" import table_export %}
 {% block title %}Aufträge{% endblock %}
 {% block content %}
 <style>
@@ -191,6 +192,7 @@
       </a>
     </form>
 
+    {{ table_export("commissionTable", "auftraege", "Aufträge") }}
     <a
       class="btn btn-primary"
       href="{{ url_for('admin.commission_create') }}"
@@ -201,7 +203,7 @@
 </div>
 <div class="card shadow-sm">
   <div class="card-body">
-    <table class="table table-striped datatable" {% if not request.args.get("dashboard") %}data-state-key="commission-list-{{ current_user.id }}-v3"{% endif %}>
+    <table id="commissionTable" class="table table-striped datatable" {% if not request.args.get("dashboard") %}data-state-key="commission-list-{{ current_user.id }}-v3"{% endif %}>
       <thead>
         <tr>
           <th>Nummer</th>
@@ -217,7 +219,7 @@
           <th>Handwerker</th>
           <th>Ausführung</th>
           <th>Bearbeitungsstand</th>
-          <th></th>
+          <th data-filter="false"><span class="visually-hidden">Übertragungsstatus</span></th>
         </tr>
       </thead>
       <tbody>
@@ -301,4 +303,7 @@
     </table>
   </div>
 </div>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/table_export.js') }}"></script>
 {% endblock %}
