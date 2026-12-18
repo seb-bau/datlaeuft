@@ -111,6 +111,7 @@ document.addEventListener("DOMContentLoaded", function () {
           input.addEventListener(
             "keydown",
             function (event) {
+              if (event.key === "Enter" && input.form) event.preventDefault();
               event.stopPropagation();
             }
           );
@@ -247,7 +248,7 @@ document.addEventListener("DOMContentLoaded", function () {
           searchPlaceholder: "Tabelle durchsuchen",
           lengthMenu: "_MENU_ Einträge pro Seite",
           info: "_START_ bis _END_ von _TOTAL_ Einträgen",
-          infoEmpty: "Keine Einträge vorhanden",
+          infoEmpty: table.dataset.infoEmpty || "Keine Einträge vorhanden",
           infoFiltered: "(gefiltert aus _MAX_ Einträgen)",
           zeroRecords: "Keine passenden Einträge gefunden",
           emptyTable: table.dataset.emptyMessage || "Keine Daten vorhanden",

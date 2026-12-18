@@ -18,8 +18,9 @@ function storage(values = new Map()) {
     getItem: key => values.get(key) || null, setItem: (key, value) => values.set(key, value), removeItem: key => values.delete(key), values};
 }
 
-function fixture({saved = storage(), search = "?creator=all&craftsman=user%3A1", stateKey = "commission-list-1", optIn = true, address = false} = {}) {
+function fixture({saved = storage(), search = "?creator=all&craftsman=user%3A1", stateKey = "commission-list-1", optIn = true, address = false, infoEmpty} = {}) {
   const table = new Element();
+  if (infoEmpty) table.dataset.infoEmpty = infoEmpty;
   if (optIn) table.dataset.stateKey = stateKey;
   const head = new Element();
   const titles = ["Nummer", "Titel", "Bearbeitungsstand", ""].map(text => Object.assign(new Element(), {textContent: text}));
@@ -159,9 +160,23 @@ test("unavailable or malformed storage does not prevent filtering", () => {
 
 test("other tables retain their existing behavior", () => {
   const state = fixture({optIn: false});
+  assert.equal(state.instance.options.language.infoEmpty, "Keine Einträge vorhanden");
   assert.equal(state.instance.options.stateSave, undefined);
   assert.equal(state.instance.options.stateLoadCallback, undefined);
   assert.equal(state.reset.listeners.click, undefined);
+});
+
+test("the preview footer reports totals and Enter in a column filter does not submit the group form", () => {
+  const {instance, inputs} = fixture({optIn: false, infoEmpty: "0 Einträge"});
+  const {layout, language} = instance.options;
+  assert.equal(layout.bottomStart, "info");
+  assert.match(language.info, /_TOTAL_/);
+  assert.match(language.infoFiltered, /_MAX_/);
+  assert.equal(language.infoEmpty, "0 Einträge");
+  inputs[0].form = {};
+  const event = {key: "Enter", preventDefault() { this.prevented = true; }, stopPropagation() {}};
+  inputs[0].listeners.keydown(event);
+  assert.equal(event.prevented, true);
 });
 
 function serverFixture({snapshot = null, succeeds = true} = {}) {
