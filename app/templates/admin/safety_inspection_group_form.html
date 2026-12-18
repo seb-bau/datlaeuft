@@ -633,49 +633,19 @@
     </div>
   </div>
 
-    <div
-    id="objectPreview"
-    class="border-top d-none"
-  >
+  <div id="objectPreview" class="border-top d-none">
     <div class="card-body">
-      <div
-        class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3"
-      >
-        <div>
-          <h2 class="h5 mb-1">
-            Betroffene Objekte
-          </h2>
-          <div
-            id="previewSummary"
-            class="text-muted"
-          ></div>
-        </div>
-
-        <div class="d-flex flex-wrap align-items-center gap-2">
-          <input
-            id="previewFilter"
-            class="form-control"
-            type="search"
-            placeholder="Vorschau durchsuchen"
-            aria-label="Vorschau durchsuchen"
-            style="width: 320px; max-width: 100%"
-          >
-          {{ table_export("previewTable", "pruefgruppen-objekte", "Betroffene Objekte") }}
-        </div>
+      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
+        <h2 class="h5 mb-0">Betroffene Objekte</h2>
+        {{ table_export("previewTable", "pruefgruppen-objekte", "Betroffene Objekte") }}
       </div>
 
-      <div
-        id="previewState"
-        class="alert alert-info py-2 mb-3 d-none"
-      ></div>
-
-      <div
-        class="table-responsive border rounded"
-        style="max-height: 480px"
-      >
+      <div id="previewResults" hidden>
         <table
           id="previewTable"
-          class="table table-sm table-striped align-middle mb-0"
+          class="table table-sm table-striped align-middle datatable"
+          data-empty-message="Der aktuelle Filter erfasst kein Objekt."
+          data-info-empty="0 Einträge"
         >
           <thead class="table-light sticky-top">
             <tr>
@@ -690,6 +660,7 @@
           <tbody id="previewTableBody"></tbody>
         </table>
       </div>
+      <div id="previewState" class="alert alert-info py-2 mb-3 d-none" role="status"></div>
     </div>
   </div>
 
@@ -818,23 +789,9 @@ const objectPreview =
   document.getElementById(
     "objectPreview"
   );
-const previewSummary =
-  document.getElementById(
-    "previewSummary"
-  );
-const previewState =
-  document.getElementById(
-    "previewState"
-  );
-const previewFilter =
-  document.getElementById(
-    "previewFilter"
-  );
-const previewTableBody =
-  document.getElementById(
-    "previewTableBody"
-  );
-let previewRows = [];
+const previewState = document.getElementById("previewState");
+const previewResults = document.getElementById("previewResults");
+const previewTable = document.getElementById("previewTable");
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -845,86 +802,56 @@ function escapeHtml(value) {
     .replaceAll("'", "&#039;");
 }
 
-function invalidateObjectPreview() {
-  objectPreview.classList.add("d-none");
-  previewRows = [];
-  previewTableBody.replaceChildren();
+function clearPreviewTable() {
+  previewResults.hidden = true;
+  if (window.DataTable?.isDataTable(previewTable)) {
+    const table = new DataTable.Api(previewTable);
+    table.clear().order([]).search("");
+    table.columns().search("");
+    previewTable.querySelectorAll("thead input").forEach(input => { input.value = ""; });
+    table.draw();
+  } else {
+    previewTable.tBodies[0].replaceChildren();
+  }
 }
 
-function renderPreviewRows() {
-  const filterValue =
-    previewFilter.value
-      .trim()
-      .toLocaleLowerCase("de");
+function invalidateObjectPreview() {
+  if (objectPreview.classList.contains("d-none")) return;
+  objectPreview.classList.add("d-none");
+  clearPreviewTable();
+}
 
-  const visibleRows = filterValue
-    ? previewRows.filter((row) => (
-        Object.values(row).some(
-          (value) => (
-            String(value ?? "")
-              .toLocaleLowerCase("de")
-              .includes(filterValue)
-          )
-        )
-      ))
-    : previewRows;
-
-  previewSummary.textContent = filterValue
-    ? `${visibleRows.length} von ${previewRows.length} angezeigt`
-    : `${previewRows.length} ${previewRows.length === 1 ? "Objekt" : "Objekte"} betroffen`;
-
-  if (!visibleRows.length) {
-    previewTableBody.innerHTML = `
-      <tr>
-        <td
-          colspan="6"
-          class="text-center text-muted py-4"
-        >
-          Keine passenden Objekte.
-        </td>
-      </tr>
-    `;
-    return;
+function createPreviewRow(item) {
+  const row = document.createElement("tr");
+  const values = [
+    item.object_type, item.id_num || "–", item.object_erp_id,
+    item.economic_unit || "–", item.building || "–"
+  ];
+  for (const value of values) {
+    row.insertCell().textContent = value;
   }
+  const address = row.insertCell();
+  address.textContent = item.address || "–";
+  if (item.location) {
+    const location = document.createElement("div");
+    location.className = "small text-muted";
+    location.textContent = item.location;
+    address.append(" ", location);
+  }
+  return row;
+}
 
-  previewTableBody.innerHTML =
-    visibleRows.map((row) => `
-      <tr>
-        <td>
-          ${escapeHtml(row.object_type)}
-        </td>
-        <td>
-          ${escapeHtml(row.id_num || "–")}
-        </td>
-        <td>
-          ${escapeHtml(row.object_erp_id)}
-        </td>
-        <td>
-          ${escapeHtml(
-            row.economic_unit || "–"
-          )}
-        </td>
-        <td>
-          ${escapeHtml(row.building || "–")}
-        </td>
-        <td>
-          <div>
-            ${escapeHtml(
-              row.address || "–"
-            )}
-          </div>
-          ${
-            row.location
-              ? `
-                <div class="small text-muted">
-                  ${escapeHtml(row.location)}
-                </div>
-              `
-              : ""
-          }
-        </td>
-      </tr>
-    `).join("");
+function renderPreviewRows(items) {
+  const rows = items.map(createPreviewRow);
+  previewResults.hidden = false;
+  if (window.DataTable?.isDataTable(previewTable)) {
+    const table = new DataTable.Api(previewTable);
+    table.rows.add(rows).draw();
+  } else {
+    previewTable.tBodies[0].replaceChildren(...rows);
+    previewState.className = "alert alert-info py-2 mb-3";
+    previewState.textContent = `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"} insgesamt. Sortierung und Filter sind nicht verfügbar.`;
+  }
 }
 
 async function loadObjectPreview() {
@@ -933,10 +860,7 @@ async function loadObjectPreview() {
   targetsJson.value =
     JSON.stringify(targetRows);
 
-  previewRows = [];
-  previewFilter.value = "";
-  previewSummary.textContent = "";
-  previewTableBody.innerHTML = "";
+  clearPreviewTable();
   objectPreview.classList.remove("d-none");
 
   previewState.className =
@@ -970,17 +894,8 @@ async function loadObjectPreview() {
       );
     }
 
-    previewRows = payload.items || [];
-    if (payload.count === 0) {
-      previewState.className =
-        "alert alert-warning py-2 mb-3";
-      previewState.textContent =
-        "Der aktuelle Filter erfasst kein Objekt.";
-    } else {
-      previewState.classList.add("d-none");
-    }
-
-    renderPreviewRows();
+    previewState.classList.add("d-none");
+    renderPreviewRows(payload.items || []);
   } catch (error) {
     previewState.className =
       "alert alert-danger py-2 mb-3";
@@ -1404,11 +1319,6 @@ craftActivity.addEventListener(
 previewButton.addEventListener(
   "click",
   loadObjectPreview
-);
-
-previewFilter.addEventListener(
-  "input",
-  renderPreviewRows
 );
 
 groupForm.addEventListener(

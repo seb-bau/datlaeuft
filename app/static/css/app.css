@@ -669,6 +669,11 @@ html {
   margin: 0;
 }
 
+#objectPreview .dt-layout-table > div {
+  max-height: 480px;
+  overflow: auto;
+}
+
 .app-body .dt-container .dt-layout-table > .dt-layout-cell,
 .app-body .dt-container .dt-layout-table > .dt-layout-full {
   display: block !important;
