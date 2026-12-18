@@ -1,6 +1,7 @@
 import logging
 import threading
 import time
+from contextlib import contextmanager
 from dataclasses import dataclass
 
 import pymysql
@@ -91,6 +92,11 @@ class Reports:
             self.lock.release()
 
     def _query(self, name: str, report: Report) -> dict[str, int]:
+        with self.transaction() as cursor:
+            return fetch_report(cursor, name, report)
+
+    @contextmanager
+    def transaction(self):
         with (
             pymysql.connect(
                 unix_socket=self.socket,
@@ -105,12 +111,18 @@ class Reports:
             connection.cursor() as cursor,
         ):
             cursor.execute("START TRANSACTION READ ONLY")
-            cursor.execute(f"SELECT {', '.join(report.columns)} FROM {name} LIMIT 2")
-            rows = cursor.fetchall()
-            connection.rollback()
-        if len(rows) != 1 or rows[0].keys() != report.columns.keys():
-            raise ValueError
-        row = rows[0]
-        if any(type(value) is not int or value < 0 for value in row.values()):
-            raise ValueError
-        return {label: row[key] for key, label in report.columns.items()}
+            try:
+                yield cursor
+            finally:
+                connection.rollback()
+
+
+def fetch_report(cursor, name, report):
+    cursor.execute(f"SELECT {', '.join(report.columns)} FROM {name} LIMIT 2")
+    rows = cursor.fetchall()
+    if len(rows) != 1 or rows[0].keys() != report.columns.keys():
+        raise ValueError
+    row = rows[0]
+    if any(type(value) is not int or value < 0 for value in row.values()):
+        raise ValueError
+    return {label: row[key] for key, label in report.columns.items()}

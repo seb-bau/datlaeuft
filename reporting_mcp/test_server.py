@@ -1,6 +1,7 @@
 import os
 import time
 import unittest
+from dataclasses import replace
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
@@ -228,6 +229,126 @@ class ServerTests(unittest.TestCase):
                 Identity.from_environment()
             os.environ["MCP_USER_ID"] = self.identity.user_id
             self.assertEqual(Identity.from_environment(), self.identity)
+            os.environ["MCP_ENABLE_DETAILS"] = "1"
+            with self.assertRaises(ValueError):
+                Identity.from_environment()
+            os.environ["MCP_ALLOWED_GROUP_ID"] = "none"
+            self.assertEqual(Identity.from_environment(), replace(self.identity, details=True))
             os.environ["MCP_RESOURCE_URL"] = "http://reports.example.org/mcp"
             with self.assertRaises(ValueError):
                 Identity.from_environment()
+
+    def enable_details(self, group_id=None):
+        identity = replace(self.identity, details=True, group_id=group_id)
+        app = create_server(identity, self.reports).streamable_http_app()
+        self.client = self.enterContext(
+            TestClient(
+                app,
+                base_url="http://127.0.0.1:8765",
+                headers={
+                    "Accept": "application/json, text/event-stream",
+                    "Authorization": "Bearer " + self.sign(scp="Reports.Read Details.Read"),
+                },
+            )
+        )
+        return identity
+
+    def test_details_need_opt_in_and_both_scopes(self):
+        self.assertTrue(self.call_report("data_catalog")["isError"])
+        identity = self.enable_details()
+        for scopes in ("Reports.Read", "Details.Read", "Reports.Read Details.ReadWrite"):
+            response = self.client.post(
+                "/mcp", headers={"Authorization": "Bearer " + self.sign(scp=scopes)}
+            )
+            self.assertEqual(response.status_code, 401)
+        metadata = self.client.get("/.well-known/oauth-protected-resource/mcp").json()
+        self.assertEqual(metadata["scopes_supported"], identity.scopes)
+        tools = self.rpc("tools/list")["tools"]
+        self.assertEqual(
+            {tool["name"] for tool in tools},
+            set(REPORTS) | {"data_catalog", "query_records", "building_coverage"},
+        )
+        for tool in tools:
+            self.assertEqual(tool["securitySchemes"][0]["scopes"], identity.scopes)
+            self.assertTrue(tool["annotations"]["readOnlyHint"])
+            self.assertFalse(tool["inputSchema"]["additionalProperties"])
+        self.assertTrue(
+            self.call_report("query_records", query={"dataset": "users", "sql": "test"})["isError"]
+        )
+        self.assertTrue(
+            self.call_report("query_records", query={"dataset": "users"}, sql="test")["isError"]
+        )
+        self.connect.assert_not_called()
+
+    def test_detail_mode_rechecks_account_and_permissions(self):
+        self.enable_details()
+        self.cursor.fetchall.side_effect = [
+            [{"foreman": 1}],
+            [],
+            [{"foreman": 1}],
+            [{"foreman": 1}],
+        ]
+        result = self.call_report("data_catalog")
+        self.assertFalse(result["isError"], result)
+        names = result["structuredContent"]["Bereiche"]
+        self.assertIn("commissions", names)
+        self.assertNotIn("invoices", names)
+        self.assertTrue(self.call_report("data_catalog")["isError"])
+        self.assertTrue(self.call_report("erp_queue")["isError"])
+        self.assertTrue(self.call_report("building_coverage", query={"plan_id": 1})["isError"])
+        self.assertEqual(self.connection.rollback.call_count, 4)
+        self.connection.commit.assert_not_called()
+
+    def test_detail_query_through_mcp(self):
+        self.enable_details()
+        self.cursor.description = [
+            ("id", pymysql.constants.FIELD_TYPE.LONG),
+            ("craftsman", pymysql.constants.FIELD_TYPE.VAR_STRING),
+        ]
+        self.cursor.fetchall.side_effect = [
+            [{"foreman": 1}],
+            [{"id": 8, "craftsman": "Max Mustermann"}],
+        ]
+        result = self.call_report(
+            "query_records",
+            query={
+                "dataset": "commissions",
+                "fields": ["id", "craftsman"],
+                "filters": [{"field": "craftsman", "operator": "eq", "value": "Max Mustermann"}],
+            },
+        )
+        self.assertFalse(result["isError"], result)
+        self.assertEqual(result["structuredContent"]["Zeilen"][0]["id"], 8)
+        self.assertEqual(
+            self.cursor.execute.call_args_list[0].args, ("START TRANSACTION READ ONLY",)
+        )
+        self.assertEqual(
+            self.cursor.execute.call_args_list[1].args[1],
+            (self.identity.user_id, self.identity.tenant_id, ""),
+        )
+        self.assertEqual(self.cursor.execute.call_args.args[1], ["Max Mustermann", 21, 0])
+        self.assertNotIn("Max Mustermann", self.cursor.execute.call_args.args[0])
+        self.connection.rollback.assert_called_once()
+
+    def test_detail_busy_or_database_error(self):
+        self.enable_details()
+        with self.reports.lock:
+            self.assertTrue(self.call_report("data_catalog")["isError"])
+        self.connect.assert_not_called()
+        self.cursor.execute.side_effect = pymysql.OperationalError(2000, "VERTRAULICH")
+        result = self.call_report("data_catalog")
+        self.assertTrue(result["isError"])
+        self.assertNotIn("VERTRAULICH", str(result))
+
+    def test_allowed_group_must_be_present_when_configured(self):
+        group = str(uuid4())
+        self.enable_details(group)
+        for groups in (None, group, [], [str(uuid4())]):
+            token = self.sign(scp="Reports.Read Details.Read", groups=groups)
+            response = self.client.post("/mcp", headers={"Authorization": "Bearer " + token})
+            self.assertEqual(response.status_code, 401)
+        self.client.headers["Authorization"] = "Bearer " + self.sign(
+            scp="Details.Read Reports.Read", groups=[group]
+        )
+        self.assertIn("tools", self.rpc("tools/list"))
+        self.connect.assert_not_called()
