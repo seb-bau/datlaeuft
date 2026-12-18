@@ -16,8 +16,8 @@ class TableExportTests(unittest.TestCase):
             group_id = SafetyInspectionGroup.query.one().id
         for path, target in (
             ("/admin/commissions?priority=high", '//table[@id="commissionTable"]'),
-            ("/admin/safety-inspections/groups/new", '//table[tbody[@id="previewTableBody"]]'),
-            (f"/admin/safety-inspections/groups/{group_id}", '//table[tbody[@id="previewTableBody"]]'),
+            ("/admin/safety-inspections/groups/new", '//table[tbody[@id="targetTableBody"]]'),
+            (f"/admin/safety-inspections/groups/{group_id}", '//table[tbody[@id="targetTableBody"]]'),
         ):
             with self.subTest(path=path):
                 page = html.fromstring(manager.get(path).data)
@@ -29,7 +29,7 @@ class TableExportTests(unittest.TestCase):
                 self.assertFalse(menu.xpath('.//button[not(@type="button")]'))
                 self.assertTrue(all(cell.text_content().strip() for cell in table.xpath('./thead/tr[1]/th')))
                 self.assertTrue(page.xpath('//script[contains(@src, "js/table_export.js")]'))
-                if table.get("id") == "previewTable":
+                if table.get("id") == "targetTable":
                     self.assertEqual(table.get("data-info-empty"), "0 Einträge")
                     self.assertEqual(len(table.xpath('./thead/tr[1]/th[not(@data-filter="false")]')), 6)
-                    self.assertFalse(page.xpath('//*[@id="objectPreview"]//input[@type="search"]'))
+                    self.assertFalse(page.xpath('//*[@id="groupObjects"]//input[@type="search"]'))

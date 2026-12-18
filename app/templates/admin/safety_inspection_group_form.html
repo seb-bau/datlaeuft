@@ -21,6 +21,7 @@
 
   {% if item.id %}
   <form
+    id="generateGroupForm"
     method="post"
     action="{{ url_for(
       'safety_inspection_admin.group_generate',
@@ -52,11 +53,9 @@
     name="csrf_token"
     value="{{ csrf_token() }}"
   >
-  <input
-    id="targetsJson"
-    type="hidden"
-    name="targets_json"
-  >
+  <input id="targetsJson" type="hidden" name="targets_json">
+  <input type="hidden" name="target_version" value="{{ target_version }}">
+  <input id="lockedLevel" type="hidden" name="object_level" value="{{ item.object_level or '' }}" {% if not target_rows %}disabled{% endif %}>
 
   <div class="card-header">
     Grunddaten
@@ -136,64 +135,23 @@
           rows="3"
         >{{ item.description or '' }}</textarea>
       </div>
-            <div class="col-md-3">
-        <label class="form-label">
-          Auswahlmodus
-        </label>
-        <select
-          id="selectionMode"
-          class="form-select"
-          name="selection_mode"
-          required
-        >
-          {% for value, label
-            in selection_mode_labels.items()
-          %}
-          <option
-            value="{{ value }}"
-            {% if item.selection_mode == value %}
-            selected
-            {% endif %}
-          >
-            {{ label }}
+      <div class="col-md-4">
+        <label class="form-label" for="objectLevel">Prüfebene</label>
+        <select id="objectLevel" class="form-select" name="object_level" required
+                aria-describedby="levelHelp" {% if target_rows %}disabled{% endif %}>
+          <option value="">Bitte auswählen</option>
+          {% for value, label in object_level_labels.items() %}
+          <option value="{{ value }}" {% if item.object_level == value %}selected{% endif %}>
+            {{ label }}{% if value == 'use_unit' %} (z. B. Wohnung){% endif %}
           </option>
           {% endfor %}
         </select>
-
-        <div
-          id="selectionModeHelp"
-          class="form-text"
-        ></div>
+        <div id="levelHelp" class="form-text" {% if not target_rows %}hidden{% endif %}>
+          Zum Wechseln der Prüfebene zuerst die Objektliste leeren.
+        </div>
       </div>
 
-      <div class="col-md-3">
-        <label class="form-label">
-          Prüfebene
-        </label>
-        <select
-          class="form-select"
-          name="object_level"
-          required
-        >
-          <option value="">
-            Bitte auswählen
-          </option>
-          {% for value, label
-            in object_level_labels.items()
-          %}
-          <option
-            value="{{ value }}"
-            {% if item.object_level == value %}
-            selected
-            {% endif %}
-          >
-            {{ label }}
-          </option>
-          {% endfor %}
-        </select>
-      </div>
-
-            <div class="col-md-3">
+      <div class="col-md-4">
         <label class="form-label" for="departmentSelect">
           Zuständige Abteilung
         </label>
@@ -218,7 +176,7 @@
         </select>
       </div>
 
-      <div class="col-md-3">
+      <div class="col-md-4">
         <label
           id="craftsmanLabel"
           class="form-label"
@@ -244,50 +202,6 @@
           {% endfor %}
         </select>
         <div id="craftsmanHelp" class="form-text"></div>
-      </div>
-            <div class="col-md-4">
-        <label class="form-label">
-          RegEx-Aktion
-        </label>
-        <select
-          class="form-select"
-          name="id_num_regex_action"
-        >
-          <option value="">
-            Kein RegEx-Filter
-          </option>
-          {% for value, label
-            in regex_action_labels.items()
-          %}
-          <option
-            value="{{ value }}"
-            {% if item.id_num_regex_action == value %}
-            selected
-            {% endif %}
-          >
-            {{ label }}
-          </option>
-          {% endfor %}
-        </select>
-      </div>
-
-      <div class="col-md-8">
-        <label class="form-label">
-          IdNum-RegEx
-        </label>
-        <input
-          class="form-control font-monospace"
-          name="id_num_regex"
-          value="{{ item.id_num_regex or '' }}"
-          maxlength="500"
-          placeholder="Beispiel: ^(10|20)\."
-        >
-        <div class="form-text">
-          Der Ausdruck wird auf die IdNum der
-          ausgewählten Prüfebene angewendet.
-          Manuelle Objekteinträge dienen danach
-          als Ausnahmen.
-        </div>
       </div>
 
       <div class="col-md-3">
@@ -315,25 +229,7 @@
         >
       </div>
 
-      <div class="col-md-9 d-flex flex-wrap align-items-end gap-4">
-        <div class="form-check mb-2">
-          <input
-            class="form-check-input"
-            id="includeVacancies"
-            type="checkbox"
-            name="include_vacancies"
-            {% if item.include_vacancies %}
-            checked
-            {% endif %}
-          >
-          <label
-            class="form-check-label"
-            for="includeVacancies"
-          >
-            Leerstände einbeziehen
-          </label>
-        </div>
-
+      <div class="col-md-6 d-flex flex-wrap align-items-end gap-3">
         <div class="form-check mb-2">
           <input
             class="form-check-input"
@@ -513,155 +409,73 @@
     </div>
   </div>
 
-    <div class="card-header border-top">
-    Objektauswahl
-  </div>
-
-      <div class="row g-3 mb-3">
-      <div class="col-md-5">
-        <label class="form-label" for="objectImportFile">
-          CSV- oder Excel-Datei
-        </label>
-        <input
-          id="objectImportFile"
-          class="form-control"
-          type="file"
-          accept=".csv,.xlsx,.xls"
-        >
-      </div>
-      <div class="col-md-4">
-        <label class="form-label" for="objectImportMode">
-          Importmodus
-        </label>
-        <select id="objectImportMode" class="form-select">
-          <option value="append">An vorhandene Liste anhängen</option>
-          <option value="replace">Vorhandene Liste ersetzen</option>
-        </select>
-      </div>
-      <div class="col-md-3 d-flex align-items-end">
-        <button
-          id="objectImportButton"
-          class="btn btn-outline-primary w-100"
-          type="button"
-        >
-          Objekte importieren
-        </button>
-      </div>
-    </div>
-    <div class="form-text mb-2">
-      Spalten: Objekttyp und IdNum.
-      Objekttyp: Wirtschaftseinheit, Gebäude oder Nutzungseinheit.
-      IdNum in Excel als Text formatieren, damit führende Nullen
-      erhalten bleiben. Es wird das erste Tabellenblatt gelesen.
-      Höchstens 5000 Zeilen und 5 MB.
-      Im Auswahlmodus Whitelist werden Objekte eingeschlossen,
-      im Auswahlmodus Blacklist ausgeschlossen.
-    </div>
-    <div
-      id="objectImportState"
-      class="small mb-3"
-      role="status"
-      aria-live="polite"
-    ></div>
-
-  <div class="card-body">
-    <div class="row g-3 mb-3">
-      <div class="col-md-8">
-        <label class="form-label">
-          Objekt suchen
-        </label>
-        <input
-          id="objectSearch"
-          class="form-control"
-          type="search"
-          placeholder="Nummer, Bezeichnung oder Adresse"
-        >
-      </div>
-
-      <div class="col-md-4 d-flex align-items-end">
-        <button
-          id="objectSearchButton"
-          class="btn btn-outline-primary w-100"
-          type="button"
-        >
-          Suchen
-        </button>
-      </div>
-    </div>
-
-    <div
-      id="objectSearchState"
-      class="small text-muted mb-2"
-    ></div>
-
-    <div
-      id="objectSearchResults"
-      class="list-group mb-4"
-    ></div>
-
-    <div class="table-responsive">
-      <table class="table table-sm align-middle">
-        <thead>
-          <tr>
-            <th>Objekt</th>
-            <th style="width: 220px">
-              Verwendung
-            </th>
-            <th
-              style="width: 120px"
-              data-filter="false"
-            >
-              Aktion
-            </th>
-          </tr>
-        </thead>
-        <tbody id="targetTableBody"></tbody>
-      </table>
-    </div>
-
-    <div
-      id="emptyTargets"
-      class="text-center text-muted py-4 d-none"
-    >
-      Noch keine Objekte ausgewählt.
-    </div>
-
-        <div class="form-text">
-      Übergeordnete Objekte können weiterhin
-      durch untergeordnete Einträge verfeinert
-      werden.
+  <div class="card-header border-top d-flex flex-wrap justify-content-between align-items-center gap-2">
+    <h2 class="h5 mb-0">Prüfobjekte <span class="badge text-bg-secondary" id="objectCount">{{ target_rows|length }}</span></h2>
+    <div class="d-flex flex-wrap gap-2">
+      {{ table_export("targetTable", "pruefgruppen-objekte", "Prüfobjekte") }}
+      <button id="openPicker" type="button" class="btn btn-primary" disabled>
+        <i class="bi bi-plus-lg me-1" aria-hidden="true"></i>Objekte hinzufügen
+      </button>
     </div>
   </div>
-
-  <div id="objectPreview" class="border-top d-none">
-    <div class="card-body">
-      <div class="d-flex flex-wrap justify-content-between align-items-center gap-3 mb-3">
-        <h2 class="h5 mb-0">Betroffene Objekte</h2>
-        {{ table_export("previewTable", "pruefgruppen-objekte", "Betroffene Objekte") }}
-      </div>
-
-      <div id="previewResults" hidden>
-        <table
-          id="previewTable"
-          class="table table-sm table-striped align-middle datatable"
-          data-empty-message="Der aktuelle Filter erfasst kein Objekt."
-          data-info-empty="0 Einträge"
-        >
-          <thead class="table-light sticky-top">
-            <tr>
-              <th>Ebene</th>
-              <th>IdNum</th>
-              <th>ERP-ID</th>
-              <th>Wirtschaftseinheit</th>
-              <th>Gebäude</th>
-              <th>Adresse/Lage</th>
-            </tr>
-          </thead>
-          <tbody id="previewTableBody"></tbody>
-        </table>
-      </div>
-      <div id="previewState" class="alert alert-info py-2 mb-3 d-none" role="status"></div>
+  <div class="card-body" id="groupObjects" data-import-url="{{ url_for('safety_inspection_admin.group_import_objects') }}">
+    <p class="small text-muted mb-2" id="objectHelp"></p>
+    <div class="alert alert-warning py-2" id="unavailableObjects" role="status" hidden></div>
+    <div class="d-flex flex-wrap gap-2 align-items-center">
+      <button id="removeObjects" class="btn btn-sm btn-outline-danger" type="button" disabled>Auswahl entfernen</button>
+      <button id="clearObjects" class="btn btn-sm btn-outline-danger" type="button" disabled>Liste leeren</button>
+      <span class="small text-muted" id="objectState" role="status"></span>
     </div>
+    {% macro select_all() %}
+    <th data-filter="false" data-export="false" data-dt-order="disable">
+      <label class="d-block mb-0" title="Alle gefilterten Treffer auf allen Seiten auswählen">
+        <input type="checkbox" class="form-check-input" disabled>
+        <span class="visually-hidden">Alle gefilterten Treffer auswählen</span>
+      </label>
+    </th>
+    {% endmacro %}
+    <table id="targetTable" class="table table-sm table-striped align-middle datatable"
+           data-empty-message="Noch keine Prüfobjekte hinzugefügt." data-info-empty="0 Einträge">
+      <thead class="table-light sticky-top">
+        <tr>
+          {{ select_all() }}
+          <th>Ebene</th>
+          <th>IdNum</th>
+          <th>ERP-ID</th>
+          <th>Wirtschaftseinheit</th>
+          <th>Gebäude</th>
+          <th>Adresse/Lage</th>
+        </tr>
+      </thead>
+      <tbody id="targetTableBody"></tbody>
+    </table>
+
+    <details class="mt-3">
+      <summary>Objekte aus CSV oder Excel importieren</summary>
+      <div class="row g-3 my-1">
+        <div class="col-md-5">
+          <label class="form-label" for="objectImportFile">CSV- oder Excel-Datei</label>
+          <input id="objectImportFile" class="form-control" type="file" accept=".csv,.xlsx,.xls">
+        </div>
+        <div class="col-md-4">
+          <label class="form-label" for="objectImportMode">Importmodus</label>
+          <select id="objectImportMode" class="form-select">
+            <option value="append">Liste ergänzen</option>
+            <option value="replace">Liste ersetzen</option>
+          </select>
+        </div>
+        <div class="col-md-3 d-flex align-items-end">
+          <button id="objectImportButton" class="btn btn-outline-primary w-100" type="button" disabled>Importieren</button>
+        </div>
+      </div>
+      <div class="form-text">
+        Die Spalten „Objekttyp“ und „IdNum“ werden aus dem ersten Tabellenblatt gelesen.
+        Als Objekttyp sind Wirtschaftseinheit, Gebäude und Nutzungseinheit möglich.
+        Übergeordnete Objekte werden einmalig in die gewählte Prüfebene aufgelöst.
+        IdNum in Excel als Text formatieren. Maximal 5.000 Zeilen und 5 MB.
+      </div>
+      <div id="objectImportState" class="small mt-2" role="status"></div>
+    </details>
   </div>
 
   <div
@@ -677,14 +491,6 @@
     </a>
 
     <div class="d-flex flex-wrap gap-2">
-      <button
-        id="previewButton"
-        class="btn btn-outline-primary"
-        type="button"
-      >
-        Betroffene Objekte anzeigen
-      </button>
-
       {% if item.id %}
       <button
         class="btn btn-outline-danger"
@@ -731,40 +537,65 @@
 </form>
 {% endif %}
 
+<div class="modal fade" id="objectPicker" tabindex="-1" aria-labelledby="pickerTitle" aria-hidden="true"
+     data-url="{{ url_for('safety_inspection_admin.group_candidates') }}">
+  <div class="modal-dialog modal-xl modal-dialog-scrollable">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h2 class="modal-title fs-5" id="pickerTitle">Objekte hinzufügen</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
+      </div>
+      <div class="modal-body">
+        <div class="row g-2">
+          <div class="col-md-6">
+            <label for="pickerMode" class="form-label">Auswahl</label>
+            <select id="pickerMode" class="form-select"></select>
+          </div>
+          <div class="col-md-3" id="usageFilter">
+            <label for="usageType" class="form-label">Nutzungsart</label>
+            <select id="usageType" class="form-select"></select>
+          </div>
+          <div class="col-md-3" id="occupancyFilter">
+            <label for="occupancy" class="form-label">Belegung</label>
+            <select id="occupancy" class="form-select">
+              <option value="all">Alle</option>
+              <option value="occupied">Nur vermietet</option>
+              <option value="vacant">Nur Leerstand</option>
+            </select>
+          </div>
+        </div>
+        <p class="form-text mb-0">Bereits zugeordnete Objekte sind ausgeblendet. Die Auswahl gilt einmalig für den aktuellen Bestand.</p>
+        <div class="mt-2" id="pickerState" role="status"></div>
+        <div id="pickerResults" hidden>
+          <table id="candidateTable" class="table table-sm table-striped align-middle datatable"
+                 data-info-empty="0 Einträge" data-empty-message="Keine weiteren Objekte verfügbar.">
+            <thead class="table-light sticky-top">
+              <tr>
+                {{ select_all() }}
+                <th>IdNum</th>
+                <th>ERP-ID</th>
+                <th>Wirtschaftseinheit</th>
+                <th>Gebäude</th>
+                <th>Adresse/Lage</th>
+                <th>Anzahl</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-secondary" data-bs-dismiss="modal">Abbrechen</button>
+        <button type="button" id="addObjects" class="btn btn-primary" disabled>Hinzufügen</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script type="application/json" id="initialObjects">{{ target_rows|tojson }}</script>
+<script type="application/json" id="levelLabels">{{ object_level_labels|tojson }}</script>
 <script>
-const targetRows = {{ target_rows|tojson }};
-const groupForm =
-  document.getElementById("groupForm");
-const targetsJson =
-  document.getElementById("targetsJson");
-const targetTableBody =
-  document.getElementById(
-    "targetTableBody"
-  );
-const emptyTargets =
-  document.getElementById("emptyTargets");
-const selectionMode =
-  document.getElementById(
-    "selectionMode"
-  );
-const selectionModeHelp =
-  document.getElementById(
-    "selectionModeHelp"
-  );
-const objectSearch =
-  document.getElementById("objectSearch");
-const objectSearchButton =
-  document.getElementById(
-    "objectSearchButton"
-  );
-const objectSearchResults =
-  document.getElementById(
-    "objectSearchResults"
-  );
-const objectSearchState =
-  document.getElementById(
-    "objectSearchState"
-  );
+const groupForm = document.getElementById("groupForm");
 const craftActivity =
   document.getElementById(
     "craftActivity"
@@ -776,346 +607,6 @@ const taskTemplate =
 const departmentSelect = document.getElementById("departmentSelect");
 const fallbackUserSelect = document.getElementById("fallbackUserSelect");
 const correctiveOrdersEnabled = document.getElementById("correctiveOrdersEnabled");
-const objectImportFile = document.getElementById("objectImportFile");
-const objectImportMode = document.getElementById("objectImportMode");
-const objectImportButton = document.getElementById("objectImportButton");
-const objectImportState = document.getElementById("objectImportState");
-let isImportingObjects = false;
-const previewButton =
-  document.getElementById(
-    "previewButton"
-  );
-const objectPreview =
-  document.getElementById(
-    "objectPreview"
-  );
-const previewState = document.getElementById("previewState");
-const previewResults = document.getElementById("previewResults");
-const previewTable = document.getElementById("previewTable");
-
-function escapeHtml(value) {
-  return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;")
-    .replaceAll("'", "&#039;");
-}
-
-function clearPreviewTable() {
-  previewResults.hidden = true;
-  if (window.DataTable?.isDataTable(previewTable)) {
-    const table = new DataTable.Api(previewTable);
-    table.clear().order([]).search("");
-    table.columns().search("");
-    previewTable.querySelectorAll("thead input").forEach(input => { input.value = ""; });
-    table.draw();
-  } else {
-    previewTable.tBodies[0].replaceChildren();
-  }
-}
-
-function invalidateObjectPreview() {
-  if (objectPreview.classList.contains("d-none")) return;
-  objectPreview.classList.add("d-none");
-  clearPreviewTable();
-}
-
-function createPreviewRow(item) {
-  const row = document.createElement("tr");
-  const values = [
-    item.object_type, item.id_num || "–", item.object_erp_id,
-    item.economic_unit || "–", item.building || "–"
-  ];
-  for (const value of values) {
-    row.insertCell().textContent = value;
-  }
-  const address = row.insertCell();
-  address.textContent = item.address || "–";
-  if (item.location) {
-    const location = document.createElement("div");
-    location.className = "small text-muted";
-    location.textContent = item.location;
-    address.append(" ", location);
-  }
-  return row;
-}
-
-function renderPreviewRows(items) {
-  const rows = items.map(createPreviewRow);
-  previewResults.hidden = false;
-  if (window.DataTable?.isDataTable(previewTable)) {
-    const table = new DataTable.Api(previewTable);
-    table.rows.add(rows).draw();
-  } else {
-    previewTable.tBodies[0].replaceChildren(...rows);
-    previewState.className = "alert alert-info py-2 mb-3";
-    previewState.textContent = `${rows.length} ${rows.length === 1 ? "Eintrag" : "Einträge"} insgesamt. Sortierung und Filter sind nicht verfügbar.`;
-  }
-}
-
-async function loadObjectPreview() {
-  synchronizeTargets();
-
-  targetsJson.value =
-    JSON.stringify(targetRows);
-
-  clearPreviewTable();
-  objectPreview.classList.remove("d-none");
-
-  previewState.className =
-    "alert alert-info py-2 mb-3";
-  previewState.textContent =
-    "Die Vorschau wird berechnet …";
-  previewButton.disabled = true;
-
-  try {
-    const response = await fetch(
-      `{{ url_for(
-        'safety_inspection_admin.group_preview'
-      ) }}`,
-      {
-        method: "POST",
-        headers: {
-          "Accept": "application/json"
-        },
-        body: new FormData(groupForm)
-      }
-    );
-
-    const payload = await response.json();
-
-    if (objectPreview.classList.contains("d-none")) return;
-
-    if (!response.ok) {
-      throw new Error(
-        payload.error
-        || "Die Vorschau konnte nicht erstellt werden."
-      );
-    }
-
-    previewState.classList.add("d-none");
-    renderPreviewRows(payload.items || []);
-  } catch (error) {
-    previewState.className =
-      "alert alert-danger py-2 mb-3";
-    previewState.textContent =
-      error.message;
-  } finally {
-    previewButton.disabled = false;
-  }
-}
-
-function renderTargets() {
-  targetTableBody.innerHTML = "";
-
-  emptyTargets.classList.toggle(
-    "d-none",
-    targetRows.length > 0
-  );
-
-  targetRows.forEach((row, index) => {
-    const tableRow =
-      document.createElement("tr");
-
-    tableRow.dataset.index =
-      String(index);
-
-    tableRow.innerHTML = `
-      <td>
-        <div class="fw-semibold">
-          ${escapeHtml(row.object_label)}
-        </div>
-        <div class="small text-muted">
-          ERP-ID
-          ${escapeHtml(row.object_erp_id)}
-        </div>
-      </td>
-      <td>
-        <select
-          class="form-select form-select-sm target-included"
-        >
-          <option
-            value="1"
-            ${row.included ? "selected" : ""}
-          >
-            Einschließen
-          </option>
-          <option
-            value="0"
-            ${row.included ? "" : "selected"}
-          >
-            Ausschließen
-          </option>
-        </select>
-      </td>
-      <td class="text-end">
-        <button
-          class="btn btn-sm btn-outline-danger target-remove"
-          type="button"
-        >
-          Entfernen
-        </button>
-      </td>
-    `;
-
-    targetTableBody.appendChild(
-      tableRow
-    );
-  });
-}
-
-function synchronizeTargets() {
-  targetTableBody
-    .querySelectorAll("tr")
-    .forEach((tableRow) => {
-      const index =
-        Number(tableRow.dataset.index);
-
-      targetRows[index].included =
-        tableRow
-          .querySelector(
-            ".target-included"
-          )
-          .value === "1";
-    });
-}
-
-function addTarget(result) {
-  synchronizeTargets();
-
-  const includedByDefault =
-    selectionMode.value === "whitelist";
-  const existing = targetRows.find(
-    (row) => (
-      row.object_type
-        === result.object_type
-      && Number(row.object_erp_id)
-        === Number(result.object_erp_id)
-    )
-  );
-
-  if (existing) {
-    existing.included =
-      includedByDefault;
-  } else {
-    targetRows.push({
-      object_type: result.object_type,
-      object_erp_id:
-        result.object_erp_id,
-      object_label:
-        result.display_label,
-      included: includedByDefault
-    });
-  }
-
-  renderTargets();
-  invalidateObjectPreview();
-}
-
-async function searchObjects() {
-  const query =
-    objectSearch.value.trim();
-
-  if (query.length < 2) {
-    objectSearchState.textContent =
-      "Bitte mindestens zwei Zeichen eingeben.";
-    objectSearchResults.innerHTML = "";
-    return;
-  }
-
-  objectSearchButton.disabled = true;
-  objectSearchState.textContent =
-    "Suche läuft …";
-  objectSearchResults.innerHTML = "";
-
-  try {
-    const response = await fetch(
-      `{{ url_for(
-        'safety_inspection_admin.object_search'
-      ) }}?q=${encodeURIComponent(query)}`,
-      {
-        headers: {
-          "Accept": "application/json"
-        }
-      }
-    );
-
-    if (!response.ok) {
-      throw new Error(
-        "Die Objektsuche ist fehlgeschlagen."
-      );
-    }
-
-    const payload =
-      await response.json();
-    const items =
-      payload.items || [];
-
-    objectSearchState.textContent =
-      items.length
-        ? `${items.length} Treffer`
-        : "Keine Treffer";
-
-    items.forEach((result) => {
-      const button =
-        document.createElement("button");
-
-      button.className =
-        "list-group-item "
-        + "list-group-item-action";
-      button.type = "button";
-      button.innerHTML = `
-        <div class="fw-semibold">
-          ${escapeHtml(
-            result.display_label
-          )}
-        </div>
-        <div class="small text-muted">
-          ERP-ID
-          ${escapeHtml(
-            result.object_erp_id
-          )}
-        </div>
-      `;
-
-      button.addEventListener(
-        "click",
-        () => addTarget(result)
-      );
-
-      objectSearchResults.appendChild(
-        button
-      );
-    });
-  } catch (error) {
-    objectSearchState.textContent =
-      error.message;
-  } finally {
-    objectSearchButton.disabled = false;
-  }
-}
-
-function updateSelectionModeUi() {
-  const blacklist =
-    selectionMode.value === "blacklist";
-
-  selectionModeHelp.textContent =
-    blacklist
-      ? "Alle verfügbaren Objekte der "
-        + "Prüfebene werden berücksichtigt. "
-        + "RegEx und manuelle Ausnahmen "
-        + "können Objekte ausschließen."
-      : "Die Grundmenge ist leer. RegEx oder "
-        + "manuelle Einträge können Objekte "
-        + "einschließen.";
-
-  emptyTargets.textContent =
-    blacklist
-      ? "Keine Ausnahmen eingetragen. "
-        + "Alle aktiven Objekte werden geprüft."
-      : "Noch keine Objekte ausgewählt.";
-}
 
 function filterTaskTemplates() {
   const craftId =
@@ -1178,188 +669,12 @@ function updateCorrectiveOrdersUi() {
   });
 }
 
-async function importObjects() {
-  const file = objectImportFile.files[0];
-  if (!file || isImportingObjects) {
-    objectImportState.textContent = "Bitte eine Datei auswählen.";
-    return;
-  }
-  if (file.size > 5 * 1024 * 1024) {
-    objectImportState.textContent = "Die Datei darf höchstens 5 MB groß sein.";
-    return;
-  }
-
-  const mode = objectImportMode.value;
-  const data = new FormData();
-  data.append("file", file);
-  data.append(
-    "csrf_token",
-    groupForm.querySelector('[name="csrf_token"]').value
-  );
-
-  isImportingObjects = true;
-  objectImportButton.disabled = true;
-  objectImportState.textContent = "Die Datei wird geprüft …";
-
-  try {
-    const response = await fetch(
-      "{{ url_for('safety_inspection_admin.group_import_objects') }}",
-      {
-        method: "POST",
-        headers: {"Accept": "application/json"},
-        body: data
-      }
-    );
-    const payload = await response.json().catch(() => null);
-
-    if (!response.ok || !payload || !Array.isArray(payload.items)) {
-      objectImportState.textContent =
-        payload?.error || "Die Datei konnte nicht importiert werden.";
-      return;
-    }
-
-    synchronizeTargets();
-    if (mode === "replace") {
-      targetRows.length = 0;
-    }
-
-    const seen = new Set(
-      targetRows.map(
-        (row) => `${row.object_type}:${Number(row.object_erp_id)}`
-      )
-    );
-    let added = 0;
-    let duplicates = Number(payload.duplicates || 0);
-
-    payload.items.forEach((row) => {
-      const key = `${row.object_type}:${Number(row.object_erp_id)}`;
-      if (seen.has(key)) {
-        duplicates += 1;
-        return;
-      }
-
-      seen.add(key);
-      targetRows.push({
-        ...row,
-        included: selectionMode.value === "whitelist"
-      });
-      added += 1;
-    });
-
-    targetsJson.value = JSON.stringify(targetRows);
-    renderTargets();
-    invalidateObjectPreview();
-    objectImportState.textContent =
-      `${added} Objekte importiert; ${duplicates} doppelte Einträge ignoriert.`;
-    objectImportFile.value = "";
-  } catch (error) {
-    objectImportState.textContent =
-      "Der Import ist fehlgeschlagen. Bitte die Verbindung prüfen und erneut versuchen.";
-  } finally {
-    isImportingObjects = false;
-    objectImportButton.disabled = false;
-  }
-}
-
 departmentSelect.addEventListener("change", updateAssignmentUi);
 fallbackUserSelect.addEventListener("change", updateAssignmentUi);
 correctiveOrdersEnabled.addEventListener("change", updateCorrectiveOrdersUi);
-objectImportButton.addEventListener("click", importObjects);
-
-selectionMode.addEventListener(
-  "change",
-  updateSelectionModeUi
-);
-
-objectSearchButton.addEventListener(
-  "click",
-  searchObjects
-);
-
-objectSearch.addEventListener(
-  "keydown",
-  (event) => {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      searchObjects();
-    }
-  }
-);
-
-targetTableBody.addEventListener(
-  "click",
-  (event) => {
-    const button =
-      event.target.closest(
-        ".target-remove"
-      );
-    const tableRow =
-      event.target.closest("tr");
-
-    if (!button || !tableRow) {
-      return;
-    }
-
-    synchronizeTargets();
-
-    targetRows.splice(
-      Number(tableRow.dataset.index),
-      1
-    );
-
-    renderTargets();
-    invalidateObjectPreview();
-  }
-);
-
-craftActivity.addEventListener(
-  "change",
-  filterTaskTemplates
-);
-previewButton.addEventListener(
-  "click",
-  loadObjectPreview
-);
-
-groupForm.addEventListener(
-  "input",
-  (event) => {
-    if (
-      [
-        "object_level",
-        "selection_mode",
-        "id_num_regex",
-        "id_num_regex_action",
-        "include_vacancies"
-      ].includes(event.target.name)
-    ) {
-      invalidateObjectPreview();
-    }
-  }
-);
-
-groupForm.addEventListener(
-  "change",
-  (event) => {
-    if (
-      event.target.classList.contains(
-        "target-included"
-      )
-    ) {
-      invalidateObjectPreview();
-    }
-  }
-);
-
+craftActivity.addEventListener("change", filterTaskTemplates);
 
 groupForm.addEventListener("submit", (event) => {
-  if (isImportingObjects) {
-    event.preventDefault();
-    objectImportState.textContent =
-      "Bitte warten, bis der Import abgeschlossen ist.";
-    return;
-  }
-
   if (
     event.submitter?.value === "reset_unprocessed"
     && !window.confirm(
@@ -1369,18 +684,14 @@ groupForm.addEventListener("submit", (event) => {
     event.preventDefault();
     return;
   }
-
-  synchronizeTargets();
-  targetsJson.value = JSON.stringify(targetRows);
 });
 
-renderTargets();
-updateSelectionModeUi();
 filterTaskTemplates();
 updateAssignmentUi();
 updateCorrectiveOrdersUi();
 </script>
 {% endblock %}
 {% block scripts %}
+<script src="{{ url_for('static', filename='js/safety_inspection_group_objects.js') }}"></script>
 <script src="{{ url_for('static', filename='js/table_export.js') }}"></script>
 {% endblock %}

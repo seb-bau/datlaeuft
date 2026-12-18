@@ -373,6 +373,20 @@ Beim Öffnen einer Kachel übernimmt die Zielliste deren Benutzerumfang. Gespeic
 
 Beim Einspielen die bestehende Aktualisierungsanleitung einschließlich `flask db upgrade` beachten. Die Migration `5d9a3b7c1e82` ergänzt das Feld für Dashboard-Einstellungen; bestehende Benutzer starten ohne persönliche Anpassungen.
 
+# Feste Prüfobjekte in Prüfgruppen
+
+Unter Verkehrssicherung → Prüfgruppen zeigt „Prüfobjekte“ die vollständige Objektliste der Gruppe. Über „Objekte hinzufügen“ lassen sich einzelne Objekte, alle passenden Nutzungseinheiten eines oder mehrerer Gebäude, die Objekte ausgewählter Wirtschaftseinheiten oder der gesamte aktuelle Bestand übernehmen. Nutzungsart und Belegung schränken die Auswahl einmalig ein. Auch beim Import von CSV- oder Excel-Dateien werden übergeordnete Objekte einmalig aufgelöst. Die Änderungen werden mit „Prüfgruppe speichern“ wirksam. Um die Prüfebene zu wechseln, zuerst alle Objekte entfernen.
+
+Neue Objekte und spätere Belegungswechsel ändern die Liste nicht. Die Tabelle zeigt aktuelle Stammdaten. Nicht mehr verfügbare Objekte bleiben gekennzeichnet und erhalten bis zur erneuten Verfügbarkeit keine neuen Prüfaufträge. Bestehende Prüfaufträge bleiben bei einer Änderung der Liste erhalten. Der Export enthält alle gefilterten Treffer über sämtliche Seiten in der gewählten Sortierung. Die Häkchen dienen der Auswahl zum Entfernen.
+
+## Umstellung bestehender Prüfgruppen
+
+Vor dem Einspielen die Bearbeitung der Prüfgruppen, den Objektabgleich und die Auftragserzeugung anhalten und die Datenbank sichern. Anschließend vor dem Start der neuen Version `flask db upgrade` ausführen. Maßgeblich ist der lokale Objektbestand zum Zeitpunkt der Umstellung.
+
+Migration `91dc2b8aef37` berechnet die bisherige Objektvorschau jeder regulären Prüfgruppe einschließlich deaktivierter Gruppen und leerer Ergebnisse. Sie übernimmt die ermittelten ERP-IDs auf der jeweiligen Prüfebene und liest sie zur Kontrolle erneut ein. Bei einer Abweichung bricht die Migration ab. Die Protokollausgabe nennt Gruppen-ID, Anzahl und Prüfebene. Spielplatzpläne und bestehende Prüfaufträge bleiben unverändert.
+
+Ein Downgrade überführt die festen Objekte in explizite Einschlusslisten. Die früheren dynamischen Auswahlregeln können nur aus der Sicherung wiederhergestellt werden.
+
 # Prüfgruppen löschen
 
 Unter Verkehrssicherung → Prüfgruppen kann eine Testgruppe über „Löschen“ entfernt werden. Die Aktion steht auch im Bearbeitungsformular zur Verfügung und erfordert die Berechtigung zum Verwalten der Verkehrssicherung. Nach der Bestätigung werden die Gruppe, ihre Objektauswahl und alle vollständig unbearbeiteten Prüfaufträge gemeinsam gelöscht. Auch automatisch als verpasst markierte Prüfaufträge können entfernt werden, wenn sie noch nicht bearbeitet wurden. Prüfdetailpläne und Prüfzeitpläne bleiben erhalten.
