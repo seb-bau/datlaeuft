@@ -4,8 +4,6 @@ import json
 from datetime import date
 from typing import Any
 from uuid import uuid4
-import json
-import re
 
 from flask import (
     Blueprint,
@@ -19,7 +17,7 @@ from flask import (
     current_app,
 )
 from flask_login import current_user, login_required
-from sqlalchemy.orm import selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy import or_
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 
@@ -57,8 +55,13 @@ from .models import (
     WowiEconomicUnit,
     WowiUseUnit,
     PushEventType,
-    SafetyInspectionSelectionMode,
-    SafetyInspectionRegexAction,
+)
+from .safety_inspection_group_objects import (
+    candidate_rows,
+    group_rows,
+    import_rows,
+    replace_group_targets,
+    target_version,
 )
 from .safety_inspection_import import (
     MAX_IMPORT_BYTES,
@@ -88,7 +91,6 @@ from .safety_inspection_service import (
     create_safety_inspection_template,
     generate_safety_inspection_jobs,
     publish_safety_inspection_version,
-    resolve_group_object_contexts,
     validate_safety_inspection_group,
     validate_safety_inspection_schedule,
 )
@@ -1033,7 +1035,10 @@ def groups() -> Any:
         items=items,
         group_progress=get_safety_inspection_group_progress(items),
         object_level_labels=_object_level_labels(),
-        selection_mode_labels=_selection_mode_labels(),
+        object_counts=dict(db.session.execute(
+            db.select(SafetyInspectionGroupTarget.group_id, db.func.count())
+            .group_by(SafetyInspectionGroupTarget.group_id)
+        ).all()),
     )
 
 
@@ -1047,11 +1052,7 @@ def group_new() -> Any:
     item = SafetyInspectionGroup(
         created_by=current_user,
         first_period_start=date.today(),
-        selection_mode=(
-            SafetyInspectionSelectionMode
-            .WHITELIST.value
-        ),
-        include_vacancies=True,
+        selection_mode="fixed",
         automatic_archive=True,
         archive_original_photos=False,
         active=True,
@@ -1059,7 +1060,8 @@ def group_new() -> Any:
 
     if request.method == "POST":
         try:
-            _save_group(item)
+            with db.session.no_autoflush:
+                _save_group(item)
             db.session.add(item)
             db.session.flush()
             validate_safety_inspection_group(
@@ -1068,6 +1070,7 @@ def group_new() -> Any:
             db.session.commit()
         except (ValueError, IntegrityError) as exc:
             db.session.rollback()
+            item.id = None
             flash(_write_error(exc), "danger")
         else:
             audit(
@@ -1099,19 +1102,23 @@ def group_new() -> Any:
 @login_required
 @safety_inspection_manage_required
 def group_edit(group_id: int) -> Any:
-    existing = db.session.get(SafetyInspectionGroup, group_id)
-    if existing is not None and existing.playground_id is not None:
-        return redirect(url_for("playgrounds.detail", playground_id=existing.playground_id))
     is_post = request.method == "POST"
     item = db.session.get(
         SafetyInspectionGroup,
         group_id,
+        options=[joinedload(SafetyInspectionGroup.targets)],
         with_for_update=is_post,
         populate_existing=is_post,
     )
 
     if item is None:
         abort(404)
+
+    if item.playground_id is not None:
+        return redirect(url_for("playgrounds.detail", playground_id=item.playground_id))
+    if item.selection_mode != "fixed":
+        flash("Die Prüfgruppe muss zuerst auf eine feste Objektliste umgestellt werden.", "warning")
+        return redirect(url_for("safety_inspection_admin.groups"))
 
     if is_post:
         action = request.form.get("action", "save")
@@ -1224,84 +1231,25 @@ def group_import_objects() -> Any:
             upload.filename,
             upload.stream.read(MAX_IMPORT_BYTES + 1),
         )
+        level = request.form.get("object_level")
+        if level is not None:
+            payload["items"] = import_rows(level, payload["items"])
     except ValueError as exc:
         return jsonify({"error": str(exc)}), 400
     return jsonify(payload)
 
 
-@safety_inspection_admin_bp.post(
-    "/admin/safety-inspections/groups/preview"
-)
+@safety_inspection_admin_bp.get("/admin/safety-inspections/groups/candidates")
 @login_required
 @safety_inspection_manage_required
-def group_preview() -> Any:
+def group_candidates() -> Any:
     try:
-        preview_group = (
-            _group_preview_from_request()
-        )
-        contexts = (
-            resolve_group_object_contexts(
-                preview_group
-            )
-        )
+        rows = candidate_rows(request.args.get("object_level", ""))
     except ValueError as exc:
-        return jsonify(
-            {"error": str(exc)}
-        ), 400
-
-    object_level_labels = (
-        _object_level_labels()
-    )
-    items = []
-
-    for context in contexts:
-        economic_unit_label = " · ".join(
-            value
-            for value in (
-                context.economic_unit.id_num,
-                context.economic_unit.name,
-            )
-            if value
-        )
-        building_label = (
-            context.building.id_num
-            if context.building is not None
-            else ""
-        )
-
-        items.append(
-            {
-                "object_type": (
-                    object_level_labels.get(
-                        context.object_level,
-                        context.object_level,
-                    )
-                ),
-                "object_erp_id": (
-                    context.object_erp_id
-                ),
-                "id_num": (
-                    context.object_id_num or ""
-                ),
-                "economic_unit": (
-                    economic_unit_label
-                ),
-                "building": building_label,
-                "address": (
-                    context.address or ""
-                ),
-                "location": (
-                    context.location or ""
-                ),
-            }
-        )
-
-    return jsonify(
-        {
-            "count": len(items),
-            "items": items,
-        }
-    )
+        return jsonify({"error": str(exc)}), 400
+    response = jsonify({"items": rows})
+    response.cache_control.no_store = True
+    return response
 
 
 @safety_inspection_admin_bp.post(
@@ -1739,48 +1687,6 @@ def _save_group(
         item.corrective_commission_type_erp_id = None
         item.corrective_craft_activity = None
         item.corrective_task_template = None
-    item.object_level = request.form.get(
-        "object_level",
-        "",
-    )
-    selection_mode = request.form.get(
-        "selection_mode",
-        "",
-    ).strip()
-
-    valid_selection_modes = {
-        mode.value
-        for mode in (
-            SafetyInspectionSelectionMode
-        )
-    }
-
-    if (
-        selection_mode
-        not in valid_selection_modes
-    ):
-        raise ValueError(
-            "Der Auswahlmodus ist ungültig."
-        )
-
-    item.selection_mode = selection_mode
-
-    item.id_num_regex = _clean_text(
-        request.form.get(
-            "id_num_regex"
-        )
-    )
-
-    if item.id_num_regex is None:
-        item.id_num_regex_action = None
-    else:
-        item.id_num_regex_action = (
-            request.form.get(
-                "id_num_regex_action",
-                "",
-            ).strip()
-        )
-
     fallback_user_id = _form_optional_int(
         "fallback_user_id"
     )
@@ -1810,10 +1716,6 @@ def _save_group(
     item.ends_on = _form_optional_date(
         "ends_on"
     )
-    item.include_vacancies = (
-        "include_vacancies"
-        in request.form
-    )
     item.automatic_archive = (
         "automatic_archive"
         in request.form
@@ -1826,280 +1728,17 @@ def _save_group(
         "active" in request.form
     )
 
-    _replace_group_targets(item)
-
-
-def _group_preview_from_request(
-) -> SafetyInspectionGroup:
-    object_level = request.form.get(
-        "object_level",
-        "",
-    ).strip()
-    valid_object_levels = {
-        level.value
-        for level in SafetyInspectionObjectLevel
-    }
-
-    if object_level not in valid_object_levels:
-        raise ValueError(
-            "Die Prüfebene ist ungültig."
-        )
-
-    selection_mode = request.form.get(
-        "selection_mode",
-        "",
-    ).strip()
-    valid_selection_modes = {
-        mode.value
-        for mode in (
-            SafetyInspectionSelectionMode
-        )
-    }
-
-    if (
-        selection_mode
-        not in valid_selection_modes
-    ):
-        raise ValueError(
-            "Der Auswahlmodus ist ungültig."
-        )
-
-    regex_pattern = _clean_text(
-        request.form.get("id_num_regex")
-    )
-    regex_action = request.form.get(
-        "id_num_regex_action",
-        "",
-    ).strip()
-
-    if regex_pattern is None:
-        regex_action = None
-    else:
-        valid_regex_actions = {
-            action.value
-            for action in (
-                SafetyInspectionRegexAction
-            )
-        }
-
-        if (
-            regex_action
-            not in valid_regex_actions
-        ):
-            raise ValueError(
-                "Die RegEx-Aktion ist ungültig."
-            )
-
-        if len(regex_pattern) > 500:
-            raise ValueError(
-                "Der reguläre Ausdruck darf "
-                "höchstens 500 Zeichen lang sein."
-            )
-
-        try:
-            re.compile(
-                regex_pattern,
-                re.IGNORECASE,
-            )
-        except re.error as exc:
-            raise ValueError(
-                "Der reguläre Ausdruck ist "
-                f"ungültig: {exc}."
-            ) from exc
-
-    preview_group = SafetyInspectionGroup(
-        object_level=object_level,
-        selection_mode=selection_mode,
-        id_num_regex=regex_pattern,
-        id_num_regex_action=regex_action,
-        include_vacancies=(
-            "include_vacancies"
-            in request.form
-        ),
-    )
-    preview_group.targets.extend(
-        _parse_group_targets()
-    )
-
-    return preview_group
-
-
-def _replace_group_targets(
-    group: SafetyInspectionGroup,
-) -> None:
-    targets = _parse_group_targets()
-
-    group.targets.clear()
-
-    if group.id is not None:
-        db.session.flush()
-
-    group.targets.extend(targets)
-
-
-def _parse_group_targets(
-) -> list[SafetyInspectionGroupTarget]:
-    try:
-        payload = json.loads(
-            request.form.get(
-                "targets_json",
-                "[]",
-            )
-        )
-    except json.JSONDecodeError as exc:
-        raise ValueError(
-            "Die Objektauswahl konnte nicht "
-            "gelesen werden."
-        ) from exc
-
-    if not isinstance(payload, list):
-        raise ValueError(
-            "Die Objektauswahl ist ungültig."
-        )
-
-    targets = []
-    seen = set()
-
-    for row in payload:
-        if not isinstance(row, dict):
-            raise ValueError(
-                "Ein ausgewähltes Objekt ist "
-                "ungültig."
-            )
-
-        object_type = str(
-            row.get("object_type") or ""
-        ).strip()
-        object_erp_id = _as_positive_int(
-            row.get("object_erp_id"),
-            "Objekt-ID",
-        )
-        key = (
-            object_type,
-            object_erp_id,
-        )
-
-        if key in seen:
-            continue
-
-        label = _validate_target_object(
-            object_type,
-            object_erp_id,
-        )
-        seen.add(key)
-
-        targets.append(
-            SafetyInspectionGroupTarget(
-                object_type=object_type,
-                object_erp_id=object_erp_id,
-                object_label=label,
-                included=bool(
-                    row.get("included", True)
-                ),
-            )
-        )
-
-    return targets
-
-
-def _validate_target_object(
-    object_type: str,
-    object_erp_id: int,
-) -> str:
-    if object_type == (
-        SafetyInspectionObjectLevel
-        .ECONOMIC_UNIT.value
-    ):
-        item = (
-            WowiEconomicUnit.query
-            .filter_by(
-                erp_id=object_erp_id,
-                active=True,
-            )
-            .one_or_none()
-        )
-        type_label = "Wirtschaftseinheit"
-        values = (
-            item.id_num if item else None,
-            item.name if item else None,
-            item.location if item else None,
-        )
-    elif object_type == (
-        SafetyInspectionObjectLevel
-        .BUILDING.value
-    ):
-        item = (
-            WowiBuilding.query.filter_by(
-                erp_id=object_erp_id,
-                active=True,
-            ).one_or_none()
-        )
-        type_label = "Gebäude"
-        values = (
-            item.id_num if item else None,
-            item.address if item else None,
-        )
-    elif object_type == (
-        SafetyInspectionObjectLevel
-        .USE_UNIT.value
-    ):
-        item = (
-            WowiUseUnit.query.filter_by(
-                erp_id=object_erp_id,
-                active=True,
-            ).one_or_none()
-        )
-        type_label = "Nutzungseinheit"
-        values = (
-            item.id_num if item else None,
-            item.address if item else None,
-            (
-                item.description_of_position
-                if item
-                else None
-            ),
-        )
-    else:
-        raise ValueError(
-            "Die ausgewählte Objektart ist "
-            "ungültig."
-        )
-
-    if item is None:
-        raise ValueError(
-            "Ein ausgewähltes Objekt ist "
-            "nicht mehr verfügbar."
-        )
-
-    return (
-        f"{type_label}: "
-        + " · ".join(
-            value
-            for value in values
-            if value
-        )
+    replace_group_targets(
+        item,
+        request.form.get("object_level", ""),
+        request.form.get("targets_json", ""),
+        request.form.get("target_version", ""),
     )
 
 
 def _render_group_form(
     item: SafetyInspectionGroup,
 ) -> Any:
-    target_rows = [
-        {
-            "object_type": (
-                target.object_type
-            ),
-            "object_erp_id": (
-                target.object_erp_id
-            ),
-            "object_label": (
-                target.object_label or ""
-            ),
-            "included": target.included,
-        }
-        for target in item.targets
-    ]
-
     templates = (
         SafetyInspectionTemplate.query.filter(
             SafetyInspectionTemplate
@@ -2176,7 +1815,8 @@ def _render_group_form(
     return render_template(
         "admin/safety_inspection_group_form.html",
         item=item,
-        target_rows=target_rows,
+        target_rows=group_rows(item),
+        target_version=target_version(item),
         templates=templates,
         schedules=schedules,
         departments=departments,
@@ -2186,12 +1826,6 @@ def _render_group_form(
         task_templates=task_templates,
         object_level_labels=(
             _object_level_labels()
-        ),
-        selection_mode_labels=(
-            _selection_mode_labels()
-        ),
-        regex_action_labels=(
-            _regex_action_labels()
         ),
     )
 
@@ -2317,25 +1951,6 @@ def _form_optional_date(
         ) from exc
 
 
-def _as_positive_int(
-    value: Any,
-    label: str,
-) -> int:
-    try:
-        parsed = int(value)
-    except (TypeError, ValueError) as exc:
-        raise ValueError(
-            f"{label} ist ungültig."
-        ) from exc
-
-    if parsed < 1:
-        raise ValueError(
-            f"{label} ist ungültig."
-        )
-
-    return parsed
-
-
 def _object_result(
     object_type: str,
     object_erp_id: int,
@@ -2413,27 +2028,3 @@ def _object_level_labels() -> dict[str, str]:
             "Nutzungseinheit"
         ),
     }
-
-
-def _selection_mode_labels() -> dict[str, str]:
-    return {
-        SafetyInspectionSelectionMode
-        .WHITELIST.value: "Whitelist",
-        SafetyInspectionSelectionMode
-        .BLACKLIST.value: "Blacklist",
-    }
-
-
-def _regex_action_labels() -> dict[str, str]:
-    return {
-        SafetyInspectionRegexAction
-        .INCLUDE.value: (
-            "Passende IdNums einschließen"
-        ),
-        SafetyInspectionRegexAction
-        .EXCLUDE.value: (
-            "Passende IdNums ausschließen"
-        ),
-    }
-
-

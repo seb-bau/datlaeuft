@@ -4,7 +4,9 @@
     const rows = dataTable
       ? dataTable.rows({search: "applied", order: "applied", page: "all"}).nodes()
       : table.tBodies[0].rows;
-    const values = row => Array.from(row.cells, cell => cell.textContent.replace(/\s+/g, " ").trim());
+    const values = row => Array.from(row.cells)
+      .filter((cell, index) => header.cells[index].dataset?.export !== "false")
+      .map(cell => cell.textContent.replace(/\s+/g, " ").trim());
     return [values(header), ...Array.from(rows, values)];
   }
 

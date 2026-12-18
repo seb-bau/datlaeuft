@@ -15,6 +15,7 @@ from app.models import (
     PlaygroundEquipmentType,
     PlaygroundInspectionBlock,
     SafetyInspectionGroup,
+    SafetyInspectionGroupTarget,
     SafetyInspectionJob,
     SafetyInspectionTemplateItem,
 )
@@ -176,13 +177,15 @@ class PlaygroundBlockTests(unittest.TestCase):
         ))
         ordinary = self.component("Vollständiger Detailplan", "Eigener Punkt")
         ordinary.usage = "plan"
+        estate_id = self.unit.erp_id
         operational = SafetyInspectionGroup(
             name="Zweiter Plan", playground=self.playground, inspection_kind="operational",
             object_level="playground", template=self.base, schedule=self.group.schedule,
             fallback_user=self.manager, created_by=self.manager, first_period_start=self.today,
         )
         normal = SafetyInspectionGroup(
-            name="Allgemeine Prüfung", object_level="economic_unit", selection_mode="blacklist",
+            name="Allgemeine Prüfung", object_level="economic_unit",
+            targets=[SafetyInspectionGroupTarget(object_type="economic_unit", object_erp_id=estate_id)],
             template=ordinary, schedule=self.group.schedule, fallback_user=self.manager,
             created_by=self.manager, first_period_start=self.today,
         )

@@ -669,7 +669,8 @@ html {
   margin: 0;
 }
 
-#objectPreview .dt-layout-table > div {
+#groupObjects .dt-layout-table > div,
+#objectPicker .dt-layout-table > div {
   max-height: 480px;
   overflow: auto;
 }

@@ -397,22 +397,6 @@ class SafetyInspectionObjectLevel(
     USE_UNIT = "use_unit"
 
 
-class SafetyInspectionSelectionMode(
-    str,
-    Enum,
-):
-    WHITELIST = "whitelist"
-    BLACKLIST = "blacklist"
-
-
-class SafetyInspectionRegexAction(
-    str,
-    Enum,
-):
-    INCLUDE = "include"
-    EXCLUDE = "exclude"
-
-
 class SafetyInspectionJobStatus(
     str,
     Enum,
@@ -6055,19 +6039,8 @@ class SafetyInspectionGroup(db.Model):
             index=True,
         )
     )
-    selection_mode: Mapped[str] = (
-        mapped_column(
-            db.String(30),
-            default=(
-                SafetyInspectionSelectionMode
-                .WHITELIST.value
-            ),
-            server_default=(
-                SafetyInspectionSelectionMode
-                .WHITELIST.value
-            ),
-            nullable=False,
-        )
+    selection_mode: Mapped[str] = mapped_column(
+        db.String(30), default="fixed", server_default="whitelist", nullable=False,
     )
     id_num_regex: Mapped[
         str | None

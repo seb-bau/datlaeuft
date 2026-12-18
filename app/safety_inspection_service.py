@@ -6,7 +6,8 @@ from datetime import date, datetime, timedelta
 from typing import Iterable
 from uuid import uuid4
 from zoneinfo import ZoneInfo
-import re
+
+from sqlalchemy.orm import joinedload
 
 from .commission_service import (
     create_pending_commission,
@@ -25,7 +26,6 @@ from .models import (
     SafetyInspectionDefectStatus,
     SafetyInspectionGenerationMode,
     SafetyInspectionGroup,
-    SafetyInspectionGroupTarget,
     SafetyInspectionJob,
     SafetyInspectionJobStatus,
     SafetyInspectionObjectLevel,
@@ -45,8 +45,6 @@ from .models import (
     WowiUseUnit,
     utc_now,
     PushEventType,
-    SafetyInspectionSelectionMode,
-    SafetyInspectionRegexAction,
 )
 from .object_directory import (
     resolve_department_assignment,
@@ -477,90 +475,14 @@ def validate_safety_inspection_group(
                 "die zu einer gewählten Prüfgruppen-Abteilung passen muss."
             )
 
-    selection_modes = {
-        mode.value
-        for mode in (
-            SafetyInspectionSelectionMode
-        )
-    }
+    validate_fixed_targets(group)
 
-    if (
-            group.selection_mode
-            not in selection_modes
-    ):
-        raise ValueError(
-            "Der Auswahlmodus der Prüfgruppe "
-            "ist ungültig."
-        )
 
-    regex_pattern = clean_text(
-        group.id_num_regex
-    )
-    regex_actions = {
-        action.value
-        for action in SafetyInspectionRegexAction
-    }
-
-    if regex_pattern is None:
-        if group.id_num_regex_action is not None:
-            raise ValueError(
-                "Für die RegEx-Aktion fehlt "
-                "ein regulärer Ausdruck."
-            )
-    else:
-        if len(regex_pattern) > 500:
-            raise ValueError(
-                "Der reguläre Ausdruck darf "
-                "höchstens 500 Zeichen lang sein."
-            )
-
-        if (
-                group.id_num_regex_action
-                not in regex_actions
-        ):
-            raise ValueError(
-                "Die RegEx-Aktion ist ungültig."
-            )
-
-        try:
-            re.compile(
-                regex_pattern,
-                re.IGNORECASE,
-            )
-        except re.error as exc:
-            raise ValueError(
-                "Der reguläre Ausdruck ist "
-                f"ungültig: {exc}."
-            ) from exc
-
-    has_regex_include = (
-            regex_pattern is not None
-            and group.id_num_regex_action
-            == (
-                SafetyInspectionRegexAction
-                .INCLUDE.value
-            )
-    )
-
-    if (
-            group.selection_mode
-            == (
-            SafetyInspectionSelectionMode
-                    .WHITELIST.value
-            )
-            and not has_regex_include
-            and not any(
-                target.included
-                for target in group.targets
-            )
-    ):
-        raise ValueError(
-            "Eine Prüfgruppe im "
-            "Whitelist-Modus benötigt "
-            "mindestens ein eingeschlossenes "
-            "Objekt oder eine einschließende "
-            "RegEx."
-        )
+def validate_fixed_targets(group: SafetyInspectionGroup) -> None:
+    if group.selection_mode != "fixed":
+        raise ValueError("Die Prüfgruppe muss zuerst auf eine feste Objektliste umgestellt werden.")
+    if any(not target.included or target.object_type != group.object_level for target in group.targets):
+        raise ValueError("Die Objektliste enthält ungültige Einträge für diese Prüfebene.")
 
 
 def generate_safety_inspection_jobs(
@@ -620,6 +542,10 @@ def generate_safety_inspection_jobs(
                     )
                 )
 
+                if not group.targets:
+                    group.last_generation_at = utc_now()
+                    group.last_generation_error = None
+                    continue
                 if not contexts:
                     raise ValueError(
                         "Für die Prüfgruppe wurden "
@@ -1976,386 +1902,49 @@ def add_years(
     )
 
 
-def resolve_group_object_contexts(
-        group: SafetyInspectionGroup,
+def resolve_group_object_contexts(group: SafetyInspectionGroup) -> list[SafetyInspectionObjectContext]:
+    validate_fixed_targets(group)
+    return available_object_contexts(group.object_level, {target.object_erp_id for target in group.targets})
+
+
+def available_object_contexts(
+    level: str, erp_ids: set[int] | None = None,
 ) -> list[SafetyInspectionObjectContext]:
-    included_targets = [
-        target
-        for target in group.targets
-        if target.included
-    ]
-    excluded_targets = [
-        target
-        for target in group.targets
-        if not target.included
-    ]
-    available_contexts = {
-        (
-            context.object_level,
-            context.object_erp_id,
-        ): context
-        for context in (
-            all_group_object_contexts(group)
+    if level == SafetyInspectionObjectLevel.ECONOMIC_UNIT.value:
+        model = WowiEconomicUnit
+        query = model.query
+        to_context = context_from_economic_unit
+    elif level == SafetyInspectionObjectLevel.BUILDING.value:
+        model = WowiBuilding
+        query = model.query.options(joinedload(model.economic_unit)).filter(
+            model.economic_unit.has(WowiEconomicUnit.active.is_(True)),
+            model.use_units.any(WowiUseUnit.active.is_(True)),
         )
-    }
-
-    if group.selection_mode == (
-            SafetyInspectionSelectionMode
-                    .BLACKLIST.value
-    ):
-        contexts = dict(available_contexts)
-    else:
-        contexts = {}
-
-    regex_pattern = (
-        compile_group_id_num_regex(group)
-    )
-
-    if regex_pattern is not None:
-        matching_contexts = {
-            key: context
-            for key, context
-            in available_contexts.items()
-            if regex_pattern.search(
-                context.object_id_num or ""
-            )
-        }
-
-        if group.id_num_regex_action == (
-                SafetyInspectionRegexAction
-                        .INCLUDE.value
-        ):
-            contexts.update(
-                matching_contexts
-            )
-        else:
-            for key in matching_contexts:
-                contexts.pop(key, None)
-
-    if group.selection_mode == (
-            SafetyInspectionSelectionMode
-                    .BLACKLIST.value
-    ):
-        remove_group_targets(
-            contexts,
-            excluded_targets,
-        )
-        add_group_targets(
-            contexts,
-            group,
-            included_targets,
-        )
-    else:
-        add_group_targets(
-            contexts,
-            group,
-            included_targets,
-        )
-        remove_group_targets(
-            contexts,
-            excluded_targets,
-        )
-
-    return sorted(
-        contexts.values(),
-        key=lambda item: (
-            item.address or "",
-            item.location or "",
-            item.object_erp_id,
-        ),
-    )
-
-
-def compile_group_id_num_regex(
-        group: SafetyInspectionGroup,
-) -> re.Pattern[str] | None:
-    regex_pattern = clean_text(
-        group.id_num_regex
-    )
-
-    if regex_pattern is None:
-        return None
-
-    return re.compile(
-        regex_pattern,
-        re.IGNORECASE,
-    )
-
-
-def add_group_targets(
-        contexts: dict[
-            tuple[str, int],
-            SafetyInspectionObjectContext,
-        ],
-        group: SafetyInspectionGroup,
-        targets: Iterable[
-            SafetyInspectionGroupTarget
-        ],
-) -> None:
-    for target in targets:
-        for context in expand_group_target(
-                group,
-                target,
-        ):
-            contexts[
-                (
-                    context.object_level,
-                    context.object_erp_id,
-                )
-            ] = context
-
-
-def remove_group_targets(
-        contexts: dict[
-            tuple[str, int],
-            SafetyInspectionObjectContext,
-        ],
-        targets: Iterable[
-            SafetyInspectionGroupTarget
-        ],
-) -> None:
-    for target in targets:
-        for key, context in list(
-                contexts.items()
-        ):
-            if target_matches_context(
-                    target,
-                    context,
-            ):
-                contexts.pop(key, None)
-
-
-def building_is_available(
-        building: WowiBuilding,
-) -> bool:
-    return (
-            building.active
-            and building.economic_unit is not None
-            and building.economic_unit.active
-            and any(
-        use_unit.active
-        for use_unit in building.use_units
-    )
-    )
-
-
-def use_unit_is_available(
-        use_unit: WowiUseUnit,
-) -> bool:
-    return (
-            use_unit.active
-            and use_unit.economic_unit is not None
-            and use_unit.economic_unit.active
-            and use_unit.building is not None
-            and building_is_available(
-        use_unit.building
-    )
-    )
-
-
-def all_group_object_contexts(
-        group: SafetyInspectionGroup,
-) -> list[SafetyInspectionObjectContext]:
-    if group.object_level == (
-            SafetyInspectionObjectLevel
-                    .ECONOMIC_UNIT.value
-    ):
-        economic_units = (
-            WowiEconomicUnit.query.filter(
-                WowiEconomicUnit.active.is_(
-                    True
-                )
-            )
-            .order_by(
-                WowiEconomicUnit.erp_id.asc()
-            )
-            .all()
-        )
-
-        return [
-            context_from_economic_unit(
-                economic_unit
-            )
-            for economic_unit in economic_units
-        ]
-
-    if group.object_level == (
-            SafetyInspectionObjectLevel
-                    .BUILDING.value
-    ):
-        buildings = (
-            WowiBuilding.query.filter(
+        to_context = context_from_building
+    elif level == SafetyInspectionObjectLevel.USE_UNIT.value:
+        model = WowiUseUnit
+        query = model.query.options(joinedload(model.economic_unit), joinedload(model.building)).filter(
+            model.economic_unit.has(WowiEconomicUnit.active.is_(True)),
+            model.building.has(
                 WowiBuilding.active.is_(True)
-            )
-            .order_by(
-                WowiBuilding.erp_id.asc()
-            )
-            .all()
+                & WowiBuilding.economic_unit.has(WowiEconomicUnit.active.is_(True))
+            ),
         )
-
-        return [
-            context_from_building(building)
-            for building in buildings
-            if building_is_available(
-                building
-            )
-        ]
-
-    use_units = (
-        WowiUseUnit.query.filter(
-            WowiUseUnit.active.is_(True)
-        )
-        .order_by(
-            WowiUseUnit.erp_id.asc()
-        )
-        .all()
-    )
-
-    return [
-        context_from_use_unit(use_unit)
-        for use_unit in use_units
-        if (
-                use_unit_is_available(use_unit)
-                and (
-                        group.include_vacancies
-                        or use_unit_is_occupied(
-                    use_unit
-                )
-                )
-        )
-    ]
-
-
-def expand_group_target(
-        group: SafetyInspectionGroup,
-        target: SafetyInspectionGroupTarget,
-) -> list[SafetyInspectionObjectContext]:
-    economic_units: list[
-        WowiEconomicUnit
-    ] = []
-    buildings: list[WowiBuilding] = []
-    use_units: list[WowiUseUnit] = []
-
-    if target.object_type == (
-            SafetyInspectionObjectLevel
-                    .ECONOMIC_UNIT.value
-    ):
-        economic_unit = (
-            WowiEconomicUnit.query.filter_by(
-                erp_id=target.object_erp_id,
-                active=True,
-            ).one_or_none()
-        )
-
-        if economic_unit is None:
-            return []
-
-        economic_units = [economic_unit]
-        buildings = [
-            item
-            for item in economic_unit.buildings
-            if building_is_available(item)
-        ]
-        use_units = [
-            item
-            for item in economic_unit.use_units
-            if use_unit_is_available(item)
-        ]
-
-    elif target.object_type == (
-            SafetyInspectionObjectLevel
-                    .BUILDING.value
-    ):
-        building = (
-            WowiBuilding.query.filter_by(
-                erp_id=target.object_erp_id,
-                active=True,
-            ).one_or_none()
-        )
-
-        if (
-            building is None
-            or not building_is_available(
-                building
-            )
-        ):
-            return []
-
-        buildings = [building]
-        use_units = [
-            item
-            for item in building.use_units
-            if use_unit_is_available(item)
-        ]
-
-        if building.economic_unit is not None:
-            economic_units = [
-                building.economic_unit
-            ]
-
-    elif target.object_type == (
-            SafetyInspectionObjectLevel
-                    .USE_UNIT.value
-    ):
-        use_unit = (
-            WowiUseUnit.query.filter_by(
-                erp_id=target.object_erp_id,
-                active=True,
-            ).one_or_none()
-        )
-
-        if (
-                use_unit is None
-                or not use_unit_is_available(
-            use_unit
-        )
-        ):
-            return []
-
-        use_units = [use_unit]
-
-        if use_unit.building is not None:
-            buildings = [use_unit.building]
-
-        if use_unit.economic_unit is not None:
-            economic_units = [
-                use_unit.economic_unit
-            ]
-
+        to_context = context_from_use_unit
     else:
-        return []
+        raise ValueError("Bitte eine gültige Prüfebene auswählen.")
 
-    if group.object_level == (
-            SafetyInspectionObjectLevel
-                    .ECONOMIC_UNIT.value
-    ):
-        return [
-            context_from_economic_unit(item)
-            for item in economic_units
-            if item.active
+    query = query.filter(model.active.is_(True))
+    if erp_ids is None:
+        contexts = [to_context(item) for item in query]
+    else:
+        ids = sorted(erp_ids)
+        contexts = [
+            to_context(item)
+            for start in range(0, len(ids), 500)
+            for item in query.filter(model.erp_id.in_(ids[start:start + 500]))
         ]
-
-    if group.object_level == (
-        SafetyInspectionObjectLevel
-        .BUILDING.value
-    ):
-        return [
-            context_from_building(item)
-            for item in buildings
-            if building_is_available(item)
-        ]
-
-    return [
-        context_from_use_unit(item)
-        for item in use_units
-        if (
-            use_unit_is_available(item)
-            and (
-                group.include_vacancies
-                or use_unit_is_occupied(item)
-            )
-        )
-    ]
+    return sorted(contexts, key=lambda item: (item.address or "", item.location or "", item.object_erp_id))
 
 
 def context_from_economic_unit(
@@ -2449,54 +2038,6 @@ def context_from_use_unit(
             else None
         ),
         object_id_num=use_unit.id_num,
-    )
-
-
-def target_matches_context(
-        target: SafetyInspectionGroupTarget,
-        context: SafetyInspectionObjectContext,
-) -> bool:
-    if target.object_type == (
-            SafetyInspectionObjectLevel
-                    .ECONOMIC_UNIT.value
-    ):
-        return (
-                context.economic_unit.erp_id
-                == target.object_erp_id
-        )
-
-    if target.object_type == (
-            SafetyInspectionObjectLevel
-                    .BUILDING.value
-    ):
-        return (
-                context.building is not None
-                and context.building.erp_id
-                == target.object_erp_id
-        )
-
-    if target.object_type == (
-            SafetyInspectionObjectLevel
-                    .USE_UNIT.value
-    ):
-        return (
-                context.use_unit is not None
-                and context.use_unit.erp_id
-                == target.object_erp_id
-        )
-
-    return False
-
-
-def use_unit_is_occupied(
-        use_unit: WowiUseUnit,
-) -> bool:
-    return any(
-        agreement.active
-        and not agreement.is_vacancy
-        for agreement in (
-            use_unit.license_agreements
-        )
     )
 
 

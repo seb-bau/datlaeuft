@@ -18,7 +18,7 @@ function fixture({header, visible, filtered, failExcel = false}) {
   const actions = {};
   const downloads = [];
   const sheet = {
-    columns: header.cells.map(() => ({})),
+    columns: header.cells.filter(cell => cell.dataset?.export !== "false").map(() => ({})),
     addRows(rows) { this.rows = rows.map(values => [...values]); },
     getRow: () => ({})
   };
@@ -79,7 +79,7 @@ test("CSV uses the filtered order across all pages and quotes German text safely
   assert.equal(state.window.ExcelJS, undefined);
 });
 
-test("Excel uses only the current preview with literal text and leading zeros", async () => {
+test("Excel uses the current rows with literal text and leading zeros", async () => {
   const state = fixture({header: row("IdNum", "Adresse/Lage"), visible: []});
   assert.equal(state.toggle.disabled, true);
   state.body.rows = [row("Keine passenden Objekte.")];
@@ -108,4 +108,18 @@ test("a failed Excel download leaves the CSV option available", async () => {
   await state.actions.csv();
   assert.equal(state.error.hidden, true);
   assert.equal(state.downloads.length, 1);
+});
+
+test("CSV and Excel omit the checkbox column but include every filtered data row", async () => {
+  const header = row("Alle Treffer auswählen", "IdNum", "Adresse/Lage");
+  header.cells[0].dataset = {export: "false"};
+  const first = row("", "0001", "Domplatz");
+  const second = row("", "0002", "Markt");
+  const state = fixture({header, visible: [second], filtered: [second, first]});
+  await state.actions.csv();
+  await state.actions.xlsx();
+  const csv = await state.downloads[0].href.text();
+  assert.equal(csv, '"IdNum";"Adresse/Lage"\r\n"0002";"Markt"\r\n"0001";"Domplatz"\r\n');
+  assert.deepEqual([...state.sheet.rows], [["IdNum", "Adresse/Lage"], ["0002", "Markt"], ["0001", "Domplatz"]]);
+  assert.equal(state.sheet.autoFilter.to.column, 2);
 });

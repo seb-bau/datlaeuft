@@ -26,7 +26,7 @@
           <th>Prüfzeitplan</th>
           <th>Ebene</th>
           <th>Zuständigkeit</th>
-          <th>Objektauswahl</th>
+          <th>Prüfobjekte</th>
           <th>Aktueller Prüffortschritt</th>
           <th>Letzte Erzeugung</th>
           <th>Aktiv</th>
@@ -36,25 +36,6 @@
 
       <tbody>
         {% for item in items %}
-        {% set included_targets =
-          item.targets
-          | selectattr(
-            'included',
-            'equalto',
-            true
-          )
-          | list
-        %}
-        {% set excluded_targets =
-          item.targets
-          | selectattr(
-            'included',
-            'equalto',
-            false
-          )
-          | list
-        %}
-
         <tr
           class="{% if item.last_generation_error %}table-warning{% endif %}"
         >
@@ -102,22 +83,7 @@
             {% endif %}
           </td>
 
-          <td>
-            <div>
-              {% if item.selection_mode == 'blacklist' %}
-              Alle Objekte mit Ausnahmen
-              {% else %}
-              Gezielt ausgewählte Objekte
-              {% endif %}
-            </div>
-            {% if item.id_num_regex %}
-            <div class="small text-muted">RegEx-Filter aktiv</div>
-            {% endif %}
-            <div class="small text-muted">
-              Manuell: {{ included_targets|length }} eingeschlossen
-              · {{ excluded_targets|length }} ausgeschlossen
-            </div>
-          </td>
+          <td>{{ object_counts.get(item.id, 0) if item.selection_mode == 'fixed' else 'Umstellung ausstehend' }}</td>
 
           {% set progress = group_progress[item.id] %}
           <td
