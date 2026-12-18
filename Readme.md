@@ -5,6 +5,9 @@ Copyright (c) 2026 Sebastian Bauhaus. Alle Rechte vorbehalten, soweit die anwend
 Der [Copyright-Hinweis](COPYRIGHT.md) kennzeichnet die eigenen Projektbeiträge von Sebastian Bauhaus. Das Backend bindet unter anderem GPL-3.0-Bibliotheken ein; deren Rechte werden nicht eingeschränkt. Dieser Hinweis ist keine Freigabe für eine vollständig proprietäre Weitergabe des kombinierten Backends. Die bekannten Abhängigkeiten und die noch zu klärende Gesamtlizenz sind in [docs/licensing.md](docs/licensing.md) beschrieben.
 
 # Installation
+
+Für ChatGPT Business gibt es einen [optionalen Lesedienst für Auftrags- und Synchronisationszahlen](reporting_mcp/README.md). Er wird separat installiert und läuft unabhängig von uWSGI.
+
 ```
 git clone git@github.com:seb-bau/datlaeuft.git wattnu-test
 python3 -m venv venv

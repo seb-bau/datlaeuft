@@ -1,0 +1,96 @@
+import asyncio
+import logging
+import os
+
+import uvicorn
+from mcp.server.fastmcp import FastMCP
+from mcp.server.transport_security import TransportSecuritySettings
+from mcp.types import Tool, ToolAnnotations
+
+from .identity import EntraVerifier, Identity
+from .reports import REPORTS, Reports
+
+HOST = "127.0.0.1"
+PORT = 8765
+
+
+class ReportServer(FastMCP):
+    async def list_tools(self) -> list[Tool]:
+        tools = await super().list_tools()
+        for tool in tools:
+            tool.inputSchema["additionalProperties"] = False
+            tool.securitySchemes = tool.meta["securitySchemes"]
+        return tools
+
+    async def call_tool(self, name, arguments):
+        if name not in REPORTS or arguments:
+            raise ValueError("Nur vordefinierte Berichte ohne Parameter sind zulässig.")
+        return await super().call_tool(name, arguments)
+
+
+def create_server(identity: Identity, reports: Reports) -> ReportServer:
+    server = ReportServer(
+        "datlaeuft",
+        instructions=(
+            "Alle Berichte enthalten unternehmensweite Summen ohne Einzelangaben. "
+            "Ergebnisse können bis zu 30 Sekunden alt sein."
+        ),
+        host=HOST,
+        port=PORT,
+        stateless_http=True,
+        json_response=True,
+        max_request_body_size=32768,
+        transport_security=TransportSecuritySettings(
+            enable_dns_rebinding_protection=True,
+            allowed_hosts=[f"{HOST}:{PORT}"],
+            allowed_origins=[f"http://{HOST}:{PORT}"],
+        ),
+        auth=identity.auth_settings(),
+        token_verifier=EntraVerifier(identity),
+        log_level="WARNING",
+    )
+
+    def reader(name):
+        async def read() -> dict[str, int]:
+            return await asyncio.to_thread(reports.read, name)
+
+        return read
+
+    for name, report in REPORTS.items():
+        server.add_tool(
+            reader(name),
+            name=name,
+            title=report.title,
+            description=report.description,
+            annotations=ToolAnnotations(
+                readOnlyHint=True,
+                destructiveHint=False,
+                idempotentHint=True,
+                openWorldHint=False,
+            ),
+            meta={"securitySchemes": [{"type": "oauth2", "scopes": [identity.scope]}]},
+        )
+    return server
+
+
+def main():
+    identity = Identity.from_environment()
+    socket = os.environ.get("MCP_DB_SOCKET", "/run/mysqld/mysqld.sock")
+    if not os.path.isabs(socket):
+        raise ValueError("MCP_DB_SOCKET muss ein absoluter Pfad sein.")
+    server = create_server(identity, Reports(socket))
+    logging.getLogger("datlaeuft.reports").setLevel(logging.INFO)
+    logging.getLogger("mcp.server.lowlevel.server").setLevel(logging.ERROR)
+    uvicorn.run(
+        server.streamable_http_app(),
+        host=HOST,
+        port=PORT,
+        access_log=False,
+        proxy_headers=False,
+        limit_concurrency=16,
+        timeout_keep_alive=5,
+    )
+
+
+if __name__ == "__main__":
+    main()
