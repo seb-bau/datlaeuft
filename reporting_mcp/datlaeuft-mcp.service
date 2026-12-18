@@ -1,0 +1,33 @@
+[Unit]
+Description=datlaeuft – Lesedienst für ChatGPT
+After=network-online.target mariadb.service
+Wants=network-online.target mariadb.service
+
+[Service]
+Type=simple
+User=datlaeuft_mcp
+Group=datlaeuft_mcp
+WorkingDirectory=/opt/datlaeuft-mcp
+EnvironmentFile=/etc/datlaeuft-mcp.env
+ExecStart=/opt/datlaeuft-mcp/venv/bin/python -B -m reporting_mcp.server
+Restart=on-failure
+RestartSec=10
+MemoryMax=256M
+CPUQuota=25%
+TasksMax=48
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target
