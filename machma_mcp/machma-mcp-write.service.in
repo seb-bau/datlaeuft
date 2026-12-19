@@ -1,0 +1,31 @@
+[Unit]
+Description=MachMa! – Schreibdienst für Verkehrssicherung
+Requires=machma-mcp-write.socket
+After=machma-mcp-write.socket mariadb.service network-online.target
+
+[Service]
+Type=simple
+User=@WRITER_USER@
+WorkingDirectory=@APP_DIR@
+EnvironmentFile=@ENV_FILE@
+Environment=PYTHONNOUSERSITE=1
+ExecStart=@PYTHON@ -B -m machma_mcp.write.worker
+UMask=0027
+Restart=on-failure
+RestartSec=10
+MemoryMax=768M
+CPUQuota=75%
+TasksMax=48
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+NoNewPrivileges=true
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictSUIDSGID=true
+LimitCORE=0
+ReadWritePaths=@PROTOCOL_DIR@ @PHOTO_DIR@

@@ -44,7 +44,7 @@ from .tenant_contacts_web import tenant_contacts_bp
 # fällige Aufgaben: flask datlaeuft-process-erp-work
 
 
-def create_app() -> Flask:
+def create_app(*, require_wattnu: bool = False) -> Flask:
     app = Flask(__name__, instance_relative_config=True)
     app.config.from_mapping(
         SQLALCHEMY_DATABASE_URI="sqlite:///datlaeuft-dev.sqlite",
@@ -55,6 +55,18 @@ def create_app() -> Flask:
         JSON_SORT_KEYS=False,
     )
     app.config.from_pyfile("config.py", silent=True)
+
+    if require_wattnu:
+        from sqlalchemy.engine import make_url
+
+        url = make_url(app.config["SQLALCHEMY_DATABASE_URI"])
+        if (
+            url.get_backend_name() not in {"mysql", "mariadb"}
+            or url.database != "wattnu"
+            or url.host not in {None, "", "localhost", "127.0.0.1", "::1"}
+            or app.config.get("SQLALCHEMY_BINDS")
+        ):
+            raise RuntimeError("Der Schreibdienst erfordert die lokale Datenbank wattnu.")
 
     db.init_app(app)
     migrate.init_app(app, db)
