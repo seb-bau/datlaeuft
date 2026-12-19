@@ -145,6 +145,8 @@ on:
       - app/push_service.py
       - app/push_preferences.py
       - tests/**
+      - machma_mcp/**
+      - reporting_mcp/**
       - .github/workflows/ticket-webhook-transactions.yml
   push:
     branches: [master]
@@ -291,6 +293,8 @@ on:
       - app/push_service.py
       - app/push_preferences.py
       - tests/**
+      - machma_mcp/**
+      - reporting_mcp/**
       - .github/workflows/ticket-webhook-transactions.yml
 
 permissions:
@@ -325,7 +329,9 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 fonts-dejavu-core
       - name: Testabhängigkeiten installieren
-        run: python -m pip install -r requirements.txt
+        run: python -m pip install -r requirements.txt -r reporting_mcp/requirements.txt
+      - name: MCP-Lesemodus und Zugriffsrechte prüfen
+        run: python -m unittest reporting_mcp.test_server reporting_mcp.test_details -v
       - name: Spielplatz-Neuerstellung mit MariaDB prüfen
         env:
           DATLAEUFT_TEST_DATABASE_URL: mysql+pymysql://root:test-root-password@127.0.0.1:${{ job.services.mariadb.ports[3306] }}/datlaeuft_test_webhooks
