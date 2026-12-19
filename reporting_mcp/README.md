@@ -1,5 +1,7 @@
 # datlaeuft mit ChatGPT Business verbinden
 
+Der [erweiterte Lesemodus für MachMa!](DETAILS.md) ermöglicht zusätzlich fachliche Abfragen mit Einzeldaten. Die folgenden Schritte beschreiben den bisherigen Summenmodus.
+
 Der optionale Dienst beantwortet Fragen mit **unternehmensweiten Summen**. Das freigegebene Entra-Konto sieht damit auch Zahlen zu Aufträgen außerhalb seiner persönlichen datlaeuft-Ansicht. Nur ein Konto mit entsprechender Berechtigung eintragen. Das Plugin erhält keine Listen von Personen, Auftragsnummern, Freitexte, Adressen, Fotos oder Fehlertexte. Auch Summen können vertraulich sein. Die abgerufenen Zahlen werden an ChatGPT übermittelt.
 
 | Frage | Bericht | Zählweise |

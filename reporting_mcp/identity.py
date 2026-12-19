@@ -9,6 +9,7 @@ from mcp.server.auth.provider import AccessToken
 from mcp.server.auth.settings import AuthSettings
 
 SCOPE = "Reports.Read"
+DETAIL_SCOPE = "Details.Read"
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,8 @@ class Identity:
     client_id: str
     user_id: str
     resource: str
+    details: bool = False
+    group_id: str | None = None
 
     @classmethod
     def from_environment(cls):
@@ -26,18 +29,22 @@ class Identity:
 
         resource = os.environ["MCP_RESOURCE_URL"]
         url = urlsplit(resource)
-        if (
-            url.scheme != "https"
-            or not url.hostname
-            or resource != f"https://{url.hostname}/mcp"
-        ):
+        if url.scheme != "https" or not url.hostname or resource != f"https://{url.hostname}/mcp":
             raise ValueError("MCP_RESOURCE_URL muss die Form https://host/mcp haben.")
+        mode = os.environ.get("MCP_ENABLE_DETAILS", "0")
+        if mode not in {"0", "1"}:
+            raise ValueError("MCP_ENABLE_DETAILS muss 0 oder 1 sein.")
+        group = os.environ.get("MCP_ALLOWED_GROUP_ID", "").strip()
+        if mode == "1" and not group:
+            raise ValueError("MCP_ALLOWED_GROUP_ID muss eine Gruppen-ID oder none sein.")
         return cls(
             identifier("MCP_TENANT_ID"),
             identifier("MCP_API_ID"),
             identifier("MCP_CLIENT_ID"),
             identifier("MCP_USER_ID"),
             resource,
+            details=mode == "1",
+            group_id=str(UUID(group)) if mode == "1" and group != "none" else None,
         )
 
     @property
@@ -48,21 +55,23 @@ class Identity:
     def scope(self):
         return f"{self.resource}/{SCOPE}"
 
+    @property
+    def scopes(self):
+        return [self.scope, f"{self.resource}/{DETAIL_SCOPE}"] if self.details else [self.scope]
+
     def auth_settings(self):
         return AuthSettings(
             issuer_url=f"{self.authority}/oauth21/2026-08",
             resource_server_url=self.resource,
             validate_token_resource=True,
-            required_scopes=[self.scope],
+            required_scopes=self.scopes,
         )
 
 
 class EntraVerifier:
     def __init__(self, identity: Identity):
         self.identity = identity
-        self.keys = jwt.PyJWKClient(
-            f"{identity.authority}/discovery/v2.0/keys", timeout=4
-        )
+        self.keys = jwt.PyJWKClient(f"{identity.authority}/discovery/v2.0/keys", timeout=4)
 
     async def verify_token(self, token: str) -> AccessToken | None:
         identity = self.identity
@@ -90,14 +99,19 @@ class EntraVerifier:
                 or claims.get("oid") != identity.user_id
                 or not isinstance(claims.get("scp"), str)
                 or SCOPE not in claims["scp"].split()
+                or (identity.details and DETAIL_SCOPE not in claims["scp"].split())
             ):
                 return None
+            if identity.details and identity.group_id:
+                groups = claims.get("groups")
+                if not isinstance(groups, list) or identity.group_id not in groups:
+                    return None
             return AccessToken(
                 token=token,
                 client_id=identity.client_id,
                 subject=identity.user_id,
                 expires_at=claims["exp"],
-                scopes=[identity.scope],
+                scopes=identity.scopes,
                 resource=identity.resource,
             )
         except (jwt.PyJWTError, OSError, TypeError, ValueError, OverflowError):
