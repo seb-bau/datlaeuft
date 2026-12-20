@@ -15,6 +15,8 @@ PORT = 8765
 
 
 class ReportServer(FastMCP):
+    inspection_inputs = None
+
     async def list_tools(self) -> list[Tool]:
         tools = await super().list_tools()
         for tool in tools:
@@ -28,11 +30,27 @@ class ReportServer(FastMCP):
             "query_records": {"query"},
             "building_coverage": {"query"},
         }
+        if self.inspection_inputs:
+            allowed.update(self.inspection_inputs)
         if (name not in REPORTS and name not in allowed) or set(arguments or {}) - allowed.get(
             name, set()
         ):
             raise ValueError("Unzulässige Abfrage oder Parameter.")
         return await super().call_tool(name, arguments)
+
+    def streamable_http_app(self):
+        app = super().streamable_http_app()
+        if self.inspection_inputs:
+            from mcp.server.auth.routes import create_protected_resource_routes
+
+            auth = self.settings.auth
+            (metadata,) = create_protected_resource_routes(
+                auth.resource_server_url,
+                [auth.issuer_url],
+                scopes_supported=[*auth.required_scopes, self.inspection_scope],
+            )
+            app.routes[:] = [metadata if route.path == metadata.path else route for route in app.routes]
+        return app
 
 
 def create_server(identity: Identity, reports: Reports) -> ReportServer:
@@ -50,7 +68,7 @@ def create_server(identity: Identity, reports: Reports) -> ReportServer:
         port=PORT,
         stateless_http=True,
         json_response=True,
-        max_request_body_size=32768,
+        max_request_body_size=131072 if identity.inspections else 32768,
         transport_security=TransportSecuritySettings(
             enable_dns_rebinding_protection=True,
             allowed_hosts=[f"{HOST}:{PORT}"],
@@ -92,6 +110,10 @@ def create_server(identity: Identity, reports: Reports) -> ReportServer:
 
     for name, report in REPORTS.items():
         add(reader(name), name, report.title, report.description)
+    if identity.inspections:
+        from machma_mcp.core.gateway import register
+
+        register(server, identity)
     return server
 
 

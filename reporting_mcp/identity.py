@@ -10,6 +10,7 @@ from mcp.server.auth.settings import AuthSettings
 
 SCOPE = "Reports.Read"
 DETAIL_SCOPE = "Details.Read"
+WRITE_SCOPE = "Inspections.Write"
 
 
 @dataclass(frozen=True)
@@ -21,6 +22,11 @@ class Identity:
     resource: str
     details: bool = False
     group_id: str | None = None
+    inspections: bool = False
+
+    def __post_init__(self):
+        if self.inspections and not (self.details and self.group_id):
+            raise ValueError("Verkehrssicherung benötigt den Detailmodus und eine Entra-Gruppe.")
 
     @classmethod
     def from_environment(cls):
@@ -37,6 +43,9 @@ class Identity:
         group = os.environ.get("MCP_ALLOWED_GROUP_ID", "").strip()
         if mode == "1" and not group:
             raise ValueError("MCP_ALLOWED_GROUP_ID muss eine Gruppen-ID oder none sein.")
+        inspections = os.environ.get("MCP_ENABLE_INSPECTIONS", "0")
+        if inspections not in {"0", "1"}:
+            raise ValueError("MCP_ENABLE_INSPECTIONS muss 0 oder 1 sein.")
         return cls(
             identifier("MCP_TENANT_ID"),
             identifier("MCP_API_ID"),
@@ -45,6 +54,7 @@ class Identity:
             resource,
             details=mode == "1",
             group_id=str(UUID(group)) if mode == "1" and group != "none" else None,
+            inspections=inspections == "1",
         )
 
     @property
@@ -58,6 +68,10 @@ class Identity:
     @property
     def scopes(self):
         return [self.scope, f"{self.resource}/{DETAIL_SCOPE}"] if self.details else [self.scope]
+
+    @property
+    def write_scope(self):
+        return f"{self.resource}/{WRITE_SCOPE}"
 
     def auth_settings(self):
         return AuthSettings(
@@ -106,12 +120,15 @@ class EntraVerifier:
                 groups = claims.get("groups")
                 if not isinstance(groups, list) or identity.group_id not in groups:
                     return None
+            scopes = identity.scopes
+            if identity.inspections and WRITE_SCOPE in claims["scp"].split():
+                scopes.append(identity.write_scope)
             return AccessToken(
                 token=token,
                 client_id=identity.client_id,
                 subject=identity.user_id,
                 expires_at=claims["exp"],
-                scopes=identity.scopes,
+                scopes=scopes,
                 resource=identity.resource,
             )
         except (jwt.PyJWTError, OSError, TypeError, ValueError, OverflowError):

@@ -1,0 +1,13 @@
+[Unit]
+Description=MachMa! – Lokale Verbindung für Verkehrssicherung
+
+[Socket]
+ListenStream=/run/machma-mcp-write.sock
+SocketUser=root
+SocketGroup=@READER_GROUP@
+SocketMode=0660
+RemoveOnStop=yes
+Backlog=5
+
+[Install]
+WantedBy=sockets.target
