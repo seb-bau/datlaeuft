@@ -1,8 +1,14 @@
 import asyncio
 import os
+import shutil
 import socket
+import subprocess
+import sys
 import unittest
+from configparser import ConfigParser
 from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from unittest.mock import patch
 from uuid import uuid4
 
@@ -11,6 +17,60 @@ from starlette.testclient import TestClient
 import reporting_mcp.test_server as existing
 from machma_mcp.write.worker import Worker
 from reporting_mcp.server import create_server
+
+
+class UnitTests(unittest.TestCase):
+    def setUp(self):
+        source = Path(__file__).resolve().parents[1] / "machma_mcp"
+        self.directory = Path(self.enterContext(TemporaryDirectory()))
+        self.instance = self.directory / "instance"
+        replacements = {
+            "APP_DIR": self.directory,
+            "ENV_FILE": self.directory / "test.env",
+            "WRITER_USER": "writer",
+            "READER_GROUP": "reader",
+            "PYTHON": sys.executable,
+            "PROTOCOL_DIR": self.instance / "safety_inspection_protocols",
+            "PHOTO_DIR": self.instance / "commission_photos",
+        }
+        self.units = []
+        for suffix in ("service", "socket"):
+            name = "machma-mcp-write." + suffix
+            contents = (source / (name + ".in")).read_text()
+            for key, value in replacements.items():
+                contents = contents.replace(f"@{key}@", str(value))
+            self.assertNotIn("@", contents)
+            unit = self.directory / name
+            unit.write_text(contents)
+            self.units.append(unit)
+
+    def test_instance_mounts(self):
+        config = ConfigParser(interpolation=None)
+        config.read(self.units)
+        service = config["Service"]
+        self.assertEqual(service["ProtectSystem"], "strict")
+        self.assertEqual(service["TemporaryFileSystem"], f"{self.instance}:ro")
+        self.assertEqual(service["BindReadOnlyPaths"], str(self.instance / "config.py"))
+        for key in ("BindPaths", "ReadWritePaths"):
+            self.assertEqual(
+                set(service[key].split()),
+                {
+                    str(self.instance / name)
+                    for name in (
+                        "safety_inspection_protocols",
+                        "commission_photos",
+                        "dms_documents/safety_protocols",
+                    )
+                },
+            )
+
+    @unittest.skipUnless(
+        shutil.which("systemd-analyze") and Path("/run/systemd/system").is_dir(), "systemd fehlt"
+    )
+    def test_systemd_verify(self):
+        subprocess.run(
+            ["systemd-analyze", "--man=no", "--recursive-errors=no", "verify", *self.units], check=True
+        )
 
 
 class FakeService:
