@@ -202,7 +202,8 @@ ACTIONS = {
 }
 
 GUIDE = {
-    "Verfahren": "Zuerst inspection_view für den Bearbeitungsstand, danach inspection_preview und nach Bestätigung inspection_apply.",
+    "Verfahren": "Zuerst inspection_view für den Bearbeitungsstand, dann inspection_preview. "
+    "Nur der Nutzer entscheidet in der MachMa!-Karte. Eine Textantwort kann keine Änderung freigeben.",
     "Felder": "Nur Änderungen in fields. Schalter als true/false, Datum als JJJJ-MM-TT, optionale Werte mit leerem Text löschen.",
     "Objekte": "object_level economic_unit, building oder use_unit. add_targets und remove_targets sind Listen von ERP-IDs. "
     "target_ids ersetzt die gesamte Liste. Überschneidungen sind unzulässig.",

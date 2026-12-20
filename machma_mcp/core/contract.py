@@ -24,6 +24,8 @@ class Command(StrictModel):
 class Approval(StrictModel):
     preview_id: Handle
     confirmation: str = Field(min_length=8, max_length=500)
+    decision: Literal["confirm", "cancel"]
+    test_only: bool
 
 
 class Upload(StrictModel):
@@ -40,5 +42,5 @@ class Page(StrictModel):
 
 class Envelope(StrictModel):
     token: str = Field(min_length=1, max_length=32768, repr=False)
-    method: Literal["catalog", "view", "preview", "apply", "upload", "page"]
+    method: Literal["catalog", "view", "card", "decide", "upload", "page"]
     payload: dict[str, Any]

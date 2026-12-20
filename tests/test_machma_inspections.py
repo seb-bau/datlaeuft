@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 from dataclasses import replace
 from io import BytesIO
 from pathlib import Path
@@ -56,7 +57,7 @@ class InspectionTests(TestCase):
             group_id=str(uuid4()),
             inspections=True,
         )
-        self.service = Inspections(self.app, identity)
+        self.service = Inspections(self.app, identity, allow_apply=True)
         with self.app.app_context():
             actor = db.session.get(User, self.manager_id)
             actor.entra_oid = identity.user_id
@@ -88,10 +89,53 @@ class InspectionTests(TestCase):
             db.session.commit()
 
     def preview(self, action, fields=None, **ids):
-        return self.service.run("preview", {"action": action, "ids": ids, "fields": fields or {}})
+        return self.service.run("card", {"action": action, "ids": ids, "fields": fields or {}})
 
-    def apply(self, preview):
-        return self.service.run("apply", {k: preview[k] for k in ("preview_id", "confirmation")})
+    def apply(self, preview, decision="confirm"):
+        payload = {k: preview["control"][k] for k in ("preview_id", "confirmation", "test_only")}
+        return self.service.run("decide", {**payload, "decision": decision})
+
+    def test_trial_card_is_default_and_cannot_dispatch(self):
+        self.service = Inspections(self.app, self.service.identity)
+        preview = self.preview("category_create", {"name": "Probelauf"})
+        self.assertTrue(preview["display"]["Testlauf"])
+        self.assertTrue(preview["control"]["test_only"])
+        with patch("machma_mcp.write.service.dispatch") as dispatch:
+            result = self.apply(preview)
+            self.assertFalse(result["Speicherung"])
+            self.assertTrue(result["Testlauf"])
+            dispatch.assert_not_called()
+        with self.assertRaises(Rejected):
+            self.apply(preview)
+        with self.app.app_context():
+            self.assertEqual(AuditLog.query.count(), 0)
+            self.assertIsNone(SafetyInspectionCategory.query.filter_by(name="Probelauf").first())
+
+    def test_cancel_and_wrong_mode_consume_the_card(self):
+        with patch("machma_mcp.write.service.dispatch") as dispatch:
+            preview = self.preview("category_create", {"name": "Abgebrochen"})
+            self.assertEqual(self.apply(preview, "cancel")["Status"], "Abgebrochen")
+            with self.assertRaises(Rejected):
+                self.apply(preview)
+            preview = self.preview("category_create", {"name": "Falscher Modus"})
+            preview["control"]["test_only"] = True
+            with self.assertRaises(Rejected):
+                self.apply(preview)
+            dispatch.assert_not_called()
+
+    def test_large_preview_never_includes_approval_in_pages(self):
+        name = "Test" * 7000
+        preview = self.preview("category_create", {"name": name})
+        page = preview["display"]
+        parts = [page["JSON-Abschnitt"]]
+        while page["offset"] is not None:
+            page = self.service.run("page", {key: page[key] for key in ("result_id", "offset")})
+            parts.append(page["JSON-Abschnitt"])
+        self.assertGreater(len(parts), 1)
+        display = "".join(parts)
+        self.assertEqual(json.loads(display)["Vorschau"]["Eingaben"]["name"], name)
+        self.assertNotIn(preview["control"]["preview_id"], display)
+        self.assertNotIn("confirmation", display)
 
     def test_schedule_preview_commit_audit_and_replay(self):
         preview = self.preview("schedule_edit", {"name": "Neu"}, schedule_id=self.schedule_id)
@@ -105,11 +149,11 @@ class InspectionTests(TestCase):
             self.assertEqual(SafetyInspectionSchedule.query.one().name, "Neu")
             audit = AuditLog.query.filter_by(action="machma_mcp.inspection").one()
             self.assertEqual(audit.actor_user_id, self.manager_id)
-            self.assertEqual(audit.entity_id, preview["preview_id"])
+            self.assertEqual(audit.entity_id, preview["control"]["preview_id"])
 
     def test_group_patch_keeps_existing_targets(self):
         preview = self.preview("group_edit", {"add_targets": [8]}, group_id=self.group_id)
-        self.assertEqual(preview["Vorschau"]["Objekte"]["Danach"], 2)
+        self.assertEqual(preview["display"]["Vorschau"]["Objekte"]["Danach"], 2)
         self.assertTrue(self.apply(preview)["Speicherung"])
         with self.app.app_context():
             group = SafetyInspectionGroup.query.one()
@@ -182,7 +226,7 @@ class InspectionTests(TestCase):
     def test_invalid_confirmation_and_expiry(self):
         p = self.preview("category_create", {"name": "Test"})
         with self.assertRaises(Rejected):
-            self.apply(dict(p, confirmation="Nicht erlaubt"))
+            self.apply(dict(p, control=dict(p["control"], confirmation="Nicht erlaubt")))
         with self.assertRaises(Rejected):
             self.apply(p)
         p = self.preview("category_create", {"name": "Test"})
@@ -228,7 +272,7 @@ class InspectionTests(TestCase):
             {"action": "schedule_edit", "ids": {"schedule_id": 1}, "fields": {"active": "false"}},
         ]:
             with self.assertRaises((Rejected, ValidationError)):
-                self.service.run("preview", command)
+                self.service.run("card", command)
         with self.assertRaises(Rejected):
             self.preview(
                 "template_edit", {"name": "X"}, template_id=self.template_id, version_id=self.version_id
@@ -329,7 +373,7 @@ class InspectionTests(TestCase):
             "fields": {"name": "Symbol"},
             "file_upload": upload["upload_id"],
         }
-        self.apply(self.service.run("preview", command))
+        self.apply(self.service.run("card", command))
         with self.app.app_context():
             category_id = SafetyInspectionCategory.query.filter_by(name="Symbol").one().id
         icon = {"action": "category_icon", "ids": {"category_id": category_id}}
@@ -557,10 +601,12 @@ class InspectionTests(TestCase):
             )
         )
         preview = self.preview("playgrounds_rebuild", {"reason": "Test"})
-        self.assertGreater(preview["Vorschau"]["Ziel"]["Neuerstellung"]["job_count"], 0)
+        self.assertGreater(preview["display"]["Vorschau"]["Ziel"]["Neuerstellung"]["job_count"], 0)
         fields = {"scope": "all", "inspector_id": self.craftsman_id, "include_open_jobs": True}
         assignment = self.preview("playground_assign", fields)
-        self.assertTrue(assignment["Vorschau"]["Ziel"]["Offene Aufträge (begonnene bleiben erhalten)"])
+        self.assertTrue(
+            assignment["display"]["Vorschau"]["Ziel"]["Offene Aufträge (begonnene bleiben erhalten)"]
+        )
         self.assertTrue(self.apply(preview)["Speicherung"])
         with self.assertRaisesRegex(Rejected, "Zwischenzeitliche"):
             self.apply(assignment)
