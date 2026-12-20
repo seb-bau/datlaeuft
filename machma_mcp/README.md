@@ -39,7 +39,21 @@ Der Schreibdienst kontrolliert die lokale Prozessidentität und prüft das deleg
 
 Die Erweiterung benötigt den Detailmodus und die explizite Aktivierung über `MCP_ENABLE_INSPECTIONS`. Der zusätzliche delegierte Bereich `Inspections.Write` gilt für alle sechs neuen Werkzeuge. Wer ausschließlich die bisherigen Lesewerkzeuge nutzt, benötigt diesen Bereich nicht. Die Anwendung muss unverändert mit ihrer lokalen Produktivkonfiguration laufen. Für Testsysteme ist keine Anbindung vorgesehen.
 
-Die systemd-Vorlagen mit der Endung `.in` müssen vor der Installation lokal angepasst werden. Die Platzhalter stehen für ein eigenes Anwendungskonto, die Gruppe des Lesedienstes, das Anwendungsverzeichnis, den Python-Interpreter des Schreibdienstes, die geschützte Umgebung und die zwei Medienverzeichnisse. Die Rechte der beiden Dienste getrennt halten. Beide Dienste benötigen denselben Stand der gemeinsamen Module. Den Socket vor dem Schreibdienst bereitstellen. Nach dem Aktualisieren der Werkzeuge zuerst den Aktionskatalog und eine Vorschau ohne Ausführung prüfen. Zum Abschalten die Erweiterung im Lesedienst deaktivieren, den Prozess neu starten und Socket sowie Schreibdienst stoppen. Bereits ausgeführte Vorgänge bleiben erhalten.
+Die systemd-Vorlagen mit der Endung `.in` müssen vor der Installation lokal angepasst werden. Die Platzhalter stehen für ein eigenes Anwendungskonto, die Gruppe des Lesedienstes, das Anwendungsverzeichnis, den Python-Interpreter des Schreibdienstes, die geschützte Umgebung und die Verzeichnisse für Protokolle und Fotos. Beide Dienste benötigen denselben Stand der gemeinsamen Module.
+
+Die Dienstvorlage blendet die bisherigen Inhalte des Instanzverzeichnisses und der Fotoablage aus. Sie bindet die Konfigurationsdatei, die vorhandenen Prüfprotokolle und den Unterordner `safety_inspections` der Fotoablage zum Lesen ein. Für Schreibzugriffe vor dem Start drei Unterordner anlegen.
+
+| Basis | Unterordner | Zweck |
+| --- | --- | --- |
+| Protokollablage | `machma` | Neue Versionen von Prüfprotokollen |
+| Fotoablage | `safety_commissions` | Kopien der Prüffotos für neue Mängelaufträge |
+| Instanzverzeichnis | `dms_documents/safety_protocols` | DMS-Kopien der Protokolle, auch bei deaktivierter Archivierung |
+
+Die Webanwendung und die Archivierung müssen die neu angelegten Dateien lesen können. Der bisherige Ablageort von Protokollen und Fotos aus der Webanwendung bleibt erhalten. Der Dienst benötigt keinen Zugriff auf die übrige DMS-Ablage, fremde Auftragsfotos oder Rechnungsanhänge.
+
+Vor der Freigabe mit einem kurzlebigen Dienst und denselben systemd-Pfadregeln prüfen, dass die Konfiguration lesbar und die drei Unterordner beschreibbar sind. Bestehende Originale müssen schreibgeschützt sein. Die übrigen Instanzdaten müssen ausgeblendet bleiben. Nach dem Austausch einer eingebundenen Konfigurationsdatei den Schreibdienst neu starten.
+
+Den Socket vor dem Schreibdienst bereitstellen. Nach dem Aktualisieren der Werkzeuge zuerst den Aktionskatalog und eine Vorschau ohne Ausführung prüfen. Zum Abschalten die Erweiterung im Lesedienst deaktivieren, den Prozess neu starten und Socket sowie Schreibdienst stoppen. Bereits ausgeführte Vorgänge bleiben erhalten.
 
 Die Tests benötigen die Abhängigkeiten der Anwendung und des MCP-Servers. Sie nutzen temporäre SQLite-Datenbanken, einen lokalen Socket-Test und synthetische Identitäten. Vor der Inbetriebnahme die Dienstvorlagen, den Zugriff auf Medien und die Freigabe der Ausführungsaktion vor Ort prüfen.
 

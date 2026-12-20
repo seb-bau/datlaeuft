@@ -2,19 +2,24 @@ import asyncio
 import base64
 from dataclasses import replace
 from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
 from unittest import TestCase
 from unittest.mock import patch
 from uuid import uuid4
 
 import test_safety_inspection_times as fixtures
+from flask import g
 from PIL import Image
 from pydantic import ValidationError
 
 from app import create_app
+from app.dms_service import document_path, register_generated_pdf
 from app.extensions import db
 from app.models import (
     AppSetting,
     AuditLog,
+    DmsDocument,
     Playground,
     PlaygroundEquipment,
     PlaygroundEquipmentType,
@@ -32,6 +37,7 @@ from app.models import (
     WowiEconomicUnit,
     WowiUseUnit,
 )
+from app.photo_service import commission_photo_path, store_commission_photo_bytes
 from machma_mcp.core.contract import Envelope
 from machma_mcp.write.actions import ACTIONS, JOB, PDF, PLAN, SITE
 from machma_mcp.write.service import Inspections, Rejected
@@ -342,11 +348,48 @@ class InspectionTests(TestCase):
         with self.app.app_context():
             protocol = SafetyInspectionProtocol.query.filter_by(version_number=2).one()
             ids = {"job_id": self.job_id, "protocol_id": protocol.id}
+            self.assertEqual(
+                Path(protocol.document_filename).parts[:2], ("safety_inspection_protocols", "machma")
+            )
+            copies = DmsDocument.query.filter_by(entity_type="safety_protocol").all()
+            self.assertEqual(len(copies), 2)
+            for copy in copies:
+                self.assertEqual(
+                    Path(copy.storage_name).parts[:3], ("dms_documents", "safety_protocols", copy.id)
+                )
+                self.assertTrue(document_path(copy).read_bytes().startswith(b"%PDF-"))
         download = self.service.run("view", {"action": "protocol_pdf", "ids": ids})
         self.assertTrue(base64.b64decode(download["content_base64"]).startswith(b"%PDF"))
         with patch("app.dms_service.retry_latest_document") as archive:
             self.assertTrue(self.apply(self.preview("protocol_archive", **ids))["Speicherung"])
             archive.assert_called_once_with("safety_protocol", ids["protocol_id"])
+
+    def test_existing_web_storage_and_rollback(self):
+        self.service.run("catalog", {})
+        with self.app.test_request_context():
+            document = register_generated_pdf(
+                "safety_protocol_building", "safety_protocol", 150, "Pruefung.pdf", b"%PDF-1.4", {}
+            )
+            path = document_path(document)
+            self.assertEqual(
+                Path(document.storage_name).parts, ("dms_documents", document.id, "Pruefung.pdf")
+            )
+            db.session.rollback()
+            self.assertFalse(path.exists())
+
+    def test_isolated_commission_photos(self):
+        image = BytesIO()
+        Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+        commission = SimpleNamespace(public_id=str(uuid4()))
+        with self.app.app_context():
+            g.isolated_inspection_storage = True
+            copy = store_commission_photo_bytes(commission, image.getvalue(), "Mangel.png")
+        with self.app.app_context():
+            for name in (copy.storage_name, copy.thumbnail_storage_name):
+                self.assertEqual(Path(name).parts[:2], ("safety_commissions", commission.public_id))
+                self.assertTrue(commission_photo_path(name).is_file())
+            web = store_commission_photo_bytes(commission, image.getvalue(), "Mangel.png")
+            self.assertEqual(Path(web.storage_name).parts[0], commission.public_id)
 
     def test_block_changes_and_labels(self):
         with self.app.app_context():

@@ -6,7 +6,7 @@ from io import BytesIO
 from pathlib import Path
 from uuid import uuid4
 
-from flask import current_app
+from flask import current_app, g
 from PIL import Image, ImageOps, UnidentifiedImageError
 from werkzeug.datastructures import FileStorage
 from werkzeug.utils import secure_filename
@@ -183,6 +183,8 @@ def store_commission_photo_bytes(
         storage_directory = Path(
             str(commission.public_id)
         )
+        if g.get("isolated_inspection_storage"):
+            storage_directory = Path("safety_commissions") / storage_directory
 
     commission_directory = storage_directory
     file_token = uuid4().hex

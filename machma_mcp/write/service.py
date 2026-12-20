@@ -2,6 +2,8 @@ import hashlib
 import json
 from dataclasses import dataclass
 
+from flask import g
+
 from app.auth import can_review_safety_inspections
 from app.extensions import db
 from app.models import AppSetting, User
@@ -116,6 +118,7 @@ class Inspections:
 
     def run(self, method, payload):
         with self.app.app_context():
+            g.isolated_inspection_storage = True
             actor = account(self.identity)
             manage = actor.is_admin or actor.can_manage_safety_inspections
             owner = (self.identity.tenant_id, self.identity.user_id, actor.id, manage)

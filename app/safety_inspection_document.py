@@ -8,7 +8,7 @@ from pathlib import Path
 from uuid import uuid4
 import re
 
-from flask import current_app, render_template
+from flask import current_app, g, render_template
 from pypdf import PdfReader
 from weasyprint import HTML
 
@@ -421,8 +421,11 @@ def create_safety_inspection_protocol(
     public_id = safe_filename(
         job.public_id
     )
+    storage_root = protocol_storage_root()
+    if g.get("isolated_inspection_storage"):
+        storage_root = storage_root / "machma"
     target_directory = (
-        protocol_storage_root()
+        storage_root
         / str(completion_date.year)
         / public_id
     )

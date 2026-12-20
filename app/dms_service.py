@@ -305,7 +305,7 @@ def profile_snapshot(document_type):
 def register_generated_pdf(
     document_type, entity_type, entity_id, filename, content, context, *, invoice_dispatch=None,
 ):
-    from flask import current_app
+    from flask import current_app, g
 
     if document_type not in DOCUMENT_TYPES:
         raise DmsError("Die PDF-Dokumentart ist nicht registriert.")
@@ -327,7 +327,10 @@ def register_generated_pdf(
     document_id = str(uuid4())
     filename = secure_filename(filename)[:240] or "Dokument.pdf"
     root = Path(current_app.instance_path).resolve()
-    target = root / "dms_documents" / document_id / filename
+    directory = root / "dms_documents"
+    if entity_type == "safety_protocol" and g.get("isolated_inspection_storage"):
+        directory = directory / "safety_protocols"
+    target = directory / document_id / filename
     target.parent.mkdir(parents=True, exist_ok=False)
     try:
         with target.open("xb") as output:
