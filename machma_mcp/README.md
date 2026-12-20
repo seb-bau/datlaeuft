@@ -41,9 +41,17 @@ Die Erweiterung benötigt den Detailmodus und die explizite Aktivierung über `M
 
 Die systemd-Vorlagen mit der Endung `.in` müssen vor der Installation lokal angepasst werden. Die Platzhalter stehen für ein eigenes Anwendungskonto, die Gruppe des Lesedienstes, das Anwendungsverzeichnis, den Python-Interpreter des Schreibdienstes, die geschützte Umgebung und die Verzeichnisse für Protokolle und Fotos. Beide Dienste benötigen denselben Stand der gemeinsamen Module.
 
-Der Schreibdienst sieht im Instanzverzeichnis nur die schreibgeschützte Konfigurationsdatei und die eingebundenen Verzeichnisse. Auch bei deaktivierter Archivierung erzeugt jedes neue Prüfprotokoll eine DMS-Kopie. Dafür vor dem Start das Unterverzeichnis `dms_documents/safety_protocols` anlegen. Nur dieses Unterverzeichnis für die Kopien freigeben. Die Webanwendung und die Archivierung müssen die dort neu angelegten Dateien lesen können. Der bisherige Ablageort von Protokollen aus der Webanwendung bleibt erhalten. Der Dienst benötigt keinen Zugriff auf die übrige DMS-Ablage oder auf Rechnungsanhänge.
+Die Dienstvorlage blendet die bisherigen Inhalte des Instanzverzeichnisses und der Fotoablage aus. Sie bindet die Konfigurationsdatei, die vorhandenen Prüfprotokolle und den Unterordner `safety_inspections` der Fotoablage zum Lesen ein. Für Schreibzugriffe vor dem Start drei Unterordner anlegen.
 
-Vor der Freigabe mit einem kurzlebigen Dienst und denselben systemd-Pfadregeln prüfen, dass die Konfiguration lesbar und die drei Ablagen beschreibbar sind. Die übrigen Instanzdaten müssen ausgeblendet bleiben. Nach dem Austausch einer eingebundenen Konfigurationsdatei den Schreibdienst neu starten.
+| Basis | Unterordner | Zweck |
+| --- | --- | --- |
+| Protokollablage | `machma` | Neue Versionen von Prüfprotokollen |
+| Fotoablage | `safety_commissions` | Kopien der Prüffotos für neue Mängelaufträge |
+| Instanzverzeichnis | `dms_documents/safety_protocols` | DMS-Kopien der Protokolle, auch bei deaktivierter Archivierung |
+
+Die Webanwendung und die Archivierung müssen die neu angelegten Dateien lesen können. Der bisherige Ablageort von Protokollen und Fotos aus der Webanwendung bleibt erhalten. Der Dienst benötigt keinen Zugriff auf die übrige DMS-Ablage, fremde Auftragsfotos oder Rechnungsanhänge.
+
+Vor der Freigabe mit einem kurzlebigen Dienst und denselben systemd-Pfadregeln prüfen, dass die Konfiguration lesbar und die drei Unterordner beschreibbar sind. Bestehende Originale müssen schreibgeschützt sein. Die übrigen Instanzdaten müssen ausgeblendet bleiben. Nach dem Austausch einer eingebundenen Konfigurationsdatei den Schreibdienst neu starten.
 
 Den Socket vor dem Schreibdienst bereitstellen. Nach dem Aktualisieren der Werkzeuge zuerst den Aktionskatalog und eine Vorschau ohne Ausführung prüfen. Zum Abschalten die Erweiterung im Lesedienst deaktivieren, den Prozess neu starten und Socket sowie Schreibdienst stoppen. Bereits ausgeführte Vorgänge bleiben erhalten.
 

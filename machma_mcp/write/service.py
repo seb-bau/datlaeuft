@@ -118,7 +118,7 @@ class Inspections:
 
     def run(self, method, payload):
         with self.app.app_context():
-            g.separate_protocol_storage = True
+            g.isolated_inspection_storage = True
             actor = account(self.identity)
             manage = actor.is_admin or actor.can_manage_safety_inspections
             owner = (self.identity.tenant_id, self.identity.user_id, actor.id, manage)

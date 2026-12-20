@@ -328,7 +328,7 @@ def register_generated_pdf(
     filename = secure_filename(filename)[:240] or "Dokument.pdf"
     root = Path(current_app.instance_path).resolve()
     directory = root / "dms_documents"
-    if entity_type == "safety_protocol" and g.get("separate_protocol_storage"):
+    if entity_type == "safety_protocol" and g.get("isolated_inspection_storage"):
         directory = directory / "safety_protocols"
     target = directory / document_id / filename
     target.parent.mkdir(parents=True, exist_ok=False)

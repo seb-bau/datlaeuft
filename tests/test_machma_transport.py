@@ -49,16 +49,29 @@ class UnitTests(unittest.TestCase):
         config.read(self.units)
         service = config["Service"]
         self.assertEqual(service["ProtectSystem"], "strict")
-        self.assertEqual(service["TemporaryFileSystem"], f"{self.instance}:ro")
-        self.assertEqual(service["BindReadOnlyPaths"], str(self.instance / "config.py"))
+        self.assertEqual(
+            set(service["TemporaryFileSystem"].split()),
+            {f"{self.instance}:ro", f"{self.instance}/commission_photos:ro"},
+        )
+        self.assertEqual(
+            set(service["BindReadOnlyPaths"].split()),
+            {
+                str(self.instance / name)
+                for name in (
+                    "config.py",
+                    "safety_inspection_protocols",
+                    "commission_photos/safety_inspections",
+                )
+            },
+        )
         for key in ("BindPaths", "ReadWritePaths"):
             self.assertEqual(
                 set(service[key].split()),
                 {
                     str(self.instance / name)
                     for name in (
-                        "safety_inspection_protocols",
-                        "commission_photos",
+                        "safety_inspection_protocols/machma",
+                        "commission_photos/safety_commissions",
                         "dms_documents/safety_protocols",
                     )
                 },
