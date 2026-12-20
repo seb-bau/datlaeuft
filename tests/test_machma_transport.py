@@ -1,4 +1,5 @@
 import asyncio
+import json
 import os
 import shutil
 import socket
@@ -93,6 +94,16 @@ class FakeService:
 
     def run(self, method, payload):
         self.calls.append((method, payload))
+        if method == "card":
+            return {
+                "display": {"Vorschau": {"Eingaben": payload["fields"]}, "Testlauf": True},
+                "control": {
+                    "preview_id": "a" * 32,
+                    "confirmation": "Nur in der Karte",
+                    "expires_at": 2000000000,
+                    "test_only": True,
+                },
+            }
         return {"angekommen": True}
 
 
@@ -131,10 +142,29 @@ class GatewayTests(unittest.TestCase):
             else:
                 self.assertTrue(tool["annotations"]["readOnlyHint"])
                 self.assertEqual(scopes, self.identity.scopes)
-        self.assertTrue(tools["inspection_apply"]["annotations"]["destructiveHint"])
-        self.assertFalse(tools["inspection_apply"]["annotations"]["readOnlyHint"])
+        self.assertNotIn("inspection_apply", tools)
+        decision = tools["inspection_decide"]
+        self.assertTrue(decision["annotations"]["destructiveHint"])
+        self.assertFalse(decision["annotations"]["readOnlyHint"])
+        self.assertEqual(decision["_meta"]["ui"]["visibility"], ["app"])
+        self.assertEqual(decision["_meta"]["openai/visibility"], "private")
+        self.assertIn("app", tools["inspection_page"]["_meta"]["ui"]["visibility"])
+        self.assertEqual(
+            sum("model" in t["_meta"].get("ui", {}).get("visibility", ["model"]) for t in tools.values()), 11
+        )
         with self.assertRaises(ValueError):
             replace(self.identity, group_id=None)
+
+    def test_card_resource_and_csp(self):
+        tools = {item["name"]: item for item in self.rpc("tools/list")["tools"]}
+        uri = tools["inspection_preview"]["_meta"]["ui"]["resourceUri"]
+        self.assertEqual(self.rpc("resources/list")["resources"][0]["uri"], uri)
+        (resource,) = self.rpc("resources/read", {"uri": uri})["contents"]
+        self.assertEqual(resource["mimeType"], "text/html;profile=mcp-app")
+        self.assertEqual(resource["_meta"]["ui"]["csp"], {"connectDomains": [], "resourceDomains": []})
+        self.assertIn("Änderung ausführen", resource["text"])
+        self.assertIn("Freigabe testen", resource["text"])
+        self.assertNotIn("innerHTML", resource["text"])
         with self.assertRaises(ValueError):
             replace(self.identity, details=False)
 
@@ -148,6 +178,9 @@ class GatewayTests(unittest.TestCase):
             self.authorize("Reports.Read Details.Read Inspections.Write")
             response = self.rpc("tools/call", {"name": "inspection_apply", "arguments": {"sql": "test"}})
             self.assertTrue(response["isError"])
+            for arguments in [{}, {"approval": {"preview_id": "a" * 32, "confirmation": "Veraltet"}}]:
+                result = self.rpc("tools/call", {"name": "inspection_decide", "arguments": arguments})
+                self.assertTrue(result["isError"])
             send.assert_not_called()
 
     def test_http_and_unix_roundtrip(self):
@@ -164,6 +197,16 @@ class GatewayTests(unittest.TestCase):
             command = {"action": "job_cancel", "ids": {"job_id": 45}, "fields": {"reason": "Doppelt"}}
             result = self.rpc("tools/call", {"name": "inspection_preview", "arguments": {"command": command}})
             self.assertFalse(result["isError"], result)
-            self.assertEqual(result["structuredContent"], {"angekommen": True})
-            self.assertEqual(self.service.calls[0][0], "preview")
+            control = result.pop("_meta")["machma/approval"]
+            self.assertNotIn(control["preview_id"], json.dumps(result))
+            self.assertNotIn(control["confirmation"], json.dumps(result))
+            self.assertEqual(result["structuredContent"]["Vorschau"]["Eingaben"], command["fields"])
+            self.assertEqual(self.service.calls[0][0], "card")
             self.assertEqual(self.service.calls[0][1]["fields"], command["fields"])
+            control.pop("expires_at")
+            approval = {**control, "decision": "confirm"}
+            result = self.rpc(
+                "tools/call", {"name": "inspection_decide", "arguments": {"approval": approval}}
+            )
+            self.assertFalse(result["isError"], result)
+            self.assertEqual(self.service.calls[1], ("decide", approval))

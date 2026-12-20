@@ -101,7 +101,11 @@ async def serve():
             or not app.config.get("WTF_CSRF_CHECK_DEFAULT", True)
         ):
             raise RuntimeError("Bitte die Produktivkonfiguration prüfen.")
-    worker = Worker(Inspections(app, identity), pwd.getpwnam("datlaeuft_mcp").pw_uid)
+    allow_apply = os.environ.get("MCP_ENABLE_INSPECTION_APPLY", "0")
+    if allow_apply not in {"0", "1"}:
+        raise RuntimeError("MCP_ENABLE_INSPECTION_APPLY muss 0 oder 1 sein.")
+    service = Inspections(app, identity, allow_apply=allow_apply == "1")
+    worker = Worker(service, pwd.getpwnam("datlaeuft_mcp").pw_uid)
     options = {"cleanup_socket": False} if sys.version_info >= (3, 13) else {}
     server = await asyncio.start_unix_server(
         worker.handle, sock=listener, limit=MAX_MESSAGE, backlog=5, **options

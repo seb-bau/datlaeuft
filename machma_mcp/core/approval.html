@@ -1,0 +1,322 @@
+<!doctype html>
+<html lang="de">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MachMa! · Änderung prüfen</title>
+<style>
+:root {
+    color-scheme: light dark;
+    --text: #192829; --dim: #536365; --paper: #fff; --subtle: #f3f6f5;
+    --line: #dce5e2; --accent: #006855; --wash: #e6f4ee;
+    --warning: #824500; --warm: #fff4dc;
+    font: 14px/1.45 system-ui, sans-serif;
+    color: var(--text);
+}
+@media (prefers-color-scheme: dark) {
+    :root {
+        --text: #f0f5f3; --dim: #b7c8c3; --paper: #1d2222; --subtle: #262e2e;
+        --line: #404b4b; --accent: #85dec5; --wash: #183f36;
+        --warning: #ffcd87; --warm: #422f1b;
+    }
+}
+* { box-sizing: border-box }
+body { margin: 0; background: var(--paper); overflow-wrap: anywhere }
+main { padding: clamp(14px, 3.5vw, 22px); margin: auto; max-width: 760px }
+header, footer, .brand, .values { display: flex; align-items: center; gap: 9px }
+header { justify-content: space-between; color: var(--dim); font-size: 13px }
+.brand { color: var(--accent); font-weight: 650 }
+time { white-space: nowrap; font-variant-numeric: tabular-nums }
+h1 { font-size: 20px; line-height: 1.24; margin: 16px 0 12px; letter-spacing: -.025em }
+#status { background: var(--subtle); padding: 11px 13px; border-radius: 10px; white-space: pre-wrap }
+#status[data-kind="warning"] { background: var(--warm); color: var(--warning) }
+#status[data-kind="success"] { background: var(--wash); color: var(--accent) }
+#summary { max-height: 340px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
+h2 { margin: 17px 0 6px; font-size: 14px }
+dl, dd { margin: 0 }
+.row { display: grid; grid-template-columns: minmax(0, 34%) 1fr; gap: 8px; border-top: 1px solid var(--line); padding: 8px 0 }
+dt { color: var(--dim) }
+dd, .values span { min-width: 0; white-space: pre-wrap; unicode-bidi: isolate }
+.values { flex-wrap: wrap }
+.old { color: var(--dim) }
+.new { color: var(--accent); background: var(--wash); border-radius: 5px; padding: 3px 7px; font-weight: 600 }
+footer { margin-top: 17px; justify-content: end; flex-wrap: wrap }
+[hidden] { display: none }
+button {
+    border: 1px solid var(--line); border-radius: 10px; background: var(--paper);
+    color: var(--text); font: inherit; font-weight: 600; padding: 10px 15px; cursor: pointer;
+}
+#confirm { color: var(--paper); background: var(--accent); border-color: var(--accent) }
+button:hover { filter: brightness(.92) }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: -3px }
+button:disabled { opacity: .55; cursor: default }
+@media (max-width: 390px) {
+    .row { grid-template-columns: 1fr; gap: 4px }
+    footer { flex-direction: column-reverse }
+    button { width: 100% }
+}
+</style>
+<main>
+    <header>
+        <div class="brand">
+            <svg width="20" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+                 stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <path d="M12 2 3.5 5.5V12c.5 4.7 4.1 8 8.5 10 4.4-2 8-5.3 8.5-10V5.5Z"/>
+                <path d="m8 12 2.5 2.5L16 9"/>
+            </svg>
+            MachMa! · Verkehrssicherung
+        </div>
+        <time id="clock"></time>
+    </header>
+    <h1 id="title">Änderung prüfen</h1>
+    <div id="status" role="status">Die Vorschau wird geladen.</div>
+    <div id="summary" tabindex="0" role="region" aria-label="Vollständige Vorschau"></div>
+    <footer hidden>
+        <button id="cancel" type="button" disabled>Abbrechen</button>
+        <button id="confirm" type="button" disabled>Änderung ausführen</button>
+    </footer>
+</main>
+<script type="module">
+const labels = {
+    id: 'ID', name: 'Name', active: 'Aktiv', address: 'Adresse', description: 'Beschreibung',
+    template_id: 'Prüfplan-ID', version_id: 'Versions-ID', version_number: 'Version', group_id: 'Prüfgruppe',
+    plan_id: 'Plan-ID', job_id: 'Prüfauftrag', protocol_id: 'Protokoll-ID', defect_id: 'Mangel-ID',
+    building_id: 'Gebäude-ID', category_id: 'Kategorie-ID', schedule_id: 'Zeitplan-ID',
+    playground_id: 'Spielplatz-ID', equipment_id: 'Geräte-ID', type_id: 'Typ-ID', block_id: 'Zuordnung',
+    target_ids: 'Neue vollständige Objektliste', add_targets: 'Zusätzliche ERP-IDs', remove_targets: 'Zu entfernende ERP-IDs',
+    target: 'Ziel', object_level: 'Prüfebene', object_address: 'Objektadresse', item_title: 'Prüfpunkt',
+    first_period_start: 'Beginn des ersten Zeitraums', ends_on: 'Enddatum', department_id: 'Abteilung',
+    fallback_user_id: 'Ersatzprüfer', user_id: 'Handwerker', inspector_id: 'Prüfer', automatic_archive: 'Automatisch archivieren',
+    archive_original_photos: 'Originalfotos archivieren', corrective_orders_enabled: 'Mängelaufträge aktiv',
+    corrective_commission_type_erp_id: 'Auftragsart (ERP-ID)', corrective_craft_activity_id: 'Gewerk',
+    corrective_task_template_id: 'Leistungsposition', frequency: 'Häufigkeit', interval_value: 'Intervall',
+    generation_mode: 'Art der Erzeugung', generation_lead_days: 'Vorlauf in Tagen', generation_day_of_month: 'Erzeugung am Monatstag',
+    due_start_offset_days: 'Fristbeginn (Tage)', due_end_offset_days: 'Fristende (Tage)', due_at_period_start: 'Fällig zu Beginn',
+    warning_days: 'Vorwarnzeit in Tagen', grace_days: 'Nachfrist in Tagen', requires_duration: 'Zeiterfassung',
+    allow_not_present: '„Nicht vorhanden“ zulassen', minutes_by_template: 'Minuten pro Plan', time_allowance_minutes: 'Zeitvorgabe in Minuten',
+    legal_reference: 'Rechtsgrundlage', usage: 'Verwendung', change_note: 'Änderungsvermerk', reason: 'Grund',
+    change_reason: 'Änderungsgrund', correction_reason: 'Korrekturgrund', items: 'Vollständige Prüfliste',
+    template_ids: 'Prüfpläne', remove_icon: 'Symbol entfernen', minutes: 'Minuten', inspection_kind: 'Prüfart',
+    location: 'Standort', latitude: 'Breitengrad', longitude: 'Längengrad', economic_unit_erp_id: 'Wirtschaftseinheit (ERP-ID)',
+    building_erp_id: 'Gebäude (ERP-ID)', identifier: 'Kennung', equipment_type_id: 'Gerätetyp', manufacturer: 'Hersteller',
+    model: 'Modell', serial_number: 'Seriennummer', documentation_reference: 'Dokumentation', commissioning_reference: 'Abnahme',
+    status: 'Status', installed_on: 'Einbau', active_from: 'Aktiv ab', inventory_recorded_on: 'Bestandsaufnahme',
+    removed_on: 'Ausbau', placement: 'Platzierung', position_index: 'Position', equipment_types: 'Gerätetypen',
+    scope: 'Umfang', playground_ids: 'Spielplätze', include_open_jobs: 'Offene Aufträge einbeziehen',
+    visual: 'Sichtprüfung', operational: 'Funktionsprüfung', annual: 'Jahreshauptprüfung',
+    profiles_visual: 'Bausteine Sichtprüfung', profiles_operational: 'Bausteine Funktionsprüfung',
+    profiles_annual: 'Bausteine Jahreshauptprüfung', job_count: 'Prüfaufträge', replacement_count: 'Neuanlagen',
+    cancel_only_count: 'Abbrüche ohne Ersatz', started_count: 'Bereits begonnen', prepared_count: 'Vorbereitet',
+    errors: 'Fehler', title: 'Titel', row_type: 'Zeilentyp', help_text: 'Hilfetext', catalog_position: 'Katalogposition',
+    required: 'Pflichtpunkt', allow_not_present_note: 'Hinweis', require_not_present_note: 'Begründung bei Fehlen',
+    photo_required_no_defect: 'Foto ohne Mangel', photo_required_not_present: 'Foto bei Fehlen',
+    photo_required_defect_info: 'Foto bei Hinweis', photo_required_defect_urgent: 'Foto bei dringendem Mangel',
+    stable_key: 'Zeilenschlüssel'
+};
+const choices = {
+    building: 'Gebäude', economic_unit: 'Wirtschaftseinheit', use_unit: 'Nutzungseinheit',
+    daily: 'Täglich', weekly: 'Wöchentlich', monthly: 'Monatlich', yearly: 'Jährlich',
+    previous_month_day: 'Tag im Vormonat', lead_days: 'Vorlauftage', plan: 'Prüfplan', component: 'Baustein',
+    yes: 'Ja', without_note: 'Ohne Begründung', no: 'Nein', all: 'Alle', selected: 'Auswahl',
+    before: 'Davor', after: 'Danach', visual: 'Sichtprüfung', operational: 'Funktionsprüfung', annual: 'Jahreshauptprüfung',
+    planned: 'Geplant', missed: 'Versäumt', draft: 'Entwurf', published: 'Veröffentlicht', in_progress: 'In Bearbeitung',
+    check: 'Prüfpunkt', heading: 'Überschrift'
+};
+const enumKeys = new Set(['Prüfebene', 'object_level', 'frequency', 'generation_mode', 'usage', 'allow_not_present',
+    'scope', 'placement', 'inspection_kind', 'status', 'row_type', 'target']);
+const title = document.querySelector('#title');
+const status = document.querySelector('#status');
+const summary = document.querySelector('#summary');
+const clock = document.querySelector('#clock');
+const footer = document.querySelector('footer');
+const confirm = document.querySelector('#confirm');
+const cancel = document.querySelector('#cancel');
+const label = key => Object.hasOwn(labels, key) ? labels[key] : key;
+function format(value, key = '', depth = 0) {
+    if (depth > 20) throw new Error();
+    if (value === null) return 'Nicht gesetzt';
+    if (value === '') return 'Leerer Wert';
+    if (typeof value === 'boolean') return value ? 'Ja' : 'Nein';
+    if (Array.isArray(value)) {
+        if (!value.length) return 'Keine';
+        const records = value.some(item => item && typeof item === 'object');
+        return value.map(item => format(item, '', depth + 1)).join(records ? '\n\n' : ', ');
+    }
+    if (typeof value === 'object') {
+        return Object.entries(value).map(([field, item]) =>
+            label(field) + ' · ' + format(item, field, depth + 1)).join('\n') || 'Keine';
+    }
+    if (enumKeys.has(key) && Object.hasOwn(choices, value)) return choices[value];
+    if (typeof value === 'number' && Number.isInteger(value) && !Number.isSafeInteger(value)) throw new Error();
+    return String(value);
+}
+function element(parent, tag, value, style) {
+    const node = document.createElement(tag);
+    if (value !== undefined) node.textContent = value;
+    if (style) node.className = style;
+    parent.append(node);
+    return node;
+}
+function section(name, entries, before) {
+    if (!entries || !Object.keys(entries).length) return;
+    element(summary, 'h2', name);
+    const list = element(summary, 'dl');
+    for (const [key, value] of Object.entries(entries)) {
+        const row = element(list, 'div', undefined, 'row');
+        element(row, 'dt', label(key));
+        const values = element(row, 'dd', undefined, 'values');
+        if (before && Object.hasOwn(before, key)) {
+            element(values, 'span', format(before[key], key), 'old');
+            element(values, 'span', '→').setAttribute('aria-label', 'wird zu');
+        }
+        element(values, 'span', format(value, key), before ? 'new' : '');
+    }
+}
+function message(text, kind = '') {
+    status.dataset.kind = kind;
+    status.textContent = text;
+}
+const pending = new Map();
+let sequence = 0;
+let origin;
+let connected = false;
+function post(body) {
+    window.parent.postMessage({jsonrpc: '2.0', ...body}, origin && origin !== 'null' ? origin : '*');
+}
+function request(method, params, timeout) {
+    return new Promise((resolve, reject) => {
+        const id = ++sequence;
+        const timer = setTimeout(() => { pending.delete(id); reject(new Error()); }, timeout);
+        pending.set(id, response => {
+            clearTimeout(timer);
+            if (response.error) reject(new Error());
+            else resolve(response.result);
+        });
+        post({method, id, params});
+    });
+}
+async function call(name, args) {
+    const response = connected
+        ? await request('tools/call', {name, arguments: args}, 95000)
+        : await window.openai.callTool(name, args);
+    if (!response || response.isError) throw new Error();
+    return response.structuredContent ?? response;
+}
+async function loadDisplay(first, expires) {
+    if (first.Vorschau) return first;
+    const id = first.result_id;
+    if (!/^[0-9a-f]{32}$/.test(id)) throw new Error();
+    let part = first;
+    const chunks = [];
+    let offset = 0;
+    for (;;) {
+        if (part.result_id !== id || typeof part['JSON-Abschnitt'] !== 'string' || Date.now() >= expires) throw new Error();
+        const text = part['JSON-Abschnitt'];
+        chunks.push(text);
+        if (part.offset === null) break;
+        if (!text || part.offset !== offset + Array.from(text).length || part.offset > 48 * 1024 * 1024) throw new Error();
+        offset = part.offset;
+        part = await call('inspection_page', {page: {result_id: id, offset}});
+    }
+    return JSON.parse(chunks.join(''));
+}
+let received = false;
+let control;
+let timer;
+function closeCard(text, kind) {
+    control = undefined;
+    clearInterval(timer);
+    confirm.disabled = cancel.disabled = true;
+    footer.hidden = true;
+    clock.textContent = '';
+    message(text, kind);
+}
+function tick() {
+    const seconds = Math.ceil((control.expires_at * 1000 - Date.now()) / 1000);
+    if (seconds <= 0) return closeCard('Vorschau abgelaufen. Bitte eine neue Vorschau erstellen.', 'warning');
+    clock.textContent = Math.floor(seconds / 60) + ':' + String(seconds % 60).padStart(2, '0') + ' Min.';
+}
+async function receive(result) {
+    const data = result?._meta?.['machma/approval'];
+    if (received || !data || (!connected && !window.openai?.callTool)) return;
+    received = true;
+    try {
+        if (result.isError || !/^[0-9a-f]{32}$/.test(data.preview_id) || typeof data.confirmation !== 'string'
+            || typeof data.test_only !== 'boolean' || !Number.isSafeInteger(data.expires_at)) throw new Error();
+        const display = await loadDisplay(result.structuredContent, data.expires_at * 1000);
+        const preview = display.Vorschau;
+        if (display.Testlauf !== data.test_only || display['Noch nicht ausgeführt'] !== true
+            || !preview.Aktion || !preview.Ziel || !preview.Eingaben || !preview['Bisherige Werte']) throw new Error();
+        title.textContent = preview.Aktion;
+        section('Ziel', preview.Ziel);
+        section('Änderungen', preview.Eingaben, preview['Bisherige Werte']);
+        for (const field of ['Objekte', 'Datei', 'Vorgaben']) section(field, preview[field]);
+        message(data.test_only ? 'Testlauf · Es wird nichts gespeichert.' : 'Noch nicht ausgeführt. Bitte prüfe alle Angaben.',
+            data.test_only ? 'warning' : '');
+        confirm.textContent = data.test_only ? 'Freigabe testen' : 'Änderung ausführen';
+        control = data;
+        footer.hidden = false;
+        confirm.disabled = cancel.disabled = false;
+        timer = setInterval(tick, 1000);
+        tick();
+    } catch {
+        closeCard('Vorschau unvollständig. Keine Freigabe möglich.', 'warning');
+    }
+}
+async function decide(event, decision) {
+    if (!event.isTrusted || !control) return;
+    if (Date.now() >= control.expires_at * 1000) return tick();
+    const {preview_id, confirmation, test_only} = control;
+    closeCard('Entscheidung wird übermittelt …');
+    try {
+        const result = await call('inspection_decide', {approval: {preview_id, confirmation, test_only, decision}});
+        if (decision === 'cancel' && result.Status === 'Abgebrochen') {
+            message('Abgebrochen. Es wurde nichts gespeichert.');
+        } else if (test_only && result.Testlauf === true && result.Speicherung === false) {
+            message('Freigabe erfolgreich getestet. Es wurde nichts gespeichert.', 'success');
+        } else if (!test_only && decision === 'confirm' && typeof result.Status === 'string') {
+            const success = result.Status === 'Bestätigt' && result.Speicherung === true;
+            const notes = Array.isArray(result.Meldungen) ? result.Meldungen : [];
+            message([success ? 'Änderung gespeichert.' : result.Status, ...notes].join('\n'), success ? 'success' : 'warning');
+        } else throw new Error();
+    } catch {
+        message('Keine eindeutige Rückmeldung. Bitte in MachMa! prüfen. Nicht erneut ausführen.', 'warning');
+    }
+}
+confirm.addEventListener('click', event => decide(event, 'confirm'));
+cancel.addEventListener('click', event => decide(event, 'cancel'));
+window.addEventListener('message', event => {
+    if (window.parent === window || event.source !== window.parent || (origin && event.origin !== origin)) return;
+    const body = event.data;
+    if (body?.jsonrpc !== '2.0') return;
+    if (pending.has(body.id) && !body.method) {
+        origin = event.origin;
+        const finish = pending.get(body.id);
+        pending.delete(body.id);
+        finish(body);
+    } else if (connected && body.method === 'ui/notifications/tool-result') {
+        receive(body.params);
+    }
+});
+function chatgptResult() {
+    const meta = window.openai?.toolResponseMetadata;
+    for (const result of [meta?.mcp_tool_result, meta?.call_tool_result, meta]) {
+        if (result?.structuredContent) receive(result);
+    }
+}
+window.addEventListener('openai:set_globals', chatgptResult);
+if (window.parent !== window) {
+    request('ui/initialize', {
+        appInfo: {name: 'MachMa!', version: '1.0.0'}, appCapabilities: {}, protocolVersion: '2026-01-26'
+    }, 6000).then(() => {
+        connected = true;
+        post({method: 'ui/notifications/initialized', params: {}});
+        new ResizeObserver(() => post({method: 'ui/notifications/size-changed',
+            params: {height: document.querySelector('main').offsetHeight}})).observe(document.querySelector('main'));
+    }).catch(chatgptResult);
+}
+chatgptResult();
+setTimeout(() => {
+    if (!received) closeCard('Freigabekarte nicht verfügbar. Es wurde nichts ausgeführt.', 'warning');
+}, 10000);
+</script>
+</html>

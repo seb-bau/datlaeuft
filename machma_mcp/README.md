@@ -19,12 +19,15 @@ Der Katalog enthält die Schreibaktionen der vier Webbereiche `safety_inspection
 
 1. `inspection_actions` zeigt die verfügbaren Aktionen und Eingabefelder des angemeldeten Kontos. `inspection_view` mit der Aktion `choices` liefert Auswahllisten für die Prüfverwaltung. Die bisherigen Leseabfragen bleiben für die Objektsuche verfügbar.
 2. Mit `inspection_view` für die konkrete Aktion die Ziel-IDs und den Stand prüfen. Eingaben bestehen aus `action`, `ids` und `fields`. Bei einer vorhandenen Prüfgruppe lassen sich einzelne ERP-IDs in `add_targets` oder `remove_targets` übergeben. `target_ids` ersetzt die gesamte Liste. Für einen Planentwurf ersetzt `items` alle Zeilen. Beim Bearbeiten vorhandener Zeilen die stabilen Schlüssel übernehmen.
-3. `inspection_preview` liefert den Entwurf, die Zielobjekte, geänderte Felder und die Bestätigungsdaten. Die vollständige Vorschau prüfen. Die fachliche Validierung der Webfunktion erfolgt beim Speichern. Der Entwurf reserviert keine Datensätze.
-4. Erst nach Freigabe `inspection_apply` mit dem unveränderten Wert von `confirmation` und der `preview_id` aufrufen. Der Schreibdienst prüft die Berechtigungen und den vorgemerkten Stand erneut. Er verbraucht die Vorschau vor der Ausführung. Bei einer Abweichung den aktuellen Stand laden und eine neue Vorschau erstellen.
+3. `inspection_preview` öffnet die MachMa!-Karte in ChatGPT. Die vollständige Vorschau mit Ziel, Eingaben, bisherigen Werten und Folgen prüfen. Die fachliche Validierung der Webfunktion erfolgt beim Speichern. Der Entwurf reserviert keine Datensätze.
+4. In der Karte **Änderung ausführen** oder **Abbrechen** wählen. Eine Textantwort kann keine Freigabe ersetzen. Der Schreibdienst verbraucht den Vorgang einmalig und prüft vor der Ausführung das Konto, die Fachrechte und den vorgemerkten Stand erneut. Bei einer Abweichung den aktuellen Stand laden und eine neue Vorschau erstellen.
 5. Status und betroffene Datensätze nachprüfen. Bei Zeitüberschreitung oder unklarem Ausgang keine automatische Wiederholung vornehmen. Der ausgeführte Vorgang erhält beim Commit zusätzlich zum Webprotokoll den Audit-Eintrag `machma_mcp.inspection` mit Konto, Aktion, Ziel-IDs und Vorgangskennung.
 
-**Freigabe im Client**  
-Für `inspection_apply` die Bestätigung bei jedem Aufruf verlangen und die Ausführung ohne Nachfrage deaktivieren. Die Bestätigungsdaten binden die Ausführung an die Vorschau. Ein Client mit gültiger Berechtigung erhält beide Werte und kann sie selbst zurücksenden. Der Server kann daraus keinen menschlichen Klick ableiten. Vor einer produktiven Nutzung besonders die Freigabe für Löschungen, Serienänderungen, Aufträge, Archivierung und Geokodierung prüfen.
+**Freigabe im Client**
+
+Das frühere Werkzeug `inspection_apply` entfällt. Nur die Kartenoberfläche soll `inspection_decide` sehen. Die Freigabedaten stehen ausschließlich in den Metadaten des Werkzeugergebnisses. Die sichtbaren Inhalte und die über `inspection_page` abrufbaren Abschnitte enthalten keine Freigabedaten. Die Karte lädt fehlende Abschnitte vor der Freigabe und sendet eine Entscheidung nur nach einer direkten Bedienung. Bei einem Fehler keine automatische Wiederholung vornehmen.
+
+Die Trennung zwischen Modell und Oberfläche setzt einen vertrauenswürdigen Client voraus, der die [Sichtbarkeit der Werkzeuge und der Ergebnisdaten](https://developers.openai.com/plugins/reference) beachtet. Ein eigenständiger Client mit gültigem Token kann die vollständige MCP-Antwort lesen. Der Server kann den menschlichen Klick nicht unabhängig vom Client belegen. Bei fehlender Karte, sichtbaren Freigabedaten im Chat oder einem für das Modell verfügbaren Entscheidungswerkzeug den Testbetrieb beibehalten.
 
 **Dateien und lange Antworten**  
 `inspection_upload` nimmt Base64-Teile bis 96.000 Zeichen mit Dateinamen und Byte-Offset entgegen. Die Rückgabe enthält die Kennung und den nächsten Offset. Die Obergrenze beträgt 5 MiB, bei Kategoriesymbolen zusätzlich 1 MiB im Webformular. `file_upload` verweist auf die Datei, `fields_upload` auf große JSON-Eingaben. Ein Import zeigt zunächst die gelesenen Daten. Große Ergebnisse und Downloads bis 32 MiB mit `inspection_page` bis zum leeren Folge-Offset abrufen. JSON-Teile aneinanderhängen, Dateiteile Base64-dekodieren. Zwischendaten sind kontogebunden und werden höchstens fünf Minuten lang für den Abruf vorgehalten. Ein Neustart verwirft alle offenen Vorgänge.
@@ -53,10 +56,17 @@ Die Webanwendung und die Archivierung müssen die neu angelegten Dateien lesen k
 
 Vor der Freigabe mit einem kurzlebigen Dienst und denselben systemd-Pfadregeln prüfen, dass die Konfiguration lesbar und die drei Unterordner beschreibbar sind. Bestehende Originale müssen schreibgeschützt sein. Die übrigen Instanzdaten müssen ausgeblendet bleiben. Nach dem Austausch einer eingebundenen Konfigurationsdatei den Schreibdienst neu starten.
 
-Den Socket vor dem Schreibdienst bereitstellen. Nach dem Aktualisieren der Werkzeuge zuerst den Aktionskatalog und eine Vorschau ohne Ausführung prüfen. Zum Abschalten die Erweiterung im Lesedienst deaktivieren, den Prozess neu starten und Socket sowie Schreibdienst stoppen. Bereits ausgeführte Vorgänge bleiben erhalten.
+**Inbetriebnahme der Karte**
 
-Die Tests benötigen die Abhängigkeiten der Anwendung und des MCP-Servers. Sie nutzen temporäre SQLite-Datenbanken, einen lokalen Socket-Test und synthetische Identitäten. Vor der Inbetriebnahme die Dienstvorlagen, den Zugriff auf Medien und die Freigabe der Ausführungsaktion vor Ort prüfen.
+1. Schreibdienst und Socket stoppen. Beide Prozesse auf denselben Git-Stand bringen. Beim separaten Installieren des Lesedienstes auch `machma_mcp/core/approval.html` neben `gateway.py` kopieren. Der Lesedienst liest diese Datei beim Start. Es sind keine zusätzlichen Browserpakete auf dem Server erforderlich.
+2. Beide Dienste mit `MCP_ENABLE_INSPECTIONS=1` konfigurieren. Im Schreibdienst `MCP_ENABLE_INSPECTION_APPLY` zunächst weglassen oder auf `0` setzen. Im Testbetrieb sind auch nach einem bestätigten Klick keine fachlichen Schreibaktionen möglich. Normale Abfragen lesen weiterhin echte Daten.
+3. Lesedienst neu starten und die Werkzeuge in ChatGPT aktualisieren. Der Server meldet zwölf Werkzeuge, davon elf für das Modell und eines nur für die Oberfläche. Den Socket vor dem Schreibdienst bereitstellen. Mit `inspection_actions` den Zugriff prüfen.
+4. Eine Vorschau für eine neue Kategorie mit einem erfundenen Namen anfordern. **Freigabe testen** muss ausdrücklich bestätigen, dass nichts gespeichert wurde. Mit jeweils einer neuen Vorschau auch **Abbrechen** und den Ablauf nach fünf Minuten prüfen. Bei fehlender Karte oder unklarem Ergebnis keine Ausführung freischalten.
+5. Erst nach erfolgreichem Test ausschließlich im Schreibdienst `MCP_ENABLE_INSPECTION_APPLY=1` setzen und diesen neu starten. Alte Vorschauen verlieren ihre Gültigkeit. Die Karte zeigt jetzt **Änderung ausführen**. Zum Wechsel zurück in den Testbetrieb den Schalter auf `0` setzen und den Schreibdienst neu starten.
+6. Zum vollständigen Abschalten die Erweiterung im Lesedienst deaktivieren, den Prozess neu starten und Socket sowie Schreibdienst stoppen. Bereits ausgeführte Vorgänge bleiben erhalten.
+
+Die Tests benötigen die Abhängigkeiten der Anwendung und des MCP-Servers. Sie nutzen temporäre SQLite-Datenbanken, einen lokalen Socket-Test und synthetische Identitäten. Bei installiertem Google Chrome und passendem ChromeDriver prüft der optionale Kartentest die Bedienung in einem eingebetteten Fenster mit simulierter ChatGPT-Verbindung.
 
 ```bash
-PYTHONPATH="$PWD/tests:$PWD" python -B -m unittest test_machma_inspections test_machma_transport reporting_mcp.test_server reporting_mcp.test_details
+PYTHONPATH="$PWD/tests:$PWD" python -B -m unittest test_machma_inspections test_machma_transport test_machma_card reporting_mcp.test_server reporting_mcp.test_details
 ```

@@ -1,11 +1,14 @@
 import asyncio
 import json
+from pathlib import Path
 from typing import Any
 
 from mcp.server.auth.middleware.auth_context import get_access_token
-from mcp.types import ToolAnnotations
+from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
 from .contract import MAX_MESSAGE, SOCKET, Approval, Command, Envelope, Page, Upload
+
+CARD_URI = "ui://machma/inspection-v1.html"
 
 
 async def exchange(message):
@@ -23,6 +26,16 @@ async def exchange(message):
 def register(server, identity):
     server.inspection_scope = identity.write_scope
     server.inspection_inputs = {}
+    card_html = Path(__file__).with_name("approval.html").read_text(encoding="utf-8")
+
+    @server.resource(
+        CARD_URI,
+        name="MachMa! – Freigabe Verkehrssicherung",
+        mime_type="text/html;profile=mcp-app",
+        meta={"ui": {"csp": {"connectDomains": [], "resourceDomains": []}, "prefersBorder": True}},
+    )
+    def approval_card() -> str:
+        return card_html
 
     async def send(method, data=None):
         token = get_access_token()
@@ -45,11 +58,22 @@ def register(server, identity):
     async def inspection_view(command: Command) -> dict[str, Any]:
         return await send("view", command)
 
-    async def inspection_preview(command: Command) -> dict[str, Any]:
-        return await send("preview", command)
+    async def inspection_preview(command: Command) -> CallToolResult:
+        packet = await send("card", command)
+        control = packet["control"]
+        notice = (
+            "Testlauf. Die Freigabe in der MachMa!-Karte speichert keine Änderung."
+            if control["test_only"]
+            else "Noch nicht ausgeführt. Bitte die Änderung in der MachMa!-Karte prüfen und dort entscheiden."
+        )
+        return CallToolResult(
+            content=[TextContent(type="text", text=notice)],
+            structuredContent=packet["display"],
+            _meta={"machma/approval": control},
+        )
 
-    async def inspection_apply(approval: Approval) -> dict[str, Any]:
-        return await send("apply", approval)
+    async def inspection_decide(approval: Approval) -> dict[str, Any]:
+        return await send("decide", approval)
 
     async def inspection_upload(chunk: Upload) -> dict[str, Any]:
         return await send("upload", chunk)
@@ -57,7 +81,7 @@ def register(server, identity):
     async def inspection_page(page: Page) -> dict[str, Any]:
         return await send("page", page)
 
-    def bind(fn, arg, title, description, *, mutates=False, destructive=False, external=False):
+    def bind(fn, arg, title, description, *, mutates=False, destructive=False, external=False, meta=None):
         server.inspection_inputs[fn.__name__] = {arg} if arg else set()
         server.add_tool(
             fn,
@@ -71,7 +95,8 @@ def register(server, identity):
                 openWorldHint=external,
             ),
             meta={
-                "securitySchemes": [{"type": "oauth2", "scopes": [*identity.scopes, identity.write_scope]}]
+                "securitySchemes": [{"type": "oauth2", "scopes": [*identity.scopes, identity.write_scope]}],
+                **(meta or {}),
             },
         )
 
@@ -92,21 +117,25 @@ def register(server, identity):
         inspection_preview,
         "command",
         "Verkehrssicherung – Änderung vorbereiten",
-        "Nur die gewünschten Felder angeben. Vor dem Speichern die Vorschau mit Ziel, Änderungen und "
-        "Folgen vollständig zeigen und die ausdrückliche Bestätigung des Nutzers abwarten. "
-        "Noch keine fachliche Änderung. Nur fünf Minuten gültig.",
+        "Erstellt eine Vorschau für fünf Minuten. Nur der Nutzer kann in der MachMa!-Karte entscheiden. "
+        "Fehlt die Karte, nicht fortfahren. Eine Nachricht im Chat kann keine Freigabe ersetzen.",
         mutates=True,
+        meta={"ui": {"resourceUri": CARD_URI}, "openai/outputTemplate": CARD_URI},
     )
     bind(
-        inspection_apply,
+        inspection_decide,
         "approval",
-        "Verkehrssicherung – bestätigte Änderung ausführen",
-        "Nur nach ausdrücklicher Nutzerfreigabe der letzten vollständigen Vorschau. preview_id und "
-        "confirmation exakt übernehmen. Einmalig, niemals automatisch wiederholen. Kann löschen, "
-        "Aufträge auslösen und externe Systeme erreichen.",
+        "Verkehrssicherung – Entscheidung aus der Freigabekarte",
+        "Nur per Klick in der Karte bestätigen oder verwerfen. Einmalig. Kann löschen, Aufträge auslösen "
+        "und externe Systeme erreichen. Niemals automatisch wiederholen.",
         mutates=True,
         destructive=True,
         external=True,
+        meta={
+            "ui": {"visibility": ["app"]},
+            "openai/visibility": "private",
+            "openai/widgetAccessible": True,
+        },
     )
     bind(
         inspection_upload,
@@ -121,4 +150,5 @@ def register(server, identity):
         "page",
         "Verkehrssicherung – Ergebnis weiterlesen",
         "Den nächsten Abschnitt eines umfangreichen Ergebnisses mit result_id und offset abrufen.",
+        meta={"ui": {"visibility": ["model", "app"]}, "openai/widgetAccessible": True},
     )

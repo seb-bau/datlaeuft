@@ -1,5 +1,6 @@
 import hashlib
 import json
+import time
 from dataclasses import dataclass
 
 from flask import g
@@ -111,9 +112,10 @@ def proposal(command, data, upload):
 
 
 class Inspections:
-    def __init__(self, app, identity):
+    def __init__(self, app, identity, *, allow_apply=False):
         self.app = app
         self.identity = identity
+        self.allow_apply = allow_apply
         self.session = Session()
 
     def run(self, method, payload):
@@ -139,9 +141,9 @@ class Inspections:
                 return self.session.page(owner, page.result_id, page.offset)
             if method == "upload" and manage:
                 return self.session.upload(owner, Upload.model_validate(payload))
-            if method == "apply":
-                return self.apply(actor, owner, Approval.model_validate(payload))
-            if method not in {"view", "preview"}:
+            if method == "decide":
+                return self.decide(actor, owner, Approval.model_validate(payload))
+            if method not in {"view", "card"}:
                 raise Rejected("Unzulässige Aktion.")
             command = Command.model_validate(payload)
             spec = authorize(actor, command.action)
@@ -173,26 +175,37 @@ class Inspections:
             confirmation = f"{spec.title} {label} {excerpt} [{stamp[:12]}]"
             pending = Pending(command, upload, stamp, confirmation)
             size = len(command.model_dump_json().encode()) + (len(upload[1]) if upload else 0)
-            handle = self.session.put(owner, "pending", pending, size)
-            return self.session.deliver(
+            display = self.session.deliver(
                 owner,
                 {
                     "Vorschau": preview,
                     "Noch nicht ausgeführt": True,
                     "Gültig in Sekunden": TTL,
-                    "preview_id": handle,
-                    "confirmation": confirmation,
+                    "Testlauf": not self.allow_apply,
                 },
             )
+            return {
+                "display": display,
+                "control": {
+                    "preview_id": self.session.put(owner, "pending", pending, size),
+                    "confirmation": confirmation,
+                    "test_only": not self.allow_apply,
+                    "expires_at": int(time.time()) + TTL,
+                },
+            }
 
-    def apply(self, actor, owner, approval):
+    def decide(self, actor, owner, approval):
         pending = self.session.get(owner, "pending", approval.preview_id, take=True)
-        if approval.confirmation != pending.confirmation:
+        if approval.confirmation != pending.confirmation or approval.test_only != (not self.allow_apply):
             raise Rejected("Die Bestätigung passt nicht zur Vorschau.")
+        if approval.decision == "cancel":
+            return {"Status": "Abgebrochen", "Speicherung": False}
         command = pending.command
         authorize(actor, command.action)
-        data = state(command, lock=True)
+        data = state(command, lock=self.allow_apply)
         _, stamp = proposal(command, data, pending.upload)
         if stamp != pending.stamp:
             raise Rejected("Zwischenzeitliche Änderung erkannt. Bitte eine neue Vorschau erstellen.")
+        if not self.allow_apply:
+            return {"Status": "Test erfolgreich", "Speicherung": False, "Testlauf": True}
         return dispatch(command, actor, data, pending.upload, approval.preview_id)
