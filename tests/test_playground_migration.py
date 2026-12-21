@@ -8,6 +8,24 @@ from alembic.operations import Operations
 
 
 class PlaygroundMigrationTests(unittest.TestCase):
+    def test_equipment_exemption_defaults_to_false_for_existing_and_new_devices(self):
+        path = Path(__file__).parents[1] / "migrations/versions/ce971b458ad2_playground_equipment_exemption.py"
+        spec = spec_from_file_location("equipment_exemption", path)
+        migration = module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        with sa.create_engine("sqlite://").begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE playground_equipment (id INTEGER PRIMARY KEY)")
+            connection.exec_driver_sql("INSERT INTO playground_equipment (id) VALUES (1)")
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+                connection.exec_driver_sql("INSERT INTO playground_equipment (id) VALUES (2)")
+                self.assertEqual(connection.exec_driver_sql(
+                    "SELECT inspection_exempt FROM playground_equipment ORDER BY id"
+                ).scalars().all(), [False, False])
+                migration.downgrade()
+                self.assertEqual(connection.exec_driver_sql("SELECT * FROM playground_equipment ORDER BY id").all(),
+                                 [(1,), (2,)])
+
     def test_existing_schema_upgrades_and_empty_extension_can_be_rolled_back(self):
         engine = sa.create_engine("sqlite://")
         metadata = sa.MetaData()

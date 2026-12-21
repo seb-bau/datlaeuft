@@ -37,6 +37,98 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 302, response.data)
 
+    def test_web_exemption_only_removes_one_device_and_can_be_reversed(self):
+        first, second = self.equipment("A"), self.equipment("B")
+        job = self.generate()
+        db.session.commit()
+        self.assertFalse(first.inspection_exempt)
+        original = [row.id for row in job.results if row.equipment_id != first.id]
+        path = f"{self.path}/{self.playground.id}"
+        edit = f"{path}/equipment/{first.id}"
+        client = self.web()
+        form = {
+            "identifier": first.identifier, "name": first.name,
+            "equipment_type_id": first.equipment_type_id, "status": first.status,
+            "installed_on": self.today.isoformat(), "active_from": self.today.isoformat(),
+            "commissioning_reference": first.commissioning_reference, "revision": first.revision,
+            "inspection_exempt": "yes", "change_reason": "Ausnahme für Gerät A",
+        }
+        self.assertEqual(client.post(edit, data=form).status_code, 302)
+        self.assertTrue(first.inspection_exempt)
+        self.assertIn("Keine Prüfung erforderlich", client.get(path).text)
+        self.assertIn('name="inspection_exempt"', client.get(edit).text)
+        self.assertIn(self.playground.name, client.get(f"{self.path}/types/{first.equipment_type_id}").text)
+        self.assertEqual([row.id for row in job.results], original)
+        self.assertEqual([row.position_index for row in job.results], [0, 1])
+        self.assertEqual([entry["id"] for entry in job.scope_data["equipment"]], [second.id])
+        self.assertEqual(job.scope_version, 2)
+        self.assertFalse(job.supplements)
+        self.publish(self.device)
+        self.assertEqual([row.equipment_id for row in job.results], [None, second.id])
+        form.pop("inspection_exempt")
+        form.update(revision=first.revision, change_reason="Wieder prüfen")
+        self.assertEqual(client.post(edit, data=form).status_code, 302)
+        self.assertFalse(first.inspection_exempt)
+        self.assertCountEqual([row.equipment_id for row in job.results], [None, first.id, second.id])
+
+    def test_exemption_clears_missing_profile_notice_and_keeps_general_checks(self):
+        device = self.equipment("A")
+        job = self.generate()
+        db.session.commit()
+        self.change_profiles()
+        self.assertIn("fehlt", job.playground_requirements_notice)
+        device.inspection_exempt = True
+        record_playground_change(self.playground, self.manager, "Ausnahme", device)
+        db.session.commit()
+        self.assertIsNone(job.playground_requirements_notice)
+        payload = self.client.get(f"/api/safety-inspections/{job.id}", headers=self.auth()).json["item"]
+        self.assertEqual(payload["playground"]["equipment"], [])
+        self.assertEqual([row["equipment_id"] for row in payload["results"]], [None])
+
+    def test_missing_profiles_can_be_resolved_one_device_at_a_time(self):
+        first, second = self.equipment("A"), self.equipment("B")
+        job = self.generate()
+        db.session.commit()
+        self.change_profiles()
+        first.inspection_exempt = True
+        record_playground_change(self.playground, self.manager, "Ausnahme A", first)
+        db.session.commit()
+        self.assertIn(second.name, job.playground_requirements_notice)
+        self.assertEqual([row.equipment_id for row in job.results], [None, second.id])
+        second.inspection_exempt = True
+        record_playground_change(self.playground, self.manager, "Ausnahme B", second)
+        db.session.commit()
+        self.assertIsNone(job.playground_requirements_notice)
+        self.assertEqual([row.equipment_id for row in job.results], [None])
+
+    def test_other_missing_profile_still_blocks_generation_until_resolved(self):
+        first, second = self.equipment("A"), self.equipment("B")
+        self.change_profiles()
+        first.inspection_exempt = True
+        record_playground_change(self.playground, self.manager, "Ausnahme A", first)
+        db.session.commit()
+        self.assertIn(second.name, self.group.last_generation_error)
+        self.assertEqual(SafetyInspectionJob.query.count(), 0)
+        second.inspection_exempt = True
+        record_playground_change(self.playground, self.manager, "Ausnahme B", second)
+        db.session.commit()
+        self.assertIsNone(self.group.last_generation_error)
+        self.assertEqual(SafetyInspectionJob.query.one().scope_data["equipment"], [])
+
+    def test_exemption_preserves_prepared_job_without_creating_a_supplement(self):
+        device = self.equipment("A")
+        job = self.generate()
+        job.scope_locked_at = utc_now()
+        db.session.commit()
+        result_ids = [row.id for row in job.results]
+        device.inspection_exempt = True
+        record_playground_change(self.playground, self.manager, "Ausnahme", device)
+        db.session.commit()
+        self.assertEqual([row.id for row in job.results], result_ids)
+        self.assertEqual(job.scope_version, 1)
+        self.assertTrue(job.playground_requirements_notice)
+        self.assertFalse(self.generate().supplements)
+
     def test_published_base_refreshes_web_job_once_and_rejects_stale_completion(self):
         self.equipment("A")
         job = self.generate()

@@ -62,6 +62,17 @@ class PlaygroundBulkTests(unittest.TestCase):
         )
         return text
 
+    def test_exempt_equipment_needs_no_annual_profile_in_preview_or_generation(self):
+        self.equipment("A", inspection_exempt=True)
+        db.session.commit()
+        self.data.update(scope="selected", playground_ids=[str(self.playground.id)], kinds=["annual"])
+        self.preview()
+        self.assertEqual(self.web().post(self.path, data=self.data).status_code, 302)
+        job = SafetyInspectionJob.query.one()
+        self.assertEqual(job.group.inspection_kind, "annual")
+        self.assertEqual(job.scope_data["equipment"], [])
+        self.assertEqual([row.equipment_id for row in job.results], [None])
+
     def test_preview_skip_blocked_existing_and_inactive_then_repeat(self):
         self.equipment("A")
         self.group.active = False

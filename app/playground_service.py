@@ -171,7 +171,7 @@ def validate_playground_plan(group):
     )
 
 
-def scope_equipment(playground, on):
+def inventory_equipment(playground, on):
     return sorted(
         (
             equipment
@@ -190,6 +190,10 @@ def scope_equipment(playground, on):
         ),
         key=lambda value: value.identifier,
     )
+
+
+def scope_equipment(playground, on):
+    return [item for item in inventory_equipment(playground, on) if not item.inspection_exempt]
 
 
 def equipment_components(kind, equipment, *, report_type=False):
@@ -446,7 +450,8 @@ def reconcile_playground_job(job, on):
         for key, equipment in current.items()
         if key not in coverage or equipment.revision != coverage[key]["revision"]
     }
-    removed = set(coverage) - set(current)
+    exempt = {item.id for item in playground.equipment if item.inspection_exempt}
+    removed = set(coverage) - set(current) - exempt
     processed = max(
         [(job.scope_data or {}).get("revision", 0)]
         + [(value.scope_data or {}).get("revision", 0) for value in job.supplements]
@@ -652,10 +657,16 @@ def record_playground_change(playground, user, reason, equipment=None):
             "reason": reason,
             "equipment_id": equipment.id if equipment else None,
             "equipment_status": equipment.status if equipment else None,
+            "inspection_exempt": equipment.inspection_exempt if equipment else None,
         },
         actor_user_id=user.id,
     )
+    exempt = equipment is not None and equipment.inspection_exempt
+    if exempt:
+        from .playground_requirements import refresh_requirements
+
+        refresh_requirements(user, exempt_equipment_id=equipment.id)
     for group in playground.plans:
         stats = generate_playground_inspections(group_id=group.id)
-        if stats["errors"]:
+        if stats["errors"] and not exempt:
             raise ValueError(group.last_generation_error)

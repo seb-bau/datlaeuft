@@ -5502,6 +5502,7 @@ class PlaygroundEquipment(db.Model):
     status: Mapped[str] = mapped_column(db.String(30), default="planned", server_default="planned", nullable=False)
     installed_on: Mapped[date | None] = mapped_column(db.Date)
     active_from: Mapped[date | None] = mapped_column(db.Date)
+    inspection_exempt: Mapped[bool] = mapped_column(default=False, server_default=false(), nullable=False)
     inventory_recorded_on: Mapped[date | None] = mapped_column(db.Date)
     removed_on: Mapped[date | None] = mapped_column(db.Date)
     revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)

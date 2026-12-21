@@ -21,6 +21,7 @@ CHECKS = {
     "due_at_period_start",
     "corrective_orders_enabled",
     "include_open_jobs",
+    "inspection_exempt",
     "remove_icon",
     "requires_duration",
 }

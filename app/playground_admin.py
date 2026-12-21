@@ -36,9 +36,9 @@ from .playground_service import (
     INSPECTION_KINDS,
     generate_playground_inspections,
     inspection_labels,
+    inventory_equipment,
     published_component,
     record_playground_change,
-    scope_equipment,
     validate_equipment,
     validate_playground,
     validate_playground_plan,
@@ -424,6 +424,7 @@ def equipment_edit(playground_id, equipment_id=None):
                 item.status,
                 item.active_from,
                 item.inventory_recorded_on,
+                item.inspection_exempt,
                 item.removed_on,
                 item.location,
                 item.model,
@@ -442,6 +443,7 @@ def equipment_edit(playground_id, equipment_id=None):
             ):
                 setattr(item, name, text_field(name, 10000))
             item.status = request.form.get("status", "planned")
+            item.inspection_exempt = request.form.get("inspection_exempt") == "yes"
             for name in ("installed_on", "active_from", "inventory_recorded_on", "removed_on"):
                 setattr(item, name, date_field(name))
             validate_equipment(item)
@@ -453,6 +455,7 @@ def equipment_edit(playground_id, equipment_id=None):
                 item.status,
                 item.active_from,
                 item.inventory_recorded_on,
+                item.inspection_exempt,
                 item.removed_on,
                 item.location,
                 item.model,
@@ -665,7 +668,7 @@ def types(type_id=None):
         for playground in playgrounds:
             equipment_count = sum(
                 equipment.equipment_type_id == type_id
-                for equipment in scope_equipment(playground, on)
+                for equipment in inventory_equipment(playground, on)
             )
             if equipment_count:
                 playground_usage.append(
