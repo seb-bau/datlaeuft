@@ -13,6 +13,8 @@ from app.models import (
     AuditLog,
     BlacklistEntry,
     Playground,
+    PushDelivery,
+    PushDevice,
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionPhoto,
@@ -158,6 +160,9 @@ class PlaygroundAssignmentTests(unittest.TestCase):
         )
         db.session.add_all([department, jurisdiction])
         self.group.department = job.department = department
+        db.session.add(PushDevice(
+            user=self.inspector, installation_id=str(uuid4()), device_token="a" * 64,
+        ))
         job.jurisdiction = jurisdiction
         job.responsible_official_erp_id = 33
         job.assignment_source = "jurisdiction"
@@ -168,11 +173,8 @@ class PlaygroundAssignmentTests(unittest.TestCase):
             job.period_start, job.period_end, job.due_from, job.due_to,
             [(item.id, item.state, item.version) for item in job.results],
         )
-        with patch("app.playground_assignment.enqueue_safety_inspection_push") as enqueue:
-            self.assertEqual(self.assign().status_code, 302)
-            enqueue.assert_called_once()
-            self.assertEqual(enqueue.call_args.args[0].assigned_user_id, self.inspector.id)
-            self.assertEqual(enqueue.call_args.args[1].value, "changed_safety_inspection")
+        self.assertEqual(self.assign().status_code, 302)
+        self.assertEqual(PushDelivery.query.count(), 0)
         self.assertEqual(job.assigned_user_id, self.inspector.id)
         self.assertEqual(job.assignment_source, "manual")
         self.assertIsNone(self.group.department_id)
@@ -194,9 +196,8 @@ class PlaygroundAssignmentTests(unittest.TestCase):
             "previous_department_id": department.id,
         }])
         self.assertEqual(event.metadata_json["job_ids"], [job.id])
-        with patch("app.playground_assignment.enqueue_safety_inspection_push") as enqueue:
-            self.assertEqual(self.assign().status_code, 302)
-            enqueue.assert_not_called()
+        self.assertEqual(self.assign().status_code, 302)
+        self.assertEqual(PushDelivery.query.count(), 0)
         self.assertEqual(AuditLog.query.filter_by(action="playground.inspector_assigned").count(), 1)
         self.assertEqual(AuditLog.query.filter_by(action="safety_inspection.job_assigned").count(), 1)
 
@@ -305,7 +306,7 @@ class PlaygroundAssignmentTests(unittest.TestCase):
         first = self.generate()
         second = self.job(1)
         with patch(
-            "app.playground_assignment.enqueue_safety_inspection_push",
+            "app.playground_assignment.audit",
             side_effect=[None, ValueError("Testabbruch")],
         ):
             response = self.assign()

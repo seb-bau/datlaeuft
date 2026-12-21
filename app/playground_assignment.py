@@ -4,7 +4,6 @@ from .audit import audit
 from .extensions import db
 from .models import (
     Playground,
-    PushEventType,
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionPhoto,
@@ -12,7 +11,6 @@ from .models import (
     User,
 )
 from .playground_service import INSPECTION_KINDS
-from .push_service import enqueue_safety_inspection_push
 
 
 def available_playground_inspectors():
@@ -137,8 +135,6 @@ def assign_playground_inspector(
             audit("safety_inspection.job_assigned", "safety_inspection_job", job.id, {
                 **previous, "user_id": inspector.id, "reason": reason, "bulk": True,
             }, actor_user_id=actor.id)
-            if previous["previous_user_id"] != inspector.id:
-                enqueue_safety_inspection_push(job, PushEventType.CHANGED_SAFETY_INSPECTION)
             changes[job.playground_id]["job_ids"].append(job.id)
             result["transferred_jobs"] += 1
     for playground_id, change in changes.items():

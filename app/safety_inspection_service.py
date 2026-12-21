@@ -44,7 +44,6 @@ from .models import (
     WowiDepartment,
     WowiUseUnit,
     utc_now,
-    PushEventType,
 )
 from .object_directory import (
     resolve_department_assignment,
@@ -54,7 +53,6 @@ from .photo_service import (
     store_commission_photo_bytes,
 )
 from .push_service import (
-    enqueue_safety_inspection_push,
     enqueue_urgent_safety_defect_push,
 )
 from .safety_inspection_surcharges import inspection_time_allowances
@@ -910,15 +908,6 @@ def create_safety_inspection_job(
     template.used_for_jobs = True
     db.session.flush()
 
-    if job.assigned_user is not None:
-        enqueue_safety_inspection_push(
-            job,
-            (
-                PushEventType
-                .NEW_SAFETY_INSPECTION
-            ),
-        )
-
     return job, True
 
 
@@ -1000,14 +989,6 @@ def reconcile_safety_inspection_assignments(
 
         job.assignment_error = None
         result["assigned"] += 1
-
-        enqueue_safety_inspection_push(
-            job,
-            (
-                PushEventType
-                .CHANGED_SAFETY_INSPECTION
-            ),
-        )
 
     return result
 

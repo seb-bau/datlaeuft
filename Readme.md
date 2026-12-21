@@ -395,3 +395,9 @@ Ein Downgrade überführt die festen Objekte in explizite Einschlusslisten. Die 
 Unter Verkehrssicherung → Prüfgruppen kann eine Testgruppe über „Löschen“ entfernt werden. Die Aktion steht auch im Bearbeitungsformular zur Verfügung und erfordert die Berechtigung zum Verwalten der Verkehrssicherung. Nach der Bestätigung werden die Gruppe, ihre Objektauswahl und alle vollständig unbearbeiteten Prüfaufträge gemeinsam gelöscht. Auch automatisch als verpasst markierte Prüfaufträge können entfernt werden, wenn sie noch nicht bearbeitet wurden. Prüfdetailpläne und Prüfzeitpläne bleiben erhalten.
 
 Enthält die Gruppe bereits bearbeitete Prüfungen, Fotos, Mängel, Protokolle, Zeitbuchungen oder verknüpfte Prüfaufträge, wird die gesamte Löschung abgebrochen. Die Gruppe kann weiterhin deaktiviert werden. Die Löschung wird mit Gruppennamen und Anzahl der entfernten Prüfaufträge protokolliert. Es ist keine Datenbankmigration erforderlich.
+
+# Push-Mitteilungen für Prüfaufträge
+
+Neue und geänderte Prüfaufträge erzeugen keine Push-Mitteilungen. Das gilt auch für automatische und manuelle Prüferzuweisungen sowie die gesammelte Spielplatzzuweisung. Die beiden Mitteilungstypen werden weder als globale Standardwerte noch in den Benutzereinstellungen oder der Push-Einstellungs-API angeboten. Frühere Einstellungen können sie nicht wieder aktivieren; bereits vorgemerkte oder zur Wiederholung anstehende Nachrichten werden bei der Verarbeitung verworfen.
+
+Push-Mitteilungen für dringende Sicherheitsmängel bleiben mit ihren bisherigen Einstellungen verfügbar. Die Auftragserzeugung, die Zuordnung und die Bereitstellung der Prüfaufträge über die API bleiben erhalten. Es ist keine Datenbankmigration erforderlich.

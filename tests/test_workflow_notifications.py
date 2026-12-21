@@ -553,6 +553,45 @@ class WorkflowNotificationTests(unittest.TestCase):
         self.assertIn("Standard (Inaktiv)", html)
         self.assertIn('value="on"', html)
         self.assertIn('value="off"', html)
+        self.assertNotIn('name="push_event_new_safety_inspection"', html)
+        self.assertNotIn('name="push_event_changed_safety_inspection"', html)
+        self.assertIn('name="push_event_urgent_safety_defect"', html)
+
+    def test_removed_inspection_preferences_are_hidden_and_cannot_be_enabled_via_api(self):
+        events = ("new_safety_inspection", "changed_safety_inspection")
+        self.craftsman.push_event_preferences = {event: True for event in events}
+        self.db.session.commit()
+        token = create_access_token(identity=str(self.craftsman.id))
+        headers = {"Authorization": "Bearer " + token}
+        response = self.client.get("/api/push/preferences", headers=headers)
+        self.assertEqual(response.status_code, 200)
+        for event in events:
+            with self.subTest(event=event):
+                for section in ("events", "defaults", "overrides"):
+                    self.assertNotIn(event, response.json["preferences"][section])
+                update = self.client.patch(
+                    "/api/push/preferences", json={"events": {event: True}}, headers=headers,
+                )
+                self.assertEqual(update.status_code, 400)
+        self.assertIn("urgent_safety_defect", response.json["preferences"]["events"])
+
+    def test_admin_save_drops_removed_inspection_overrides(self):
+        events = ("new_safety_inspection", "changed_safety_inspection")
+        self.craftsman.push_event_preferences = {event: True for event in events}
+        self.preferences.save_admin_push_preferences(self.craftsman, {
+            "push_preferences_present": "1",
+            **{"push_event_" + event: "on" for event in events},
+            "push_event_urgent_safety_defect": "off",
+        })
+        for event in events:
+            self.assertNotIn(event, self.craftsman.push_event_preferences)
+        self.assertFalse(self.craftsman.push_event_preferences["urgent_safety_defect"])
+
+    def test_removed_inspection_push_defaults_are_not_configurable(self):
+        keys = {definition.key for definition in self.settings_module.all_definitions()}
+        self.assertNotIn("push.default.new_safety_inspection", keys)
+        self.assertNotIn("push.default.changed_safety_inspection", keys)
+        self.assertIn("push.default.urgent_safety_defect", keys)
 
     def test_high_priority_changes_enqueue_push_and_email_together(self):
         commission = self.commission(is_high_priority=True, execution_to=None)

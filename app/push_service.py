@@ -689,7 +689,7 @@ def _deliver(delivery_id: int) -> None:
     ):
         _discard_delivery(
             delivery,
-            "Der Benutzer hat diese Mitteilung deaktiviert.",
+            "Dieser Mitteilungstyp ist deaktiviert.",
         )
         return
 

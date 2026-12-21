@@ -9,9 +9,12 @@ COMMISSION_CHANGE_EVENTS = (
     PushEventType.APPOINTMENT_REJECTED,
     PushEventType.COMMISSION_PRIORITY_RAISED,
 )
-SAFETY_INSPECTION_EVENTS = (
+DISABLED_PUSH_EVENTS = (
+    PushEventType.CHANGED_COMMISSION,
     PushEventType.NEW_SAFETY_INSPECTION,
     PushEventType.CHANGED_SAFETY_INSPECTION,
+)
+SAFETY_INSPECTION_EVENTS = (
     PushEventType.URGENT_SAFETY_DEFECT,
 )
 CONFIGURABLE_PUSH_EVENTS = (
@@ -28,19 +31,23 @@ PUSH_EVENT_LABELS = {
     "appointment_rejected": "Terminabsage",
     "commission_priority_raised": "Auftrag mit hoher Priorität",
     "new_process_info": "Neue Vorgangsinformation",
-    "new_safety_inspection": "Neue Verkehrssicherheitsprüfung",
-    "changed_safety_inspection": "Geänderte Verkehrssicherheitsprüfung",
     "urgent_safety_defect": "Dringender Sicherheitsmangel",
 }
 
 
 def push_default(event_type: PushEventType) -> bool:
+    if event_type in DISABLED_PUSH_EVENTS:
+        return False
     definition = getattr(SettingKeys, "PUSH_DEFAULT_" + event_type.name, None)
     return bool(settings.get(definition)) if definition is not None else True
 
 
 def push_preference_overrides(user: User) -> dict[str, bool]:
-    preferences = dict(user.push_event_preferences or {})
+    disabled_events = {event_type.value for event_type in DISABLED_PUSH_EVENTS}
+    preferences = {
+        key: value for key, value in (user.push_event_preferences or {}).items()
+        if key not in disabled_events
+    }
     for event_types, attribute in (
         ((PushEventType.NEW_COMMISSION,), "push_new_commission_enabled"),
         (COMMISSION_CHANGE_EVENTS, "push_changed_commission_enabled"),
@@ -83,7 +90,7 @@ def is_push_event_enabled(
     user: User,
     event_type: PushEventType,
 ) -> bool:
-    if event_type == PushEventType.CHANGED_COMMISSION:
+    if event_type in DISABLED_PUSH_EVENTS:
         return False
 
     if event_type not in CONFIGURABLE_PUSH_EVENTS:
