@@ -4,7 +4,10 @@ import unittest
 import test_playgrounds as fixtures
 
 from app.extensions import db
-from app.models import AuditLog, PlaygroundInspectionBlock, SafetyInspectionJob, utc_now
+from app.models import (
+    AuditLog, PlaygroundEquipmentProfile, PlaygroundInspectionBlock, SafetyInspectionGroup,
+    SafetyInspectionJob, utc_now,
+)
 from app.playground_requirements import refresh_requirements
 from app.playground_service import record_playground_change
 from app.safety_inspection_service import create_safety_inspection_revision, publish_safety_inspection_version
@@ -41,7 +44,7 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         first, second = self.equipment("A"), self.equipment("B")
         job = self.generate()
         db.session.commit()
-        self.assertFalse(first.inspection_exempt)
+        self.assertTrue(first.requires_visual_inspection)
         original = [row.id for row in job.results if row.equipment_id != first.id]
         path = f"{self.path}/{self.playground.id}"
         edit = f"{path}/equipment/{first.id}"
@@ -51,12 +54,12 @@ class PlaygroundRequirementsTests(unittest.TestCase):
             "equipment_type_id": first.equipment_type_id, "status": first.status,
             "installed_on": self.today.isoformat(), "active_from": self.today.isoformat(),
             "commissioning_reference": first.commissioning_reference, "revision": first.revision,
-            "inspection_exempt": "yes", "change_reason": "Ausnahme für Gerät A",
+            "requires_visual_inspection": "no", "change_reason": "Ausnahme für Gerät A",
         }
         self.assertEqual(client.post(edit, data=form).status_code, 302)
-        self.assertTrue(first.inspection_exempt)
-        self.assertIn("Keine Prüfung erforderlich", client.get(path).text)
-        self.assertIn('name="inspection_exempt"', client.get(edit).text)
+        self.assertFalse(first.requires_visual_inspection)
+        self.assertIn("Verschleißprüfung, Jahresprüfung", " ".join(client.get(path).text.split()))
+        self.assertIn('name="requires_visual_inspection"', client.get(edit).text)
         self.assertIn(self.playground.name, client.get(f"{self.path}/types/{first.equipment_type_id}").text)
         self.assertEqual([row.id for row in job.results], original)
         self.assertEqual([row.position_index for row in job.results], [0, 1])
@@ -65,11 +68,52 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         self.assertFalse(job.supplements)
         self.publish(self.device)
         self.assertEqual([row.equipment_id for row in job.results], [None, second.id])
-        form.pop("inspection_exempt")
+        form["requires_visual_inspection"] = "yes"
         form.update(revision=first.revision, change_reason="Wieder prüfen")
         self.assertEqual(client.post(edit, data=form).status_code, 302)
-        self.assertFalse(first.inspection_exempt)
+        self.assertTrue(first.requires_visual_inspection)
         self.assertCountEqual([row.equipment_id for row in job.results], [None, first.id, second.id])
+
+    def test_changing_one_kind_keeps_other_jobs_and_prepared_scopes_intact(self):
+        device = self.equipment("A")
+        for kind in ("operational", "annual"):
+            db.session.add(PlaygroundEquipmentProfile(
+                equipment_type=self.equipment_type, inspection_kind=kind, template=self.device,
+            ))
+            db.session.add(SafetyInspectionGroup(
+                name=kind, playground=self.playground, inspection_kind=kind, object_level="playground",
+                template=self.base, fallback_user=self.manager, created_by=self.manager,
+                first_period_start=self.today, schedule=self.group.schedule,
+            ))
+        self.generate()
+        jobs = {job.group.inspection_kind: job for job in SafetyInspectionJob.query.all()}
+        jobs["annual"].scope_locked_at = utc_now()
+        db.session.commit()
+        original = {
+            kind: (deepcopy(job.scope_data), [row.id for row in job.results])
+            for kind, job in jobs.items()
+        }
+        edit = f"{self.path}/{self.playground.id}/equipment/{device.id}"
+        form = {
+            "identifier": device.identifier, "name": device.name, "equipment_type_id": device.equipment_type_id,
+            "status": device.status, "installed_on": self.today.isoformat(), "active_from": self.today.isoformat(),
+            "commissioning_reference": device.commissioning_reference, "change_reason": "Nur Sicht und Jahr",
+            "requires_visual_inspection": "yes", "requires_annual_inspection": "yes",
+            "requires_operational_inspection": "no", "revision": device.revision,
+        }
+        self.assertEqual(self.web().post(edit, data=form).status_code, 302)
+        self.generate()
+        self.assertEqual([row.equipment_id for row in jobs["operational"].results], [None])
+        self.assertEqual(jobs["operational"].scope_data["equipment"], [])
+        for kind in ("visual", "annual"):
+            job = jobs[kind]
+            self.assertEqual((job.scope_data, [row.id for row in job.results]), original[kind])
+            self.assertEqual(job.scope_version, 1)
+            self.assertFalse(job.supplements)
+        form.update(revision=device.revision, requires_operational_inspection="yes")
+        self.assertEqual(self.web().post(edit, data=form).status_code, 302)
+        self.assertEqual([row.equipment_id for row in jobs["operational"].results], [None, device.id])
+        self.assertEqual(SafetyInspectionJob.query.count(), 3)
 
     def test_exemption_clears_missing_profile_notice_and_keeps_general_checks(self):
         device = self.equipment("A")
@@ -77,7 +121,7 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         db.session.commit()
         self.change_profiles()
         self.assertIn("fehlt", job.playground_requirements_notice)
-        device.inspection_exempt = True
+        device.requires_visual_inspection = False
         record_playground_change(self.playground, self.manager, "Ausnahme", device)
         db.session.commit()
         self.assertIsNone(job.playground_requirements_notice)
@@ -90,12 +134,12 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         job = self.generate()
         db.session.commit()
         self.change_profiles()
-        first.inspection_exempt = True
+        first.requires_visual_inspection = False
         record_playground_change(self.playground, self.manager, "Ausnahme A", first)
         db.session.commit()
         self.assertIn(second.name, job.playground_requirements_notice)
         self.assertEqual([row.equipment_id for row in job.results], [None, second.id])
-        second.inspection_exempt = True
+        second.requires_visual_inspection = False
         record_playground_change(self.playground, self.manager, "Ausnahme B", second)
         db.session.commit()
         self.assertIsNone(job.playground_requirements_notice)
@@ -104,12 +148,12 @@ class PlaygroundRequirementsTests(unittest.TestCase):
     def test_other_missing_profile_still_blocks_generation_until_resolved(self):
         first, second = self.equipment("A"), self.equipment("B")
         self.change_profiles()
-        first.inspection_exempt = True
+        first.requires_visual_inspection = False
         record_playground_change(self.playground, self.manager, "Ausnahme A", first)
         db.session.commit()
         self.assertIn(second.name, self.group.last_generation_error)
         self.assertEqual(SafetyInspectionJob.query.count(), 0)
-        second.inspection_exempt = True
+        second.requires_visual_inspection = False
         record_playground_change(self.playground, self.manager, "Ausnahme B", second)
         db.session.commit()
         self.assertIsNone(self.group.last_generation_error)
@@ -121,7 +165,7 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         job.scope_locked_at = utc_now()
         db.session.commit()
         result_ids = [row.id for row in job.results]
-        device.inspection_exempt = True
+        device.requires_visual_inspection = False
         record_playground_change(self.playground, self.manager, "Ausnahme", device)
         db.session.commit()
         self.assertEqual([row.id for row in job.results], result_ids)

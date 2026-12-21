@@ -171,7 +171,9 @@ def inspect_candidate(config, refs, site, today, cache, row):
     row["inspector"] = inspector.display_name
     dates = [day for _, _, day in due_playground_periods(group, today)]
     devices = {
-        item.id: item for day in dates or [group.first_period_start] for item in scope_equipment(site, day)
+        item.id: item
+        for day in dates or [group.first_period_start]
+        for item in scope_equipment(site, day, group.inspection_kind)
     }
     versions, errors = check_components(group.inspection_kind, devices.values(), cache)
     row["errors"].extend(errors)

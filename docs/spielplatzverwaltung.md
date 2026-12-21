@@ -68,9 +68,13 @@ Die verwendeten Vorlagen müssen aktive, veröffentlichte Prüfbausteine mit `us
 
 ## Gerätebestand und Freigabe
 
-Unter **Spielgeräte → Bearbeiten** oder **Gerät hinzufügen** lässt sich **Keine Prüfung erforderlich** für ein einzelnes Gerät aktivieren. Den Grund im Feld für die Bestandsänderung dokumentieren. Das Gerät bleibt im Bestand sichtbar und wird für alle Prüfarten ausgelassen, auch bei gemeinsamen Vorlagen und der Sammelanlage. Andere Geräte desselben Typs bleiben unberührt.
+Unter **Spielgeräte → Bearbeiten** oder **Gerät hinzufügen** legen Sie für jedes Gerät die **erforderlichen Prüfungen** fest. Bei neuen Geräten sind Sichtprüfung, Verschleißprüfung und Jahresprüfung vorausgewählt. Entfernen Sie den Haken bei jeder Prüfart, für die das Gerät entfallen soll. Dokumentieren Sie den Grund im Feld für die Bestandsänderung.
 
-Die Änderung gilt für neue und noch unbearbeitete Prüfungen. Begonnene, mobil vorbereitete und abgeschlossene Prüfungen behalten ihren Umfang. Beim Entfernen des Hakens gelten wieder die normalen Regeln für Geräte und Bausteine. Bei der Einrichtung über MachMa! verwenden die Aktionen `equipment_create` und `equipment_edit` dafür das Feld `inspection_exempt`. Die Migration `ce971b458ad2` setzt den Schalter für alle bestehenden Geräte auf aus.
+Das Gerät bleibt im Bestand sichtbar. Bei abgewählten Prüfarten entfällt es vollständig, auch bei gemeinsamen Vorlagen und der Sammelanlage. Ein fehlender Baustein blockiert nur eine ausgewählte Prüfart. Ohne Haken entfällt das Gerät bei allen drei Prüfarten. Die Platzkontrolle bleibt erhalten.
+
+Die Änderung gilt für neue und noch unbearbeitete Aufträge der geänderten Prüfart. Begonnene, mobil vorbereitete und abgeschlossene Prüfungen behalten ihren Umfang. Beim erneuten Setzen eines Hakens gelten wieder die normalen Regeln für Geräte und Bausteine.
+
+In MachMa! unterstützen `equipment_create` und `equipment_edit` die Felder `requires_visual_inspection`, `requires_operational_inspection` und `requires_annual_inspection`. Mit `true` ist die Prüfung erforderlich, mit `false` entfällt sie. Beim Bearbeiten bleiben nicht angegebene Einstellungen erhalten. Die Migration `df7c91e24a63` übernimmt eine bisherige Ausnahme für alle drei Prüfarten. Alle übrigen Geräte behalten alle drei Prüfarten.
 
 Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
 

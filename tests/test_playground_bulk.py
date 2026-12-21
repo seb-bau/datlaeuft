@@ -63,7 +63,7 @@ class PlaygroundBulkTests(unittest.TestCase):
         return text
 
     def test_exempt_equipment_needs_no_annual_profile_in_preview_or_generation(self):
-        self.equipment("A", inspection_exempt=True)
+        self.equipment("A", requires_annual_inspection=False)
         db.session.commit()
         self.data.update(scope="selected", playground_ids=[str(self.playground.id)], kinds=["annual"])
         self.preview()

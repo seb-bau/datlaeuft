@@ -23,7 +23,8 @@ PLAYGROUND = (
 )
 EQUIPMENT = (
     "identifier name equipment_type_id manufacturer model serial_number location documentation_reference "
-    "commissioning_reference status installed_on active_from inventory_recorded_on removed_on inspection_exempt change_reason"
+    "commissioning_reference status installed_on active_from inventory_recorded_on removed_on "
+    "requires_visual_inspection requires_operational_inspection requires_annual_inspection change_reason"
 )
 BLOCK = "inspection_kind placement target position_index template_id equipment_types"
 KIND = "name description active profiles_visual profiles_operational profiles_annual"

@@ -291,7 +291,8 @@ JOIN wattnu.safety_inspection_template p ON p.id = v.template_id""",
         "review",
         "playground_equipment",
         "id playground_id equipment_type_id identifier name manufacturer model location status "
-        "installed_on active_from inventory_recorded_on removed_on inspection_exempt",
+        "installed_on active_from inventory_recorded_on removed_on "
+        "requires_visual_inspection requires_operational_inspection requires_annual_inspection",
     ),
     "equipment_types": Dataset(
         "Spielgerätetypen",

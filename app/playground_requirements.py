@@ -46,7 +46,10 @@ def current_requirements(job, cache):
     entries = (job.scope_data or {}).get("equipment", [])
     if any(entry["id"] not in equipment for entry in entries):
         raise ValueError("Der gespeicherte Gerätebestand ist unvollständig.")
-    entries = [entry for entry in entries if not equipment[entry["id"]].inspection_exempt]
+    entries = [
+        entry for entry in entries
+        if equipment[entry["id"]].requires_inspection(job.group.inspection_kind)
+    ]
     devices = [equipment[entry["id"]] for entry in entries]
     key = job.group.inspection_kind, frozenset(device.equipment_type_id for device in devices)
     if key not in cache:
@@ -188,7 +191,7 @@ def refresh_job(job, actor, cache):
 
 
 def refresh_requirements(
-    actor, *, template_ids=None, group_id=None, kinds=None, type_ids=None, exempt_equipment_id=None
+    actor, *, template_ids=None, group_id=None, kinds=None, type_ids=None, equipment=None
 ):
     db.session.flush()
     query = SafetyInspectionJob.query.filter(
@@ -198,13 +201,6 @@ def refresh_requirements(
     )
     if group_id is not None:
         query = query.filter_by(group_id=group_id)
-    if exempt_equipment_id is not None:
-        query = query.filter(SafetyInspectionJob.results.any(
-            db.and_(
-                SafetyInspectionResult.equipment_id == exempt_equipment_id,
-                SafetyInspectionResult.excluded_reason.is_(None),
-            )
-        ))
     if template_ids is not None:
         versions = db.select(SafetyInspectionTemplateVersion.id).where(
             SafetyInspectionTemplateVersion.template_id.in_(template_ids)
@@ -225,7 +221,9 @@ def refresh_requirements(
     if kinds is not None:
         query = query.filter(SafetyInspectionJob.group.has(SafetyInspectionGroup.inspection_kind.in_(kinds)))
         relevant = SafetyInspectionResult.equipment_id.is_not(None)
-        if type_ids is not None:
+        if equipment is not None:
+            relevant = SafetyInspectionResult.equipment_id == equipment.id
+        elif type_ids is not None:
             relevant = SafetyInspectionResult.equipment.has(
                 PlaygroundEquipment.equipment_type_id.in_(type_ids)
             )
@@ -252,8 +250,8 @@ def refresh_requirements(
     )
     cache = {}
     for job in jobs:
-        if exempt_equipment_id is not None:
-            remove_exempt_equipment(job, exempt_equipment_id, actor)
+        if equipment is not None and not equipment.requires_inspection(job.group.inspection_kind):
+            remove_exempt_equipment(job, equipment.id, actor)
         else:
             refresh_job(job, actor, cache)
     db.session.flush()

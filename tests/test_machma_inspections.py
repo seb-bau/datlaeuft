@@ -316,7 +316,7 @@ class InspectionTests(TestCase):
                     "identifier": "W1",
                     "equipment_type_id": equipment_type,
                     "name": "Wippe",
-                    "inspection_exempt": True,
+                    "requires_operational_inspection": False,
                     "change_reason": "Neu",
                 },
                 playground_id=playground_id,
@@ -334,17 +334,23 @@ class InspectionTests(TestCase):
         )
         with self.app.app_context():
             self.assertEqual(PlaygroundEquipment.query.one().name, "Kleine Wippe")
-            self.assertTrue(PlaygroundEquipment.query.one().inspection_exempt)
+            device = PlaygroundEquipment.query.one()
+            self.assertTrue(device.requires_visual_inspection)
+            self.assertFalse(device.requires_operational_inspection)
+            self.assertTrue(device.requires_annual_inspection)
         self.apply(
             self.preview(
                 "equipment_edit",
-                {"inspection_exempt": False, "change_reason": "Wieder prüfen"},
+                {"requires_operational_inspection": True, "requires_annual_inspection": False, "change_reason": "Änderung"},
                 playground_id=playground_id,
                 equipment_id=equipment_id,
             )
         )
         with self.app.app_context():
-            self.assertFalse(PlaygroundEquipment.query.one().inspection_exempt)
+            device = PlaygroundEquipment.query.one()
+            self.assertTrue(device.requires_visual_inspection)
+            self.assertTrue(device.requires_operational_inspection)
+            self.assertFalse(device.requires_annual_inspection)
 
     def test_file_roundtrip(self):
         result = self.service.run(
