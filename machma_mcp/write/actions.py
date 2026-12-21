@@ -209,6 +209,10 @@ ACTIONS = {
 GUIDE = {
     "Verfahren": "Zuerst inspection_view für den Bearbeitungsstand, dann inspection_preview. "
     "Nur der Nutzer entscheidet in der MachMa!-Karte. Eine Textantwort kann keine Änderung freigeben.",
+    "Sammelfreigabe": "Alle Änderungen eines Auftrags zusammen als commands an inspection_preview senden. "
+    "Jeder Eintrag enthält action und die passenden ids, fields und ggf. Uploads. "
+    "Felder desselben Objekts in einer Aktion zusammenfassen. Acht Kategorien ergeben eine Liste mit acht "
+    "category_create und eine einzige Karte. Bei Fehlern nicht in Einzelkarten aufteilen.",
     "Felder": "Nur Änderungen in fields. Schalter als true/false, Datum als JJJJ-MM-TT, optionale Werte mit leerem Text löschen.",
     "Objekte": "object_level economic_unit, building oder use_unit. add_targets und remove_targets sind Listen von ERP-IDs. "
     "target_ids ersetzt die gesamte Liste. Überschneidungen sind unzulässig.",

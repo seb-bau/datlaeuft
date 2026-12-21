@@ -1,0 +1,38 @@
+[Unit]
+Description=MachMa! – Privater MCP-Tunnel für ChatGPT
+Wants=network-online.target @READER_SERVICE@
+After=network-online.target @READER_SERVICE@ haproxy.service nginx.service
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+DynamicUser=yes
+RuntimeDirectory=machma-mcp-tunnel
+RuntimeDirectoryMode=0700
+WorkingDirectory=/run/machma-mcp-tunnel
+Environment=HOME=/run/machma-mcp-tunnel
+Environment=MCP_OAUTH_TRUSTED_ORIGINS=https://login.microsoftonline.com
+Environment=HEALTH_LISTEN_ADDR=127.0.0.1:8766
+EnvironmentFile=/etc/machma-mcp-tunnel.env
+LoadCredential=runtime-key:/etc/machma-mcp-tunnel.key
+ExecStartPre=/usr/bin/curl --noproxy '*' --fail --silent --show-error --max-time 5 --output /dev/null http://127.0.0.1:8765/.well-known/oauth-protected-resource/mcp
+ExecStart=@TUNNEL_CLIENT@ run --control-plane.api-key=file:${CREDENTIALS_DIRECTORY}/runtime-key
+Restart=always
+RestartSec=15s
+TimeoutStopSec=30s
+UMask=0077
+NoNewPrivileges=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectSystem=strict
+ProtectHome=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+CapabilityBoundingSet=
+RestrictSUIDSGID=true
+LimitCORE=0
+
+[Install]
+WantedBy=multi-user.target

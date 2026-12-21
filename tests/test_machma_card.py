@@ -136,6 +136,54 @@ class CardTests(unittest.TestCase):
         self.send("frame/parent")
         return self.script("return window.decisions")
 
+    def test_eight_categories_need_one_trusted_click(self):
+        names = [f"Gruppe {i}" for i in range(1, 9)]
+        self.control.update(count=8, test_only=False)
+        self.display["Testlauf"] = False
+        self.display["Vorschau"] = [
+            {"Aktion": "Kategorie anlegen", "Ziel": {}, "Bisherige Werte": {}, "Eingaben": {"name": name}}
+            for name in names
+        ]
+        self.reply = {"structuredContent": {"Status": "Bestätigt", "Speicherung": True, "Anzahl": 8}}
+        self.mount()
+        self.assertIn("8 Kategorien anlegen", self.wait_for("Alle 8 ausführen"))
+        self.assertEqual(self.script("return Array.from(document.querySelectorAll('li'), el => el.textContent)"), names)
+        self.assertEqual(self.script("return document.querySelectorAll('button').length"), 2)
+        self.click("#confirm")
+        self.wait_for("Alle 8 Änderungen gespeichert.")
+        self.assertTrue(self.script("return document.querySelector('footer').hidden"))
+        (call,) = self.calls()
+        self.assertEqual(call["name"], "inspection_decide")
+        self.assertEqual(call["arguments"]["approval"]["decision"], "confirm")
+
+    def test_missing_batch_entry_disables_approval(self):
+        self.control["count"] = 3
+        self.display["Vorschau"] = [self.display["Vorschau"]] * 2
+        self.mount()
+        self.wait_for("Keine Freigabe möglich.")
+        self.assertTrue(self.script("return document.querySelector('footer').hidden"))
+        self.assertEqual(self.calls(), [])
+
+    def test_mixed_batch_loads_all_pages_before_cancel(self):
+        self.control["count"] = 2
+        self.display["Vorschau"] = [
+            self.display["Vorschau"],
+            {"Aktion": "Kategorie anlegen", "Ziel": {}, "Bisherige Werte": {}, "Eingaben": {"name": "<img>"}},
+        ]
+        self.reply = {"structuredContent": {"Status": "Abgebrochen", "Speicherung": False}}
+        data = json.dumps(self.display, ensure_ascii=False)
+        self.mount(
+            {"result_id": "b" * 32, "offset": 32, "JSON-Abschnitt": data[:32]},
+            {"result_id": "b" * 32, "offset": None, "JSON-Abschnitt": data[32:]},
+        )
+        content = self.wait_for("Freigabe testen")
+        for value in ("1. Prüfzeitplan ändern", "Monatlich", "Wöchentlich", "2. Kategorie anlegen", "<img>"):
+            self.assertIn(value, content)
+        self.assertFalse(self.script("return !!document.querySelector('img')"))
+        self.click("#cancel")
+        self.wait_for("Abgebrochen.")
+        self.assertEqual(self.calls()[0]["arguments"]["approval"]["decision"], "cancel")
+
     def test_trial_needs_trusted_click_and_prevents_double_submit(self):
         self.mount()
         self.assertNotIn(self.control["preview_id"], self.wait_for("Freigabe testen"))

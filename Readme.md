@@ -6,7 +6,7 @@ Der [Copyright-Hinweis](COPYRIGHT.md) kennzeichnet die eigenen Projektbeiträge 
 
 # Installation
 
-Für ChatGPT Business gibt es einen [optionalen Lesedienst für Auftrags- und Synchronisationszahlen](reporting_mcp/README.md). Er wird separat installiert und läuft unabhängig von uWSGI.
+Für ChatGPT Business gibt es einen [optionalen Lesedienst für Auftrags- und Synchronisationszahlen](reporting_mcp/README.md). Er wird separat installiert und läuft unabhängig von uWSGI. Für bestehende MachMa!-Installationen beschreibt die [Betriebsanleitung](machma_mcp/BETRIEB.md) den Tunnelstart unter Ubuntu, die Erneuerung der ChatGPT-Anmeldung und die Sammelfreigabe.
 
 ```
 git clone git@github.com:seb-bau/datlaeuft.git wattnu-test

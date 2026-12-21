@@ -1,5 +1,6 @@
 import hashlib
 import json
+import secrets
 import time
 from dataclasses import dataclass
 
@@ -10,19 +11,24 @@ from app.extensions import db
 from app.models import AppSetting, User
 from app.safety_inspection_service import available_object_contexts
 
-from ..core.contract import Approval, Command, Page, Upload
+from ..core.contract import Approval, Batch, Command, Page, Upload
 from .actions import ACTIONS, GUIDE
 from .forms import REQUIRED, check_fields, require_fields, target_changes
-from .session import TTL, Session
+from .session import CAPACITY, TTL, Session
 from .state import Rejected, choices, digest, state
-from .web import dispatch
+from .web import batch_transaction, dispatch
+
+
+@dataclass(frozen=True)
+class Change:
+    command: Command
+    upload: tuple | None
+    stamp: str
 
 
 @dataclass(frozen=True)
 class Pending:
-    command: Command
-    upload: tuple | None
-    stamp: str
+    changes: tuple[Change, ...]
     confirmation: str
 
 
@@ -110,7 +116,7 @@ def proposal(command, data, upload):
             "Bytes": len(upload[1]),
             "SHA256": hashlib.sha256(upload[1]).hexdigest(),
         }
-    return preview, digest([stamp, preview])
+    return preview, digest([command.action, command.ids, stamp, preview])
 
 
 class Inspections:
@@ -120,12 +126,16 @@ class Inspections:
         self.allow_apply = allow_apply
         self.session = Session()
 
+    def owner(self, actor):
+        manage = actor.is_admin or actor.can_manage_safety_inspections
+        return self.identity.tenant_id, self.identity.user_id, actor.id, manage
+
     def run(self, method, payload):
         with self.app.app_context():
             g.isolated_inspection_storage = True
             actor = account(self.identity)
-            manage = actor.is_admin or actor.can_manage_safety_inspections
-            owner = (self.identity.tenant_id, self.identity.user_id, actor.id, manage)
+            owner = self.owner(actor)
+            manage = owner[-1]
             if method == "catalog" and not payload:
                 return self.session.deliver(
                     owner,
@@ -145,56 +155,85 @@ class Inspections:
                 return self.session.upload(owner, Upload.model_validate(payload))
             if method == "decide":
                 return self.decide(actor, owner, Approval.model_validate(payload))
-            if method not in {"view", "card"}:
+            if method == "card":
+                commands = (
+                    Batch.model_validate(payload).commands
+                    if "commands" in payload
+                    else [Command.model_validate(payload)]
+                )
+                return self.card(actor, owner, commands)
+            if method != "view":
                 raise Rejected("Unzulässige Aktion.")
-            command = Command.model_validate(payload)
-            spec = authorize(actor, command.action)
-            if command.fields_upload:
-                if command.fields:
-                    raise Rejected("Bitte nur eine Quelle für die Felder verwenden.")
-                _, raw = self.session.get(owner, "upload", command.fields_upload)
-                command = Command.model_validate({**command.model_dump(), "fields": json.loads(raw)})
-            upload = self.session.get(owner, "upload", command.file_upload) if command.file_upload else None
-            check_fields(command, upload)
-            if method == "view" and spec.mode == "lookup":
+            spec, command, upload = self.resolve(actor, owner, Command.model_validate(payload))
+            if spec.mode == "lookup":
                 return self.session.deliver(owner, choices())
             data = state(command)
-            if method == "view":
-                if spec.mode == "write":
-                    result = {**spec.describe(), "Ziel": data[0], "Stand": data[1]}
-                else:
-                    require_fields(command, upload)
-                    result = dispatch(command, actor, data, upload)
-                return self.session.deliver(owner, result)
+            if spec.mode == "write":
+                result = {**spec.describe(), "Ziel": data[0], "Stand": data[1]}
+            else:
+                require_fields(command, upload)
+                result = dispatch(command, actor, data, upload)
+            return self.session.deliver(owner, result)
+
+    def resolve(self, actor, owner, command):
+        spec = authorize(actor, command.action)
+        if command.fields_upload:
+            if command.fields:
+                raise Rejected("Bitte nur eine Quelle für die Felder verwenden.")
+            _, raw = self.session.get(owner, "upload", command.fields_upload)
+            command = Command.model_validate({**command.model_dump(), "fields": json.loads(raw)})
+        upload = self.session.get(owner, "upload", command.file_upload) if command.file_upload else None
+        check_fields(command, upload)
+        return spec, command, upload
+
+    def card(self, actor, owner, commands):
+        previews = []
+        changes = []
+        stamps = set()
+        size = 0
+        for command in commands:
+            spec, command, upload = self.resolve(actor, owner, command)
             if spec.mode != "write":
                 raise Rejected("Bitte inspection_view für diese Abfrage verwenden.")
             require_fields(command, upload)
-            preview, stamp = proposal(command, data, upload)
-            label = ", ".join(f"{key}={value}" for key, value in command.ids.items())
-            excerpt = json.dumps(command.fields, ensure_ascii=False, sort_keys=True)
-            if len(excerpt) > 225:
-                excerpt = excerpt[:222] + "…"
-            confirmation = f"{spec.title} {label} {excerpt} [{stamp[:12]}]"
-            pending = Pending(command, upload, stamp, confirmation)
-            size = len(command.model_dump_json().encode()) + (len(upload[1]) if upload else 0)
-            display = self.session.deliver(
-                owner,
-                {
-                    "Vorschau": preview,
-                    "Noch nicht ausgeführt": True,
-                    "Gültig in Sekunden": TTL,
-                    "Testlauf": not self.allow_apply,
-                },
-            )
-            return {
-                "display": display,
-                "control": {
-                    "preview_id": self.session.put(owner, "pending", pending, size),
-                    "confirmation": confirmation,
-                    "test_only": not self.allow_apply,
-                    "expires_at": int(time.time()) + TTL,
-                },
-            }
+            size += len(command.model_dump_json().encode()) + (len(upload[1]) if upload else 0)
+            if size > CAPACITY:
+                raise Rejected("Die Änderungen sind zu groß für den Zwischenspeicher.")
+            preview, stamp = proposal(command, state(command), upload)
+            if stamp in stamps:
+                raise Rejected("Eine Änderung kommt in der Liste mehrfach vor.")
+            stamps.add(stamp)
+            previews.append(preview)
+            changes.append(Change(command, upload, stamp))
+
+        pending = Pending(tuple(changes), secrets.token_urlsafe(32))
+        display = self.session.deliver(
+            owner,
+            {
+                "Vorschau": previews[0] if len(previews) == 1 else previews,
+                "Noch nicht ausgeführt": True,
+                "Gültig in Sekunden": TTL,
+                "Testlauf": not self.allow_apply,
+            },
+        )
+        return {
+            "display": display,
+            "control": {
+                "preview_id": self.session.put(owner, "pending", pending, size),
+                "confirmation": pending.confirmation,
+                "count": len(changes),
+                "test_only": not self.allow_apply,
+                "expires_at": int(time.time()) + TTL,
+            },
+        }
+
+    def recheck(self, actor, change):
+        authorize(actor, change.command.action)
+        data = state(change.command, lock=self.allow_apply)
+        _, stamp = proposal(change.command, data, change.upload)
+        if stamp != change.stamp:
+            raise Rejected("Zwischenzeitliche Änderung erkannt. Bitte eine neue Vorschau erstellen.")
+        return data
 
     def decide(self, actor, owner, approval):
         pending = self.session.get(owner, "pending", approval.preview_id, take=True)
@@ -202,12 +241,37 @@ class Inspections:
             raise Rejected("Die Bestätigung passt nicht zur Vorschau.")
         if approval.decision == "cancel":
             return {"Status": "Abgebrochen", "Speicherung": False}
-        command = pending.command
-        authorize(actor, command.action)
-        data = state(command, lock=self.allow_apply)
-        _, stamp = proposal(command, data, pending.upload)
-        if stamp != pending.stamp:
-            raise Rejected("Zwischenzeitliche Änderung erkannt. Bitte eine neue Vorschau erstellen.")
         if not self.allow_apply:
+            for change in pending.changes:
+                self.recheck(actor, change)
             return {"Status": "Test erfolgreich", "Speicherung": False, "Testlauf": True}
-        return dispatch(command, actor, data, pending.upload, approval.preview_id)
+        if len(pending.changes) == 1:
+            change = pending.changes[0]
+            data = self.recheck(actor, change)
+            return dispatch(change.command, actor, data, change.upload, approval.preview_id)
+        try:
+            return self.apply_batch(owner, pending.changes, approval.preview_id)
+        except Rejected as exc:
+            return {
+                "Status": "Sammeländerung abgebrochen. Keine Datenbankänderung gespeichert.",
+                "Speicherung": False,
+                "Meldungen": [str(exc)],
+            }
+
+    def apply_batch(self, owner, changes, operation):
+        with batch_transaction():
+            actor = account(self.identity)
+            if self.owner(actor) != owner:
+                raise Rejected("Die Berechtigung hat sich geändert.")
+            for change in changes:
+                self.recheck(actor, change)
+            for index, change in enumerate(changes, 1):
+                db.session.expire_all()
+                data = self.recheck(actor, change)
+                try:
+                    result = dispatch(change.command, actor, data, change.upload, operation)
+                except Rejected as exc:
+                    raise Rejected(f"Änderung {index} von {len(changes)}. {exc}") from exc
+                if result["Status"] != "Bestätigt" or not result["Speicherung"]:
+                    raise Rejected(f"Änderung {index} wurde nicht bestätigt.")
+        return {"Status": "Bestätigt", "Speicherung": True, "Anzahl": len(changes), "Vorgang": operation}

@@ -73,6 +73,12 @@ class Identity:
     def write_scope(self):
         return f"{self.resource}/{WRITE_SCOPE}"
 
+    def authorization_scopes(self, *, write=False):
+        scopes = self.scopes
+        if write and self.inspections:
+            scopes.append(self.write_scope)
+        return [*scopes, "offline_access"]
+
     def auth_settings(self):
         return AuthSettings(
             issuer_url=f"{self.authority}/oauth21/2026-08",

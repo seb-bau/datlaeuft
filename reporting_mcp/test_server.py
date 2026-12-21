@@ -84,12 +84,19 @@ class ServerTests(unittest.TestCase):
         self.assertIn(path, response.headers["WWW-Authenticate"])
         metadata = self.client.get(path).json()
         self.assertEqual(metadata["resource"], self.identity.resource)
-        self.assertEqual(metadata["scopes_supported"], [self.identity.scope])
+        self.assertEqual(metadata["scopes_supported"], [self.identity.scope, "offline_access"])
         self.assertEqual(
             metadata["authorization_servers"],
             [f"{self.identity.authority}/oauth21/2026-08"],
         )
         self.connect.assert_not_called()
+
+    def test_renewed_access_token_needs_only_api_scopes(self):
+        self.assertEqual(self.identity.auth_settings().required_scopes, [self.identity.scope])
+        self.client.headers["Authorization"] = "Bearer " + self.sign(exp=1)
+        self.assertEqual(self.client.post("/mcp").status_code, 401)
+        self.client.headers["Authorization"] = "Bearer " + self.sign(scp="Reports.Read")
+        self.assertEqual(len(self.rpc("tools/list")["tools"]), len(REPORTS))
 
     def test_wrong_identity_scope_or_signature_is_denied(self):
         tokens = [
@@ -101,6 +108,7 @@ class ServerTests(unittest.TestCase):
                 self.sign(exp=1),
                 self.sign(nbf=int(time.time()) + 600),
                 self.sign(scp="Reports.ReadWrite"),
+                self.sign(scp="offline_access"),
                 self.sign(scp=None),
                 self.sign().rsplit(".", 1)[0] + ".invalid",
                 "invalid",
@@ -150,7 +158,7 @@ class ServerTests(unittest.TestCase):
         for tool in result["tools"]:
             self.assertEqual(
                 tool["securitySchemes"],
-                [{"type": "oauth2", "scopes": [self.identity.scope]}],
+                [{"type": "oauth2", "scopes": [self.identity.scope, "offline_access"]}],
             )
             self.assertTrue(tool["annotations"]["readOnlyHint"])
             self.assertFalse(tool["annotations"]["destructiveHint"])
@@ -262,14 +270,14 @@ class ServerTests(unittest.TestCase):
             )
             self.assertEqual(response.status_code, 401)
         metadata = self.client.get("/.well-known/oauth-protected-resource/mcp").json()
-        self.assertEqual(metadata["scopes_supported"], identity.scopes)
+        self.assertEqual(metadata["scopes_supported"], [*identity.scopes, "offline_access"])
         tools = self.rpc("tools/list")["tools"]
         self.assertEqual(
             {tool["name"] for tool in tools},
             set(REPORTS) | {"data_catalog", "query_records", "building_coverage"},
         )
         for tool in tools:
-            self.assertEqual(tool["securitySchemes"][0]["scopes"], identity.scopes)
+            self.assertEqual(tool["securitySchemes"][0]["scopes"], [*identity.scopes, "offline_access"])
             self.assertTrue(tool["annotations"]["readOnlyHint"])
             self.assertFalse(tool["inputSchema"]["additionalProperties"])
         self.assertTrue(

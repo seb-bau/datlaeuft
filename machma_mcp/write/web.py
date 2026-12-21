@@ -1,8 +1,9 @@
-from contextlib import closing, contextmanager
+from contextlib import ExitStack, closing, contextmanager
 from dataclasses import dataclass
 
-from flask import current_app, get_flashed_messages, request, template_rendered
+from flask import current_app, g, get_flashed_messages, request, template_rendered
 from flask_login import login_user
+from flask_sqlalchemy.session import Session
 from flask_wtf.csrf import generate_csrf
 from sqlalchemy import event
 from werkzeug.http import parse_options_header
@@ -22,6 +23,33 @@ MAX_DOWNLOAD = 32 * 1024 * 1024
 class Download:
     name: str
     content: bytes
+
+
+class BatchSession(Session):
+    saved = False
+
+    def commit(self):
+        self.flush()
+        self.saved = True
+
+
+@contextmanager
+def batch_transaction():
+    db.session.remove()
+    session = BatchSession(db)
+    db.session.registry.set(session)
+    transaction = session.begin()
+    try:
+        with ExitStack() as cleanup:
+            g.inspection_batch_cleanup = cleanup
+            yield
+            if not transaction.is_active:
+                raise Rejected("Die Webanwendung hat die Sammeländerung abgebrochen.")
+            transaction.commit()
+            cleanup.pop_all()
+    finally:
+        g.pop("inspection_batch_cleanup", None)
+        db.session.remove()
 
 
 @contextmanager
@@ -47,6 +75,17 @@ def observe(command, operation):
     def rendered(sender, template, context, **extra):
         if command.action == "surcharge_import":
             details["preview"] = context.get("preview")
+
+    if isinstance(session, BatchSession):
+        transaction = session.get_transaction()
+        session.saved = False
+        yield details
+        if not transaction.is_active:
+            raise Rejected("Die Webanwendung hat die Änderung abgelehnt. Bitte die Eingaben prüfen.")
+        if session.saved:
+            on_commit(session)
+            committed(session)
+        return
 
     event.listen(session, "before_commit", on_commit)
     event.listen(session, "after_commit", committed)
@@ -124,14 +163,13 @@ def dispatch(command, actor, data, upload=None, operation=None):
         environ_base={"REMOTE_ADDR": "127.0.0.1"},
         **body,
     )
-    with closing(builder), current_app.request_context(builder.get_environ()):
+    with closing(builder), current_app.request_context(builder.get_environ()), ExitStack() as resources:
         if request.endpoint != spec.endpoint or not login_user(actor, remember=False, fresh=True):
             raise Rejected("MachMa!-Konto nicht verfügbar.")
         if method == "POST":
+            g.pop(current_app.config["WTF_CSRF_FIELD_NAME"], None)
+            g.pop("csrf_valid", None)
             request.environ["HTTP_X_CSRFTOKEN"] = generate_csrf()
         with observe(command, operation) as details:
-            response = current_app.full_dispatch_request()
-            try:
-                return respond(response, details, operation)
-            finally:
-                response.close()
+            response = resources.enter_context(closing(current_app.full_dispatch_request()))
+        return respond(response, details, operation)

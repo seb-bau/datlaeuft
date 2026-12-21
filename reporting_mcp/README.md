@@ -1,6 +1,6 @@
 # datlaeuft mit ChatGPT Business verbinden
 
-Der [erweiterte Lesemodus für MachMa!](DETAILS.md) ermöglicht zusätzlich fachliche Abfragen mit Einzeldaten. Die folgenden Schritte beschreiben den bisherigen Summenmodus.
+Der [erweiterte Lesemodus für MachMa!](DETAILS.md) ermöglicht zusätzlich fachliche Abfragen mit Einzeldaten. Die folgenden Schritte beschreiben den bisherigen Summenmodus. Für den [automatischen Tunnelstart und die Erneuerung der ChatGPT-Verbindung](../machma_mcp/BETRIEB.md) gibt es eine eigene Anleitung.
 
 Der optionale Dienst beantwortet Fragen mit **unternehmensweiten Summen**. Das freigegebene Entra-Konto sieht damit auch Zahlen zu Aufträgen außerhalb seiner persönlichen datlaeuft-Ansicht. Nur ein Konto mit entsprechender Berechtigung eintragen. Das Plugin erhält keine Listen von Personen, Auftragsnummern, Freitexte, Adressen, Fotos oder Fehlertexte. Auch Summen können vertraulich sein. Die abgerufenen Zahlen werden an ChatGPT übermittelt.
 
@@ -88,7 +88,7 @@ curl -i -X POST http://127.0.0.1:8765/mcp
 curl -fsS http://127.0.0.1:8765/.well-known/oauth-protected-resource/mcp
 ```
 
-Der erste HTTP-Aufruf muss `401` mit `WWW-Authenticate` liefern. Die Metadaten müssen die konfigurierte Ressource, den richtigen Mandanten und genau den freigegebenen Scope enthalten. Bei Problemen `sudo journalctl -u datlaeuft-mcp.service -n 50` verwenden. Keine Zugangstoken oder Antwortinhalte protokollieren.
+Der erste HTTP-Aufruf muss `401` mit `WWW-Authenticate` liefern. Die Metadaten müssen die konfigurierte Ressource, den richtigen Mandanten und die freigegebenen Bereiche enthalten. Im Summenmodus sind dies `<MCP_RESOURCE_URL>/Reports.Read` und der OAuth-Bereich `offline_access` zur Token-Erneuerung. Bei Problemen `sudo journalctl -u datlaeuft-mcp.service -n 50` verwenden. Keine Zugangstoken oder Antwortinhalte protokollieren.
 
 ## 6. ChatGPT Business verbinden
 
@@ -108,14 +108,14 @@ location ~ ^/(mcp|\.well-known/oauth-protected-resource/mcp)$ {
 ```
 
 1. Einen [Secure MCP Tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) dem richtigen Business-Workspace und der richtigen Platform-Organisation zuordnen. Tunnel-Verwaltung und Plugin-Verwaltung haben getrennte Berechtigungen.
-2. Den [Tunnel-Client](https://github.com/openai/tunnel-client) unter einem separaten Konto mit der kanonischen HTTPS-Adresse als HTTP-MCP-Ziel betreiben. Für die OAuth-Erkennung `MCP_OAUTH_TRUSTED_ORIGINS=https://login.microsoftonline.com` setzen. Den eingeschränkten Laufzeitschlüssel ausschließlich in der geschützten Umgebung des Tunnel-Clients hinterlegen. Mit `tunnel-client doctor` die Konfiguration überprüfen und den Client dauerhaft betreiben.
-3. Als Business-Admin oder Inhaber unter **Plugins → + → Benutzerdefinierten MCP-Server hinzufügen** den Tunnel und OAuth mit dem registrierten Client auswählen. Zunächst privat testen. Nur die drei Berichte aktivieren.
+2. Den [Tunnel-Client](https://github.com/openai/tunnel-client) unter einem separaten Konto mit der kanonischen HTTPS-Adresse als HTTP-MCP-Ziel betreiben. Für die OAuth-Erkennung `MCP_OAUTH_TRUSTED_ORIGINS=https://login.microsoftonline.com` setzen. Den eingeschränkten Laufzeitschlüssel ausschließlich in der geschützten Umgebung des Tunnel-Clients hinterlegen. Mit `tunnel-client doctor` die Konfiguration überprüfen und den [Tunnel unter systemd aktivieren](../machma_mcp/BETRIEB.md#2-den-tunnel-beim-systemstart-aktivieren).
+3. Als Business-Admin oder Inhaber unter **Plugins → + → Benutzerdefinierten MCP-Server hinzufügen** den Tunnel und OAuth mit dem registrierten Client auswählen. Für die Anmeldung auch `offline_access` anfordern. Zunächst privat testen. Nur die drei Berichte aktivieren.
 4. Der Tunnel kann den OAuth-Ressourcenbezeichner umschreiben. Vor der Freigabe mit dem eigenen Mandanten prüfen, ob Entra die tatsächlich angeforderte Ressource akzeptiert. Wenn der umgeschriebene Wert bei Entra nicht zur Anwendungs-ID-URI passt, die Verbindung nicht freigeben. Als gesondert zu genehmigende Alternative unterstützt [ChatGPT eine direkte HTTPS-Verbindung](https://developers.openai.com/plugins/deploy/connect-chatgpt) mit der registrierten URL und demselben OAuth-Schutz. Dafür müssten genau die beiden oben aufgeführten Pfade am HTTPS-Proxy extern erreichbar sein. Die Tokenprüfung muss aktiv bleiben.
 5. Mit dem zugelassenen Konto „Wie viele Aufträge sind offen?“ fragen und das Ergebnis mit der ersten Sicht vergleichen. Mit einem zweiten Konto muss die Anmeldung oder der Abruf scheitern. Prüfen, dass weder zusätzliche Parameter noch Schreibaktionen angeboten werden.
 
 ## Abschalten und Tests
 
-`sudo systemctl disable --now datlaeuft-mcp.service` stoppt den Zugriff und leert den Speicher des Dienstes. Bei dauerhafter Stilllegung die Plugin-Verbindung und den eigens dafür eingerichteten Tunnel deaktivieren sowie die Entra-Zuweisung entziehen. Bereits übermittelte Ergebnisse bleiben vom Abschalten unberührt.
+Bei installiertem Tunneldienst zuerst `sudo systemctl disable --now machma-mcp-tunnel.service` ausführen. `sudo systemctl disable --now datlaeuft-mcp.service` stoppt den Zugriff und leert den Speicher des Dienstes. Bei dauerhafter Stilllegung die Plugin-Verbindung und den eigens dafür eingerichteten Tunnel deaktivieren sowie die Entra-Zuweisung entziehen. Bereits übermittelte Ergebnisse bleiben vom Abschalten unberührt.
 
 Die Tests aus dem Stammverzeichnis mit der separaten Python-Umgebung ausführen. Der MariaDB-Test verwendet ein temporäres Datenverzeichnis mit synthetischen Datensätzen und ohne Netzwerk. Er benötigt die lokalen MariaDB-Serverwerkzeuge und läuft als normaler Benutzer. Ohne `MARIADB_BASEDIR` wird dieser Test übersprungen.
 

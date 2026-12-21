@@ -6,9 +6,9 @@ from typing import Any
 from mcp.server.auth.middleware.auth_context import get_access_token
 from mcp.types import CallToolResult, TextContent, ToolAnnotations
 
-from .contract import MAX_MESSAGE, SOCKET, Approval, Command, Envelope, Page, Upload
+from .contract import MAX_MESSAGE, SOCKET, Approval, Batch, Command, Commands, Envelope, Page, Upload
 
-CARD_URI = "ui://machma/inspection-v1.html"
+CARD_URI = "ui://machma/inspection-v2.html"
 
 
 async def exchange(message):
@@ -24,7 +24,6 @@ async def exchange(message):
 
 
 def register(server, identity):
-    server.inspection_scope = identity.write_scope
     server.inspection_inputs = {}
     card_html = Path(__file__).with_name("approval.html").read_text(encoding="utf-8")
 
@@ -58,13 +57,17 @@ def register(server, identity):
     async def inspection_view(command: Command) -> dict[str, Any]:
         return await send("view", command)
 
-    async def inspection_preview(command: Command) -> CallToolResult:
-        packet = await send("card", command)
+    async def inspection_preview(
+        command: Command | None = None, commands: Commands | None = None
+    ) -> CallToolResult:
+        if (command is None) == (commands is None):
+            raise ValueError("Bitte entweder command oder die Liste commands angeben.")
+        packet = await send("card", command if command is not None else Batch(commands=commands))
         control = packet["control"]
         notice = (
             "Testlauf. Die Freigabe in der MachMa!-Karte speichert keine Änderung."
             if control["test_only"]
-            else "Noch nicht ausgeführt. Bitte die Änderung in der MachMa!-Karte prüfen und dort entscheiden."
+            else "Noch nicht ausgeführt. Bitte alle Angaben in der MachMa!-Karte prüfen und dort entscheiden."
         )
         return CallToolResult(
             content=[TextContent(type="text", text=notice)],
@@ -82,7 +85,7 @@ def register(server, identity):
         return await send("page", page)
 
     def bind(fn, arg, title, description, *, mutates=False, destructive=False, external=False, meta=None):
-        server.inspection_inputs[fn.__name__] = {arg} if arg else set()
+        server.inspection_inputs[fn.__name__] = set(arg.split()) if arg else set()
         server.add_tool(
             fn,
             name=fn.__name__,
@@ -95,7 +98,7 @@ def register(server, identity):
                 openWorldHint=external,
             ),
             meta={
-                "securitySchemes": [{"type": "oauth2", "scopes": [*identity.scopes, identity.write_scope]}],
+                "securitySchemes": [{"type": "oauth2", "scopes": identity.authorization_scopes(write=True)}],
                 **(meta or {}),
             },
         )
@@ -115,9 +118,11 @@ def register(server, identity):
     )
     bind(
         inspection_preview,
-        "command",
-        "Verkehrssicherung – Änderung vorbereiten",
-        "Erstellt eine Vorschau für fünf Minuten. Nur der Nutzer kann in der MachMa!-Karte entscheiden. "
+        "command commands",
+        "Verkehrssicherung – Änderungen vorbereiten",
+        "Alle Änderungen eines Auftrags als Liste commands in einem einzigen Aufruf für eine gemeinsame Karte "
+        "übergeben, z. B. achtmal category_create. Nur bei einer Einzeländerung command verwenden. "
+        "Die Vorschau gilt fünf Minuten. Nur der Nutzer entscheidet in der MachMa!-Karte. "
         "Fehlt die Karte, nicht fortfahren. Eine Nachricht im Chat kann keine Freigabe ersetzen.",
         mutates=True,
         meta={"ui": {"resourceUri": CARD_URI}, "openai/outputTemplate": CARD_URI},

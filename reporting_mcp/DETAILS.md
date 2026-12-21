@@ -97,7 +97,7 @@ sudo -u datlaeuft_mcp mariadb --protocol=socket -e "SHOW GRANTS"
 sudo -u datlaeuft_mcp mariadb --protocol=socket -e "SELECT id FROM wattnu.commission LIMIT 0"
 ```
 
-9. Den Dienst starten und die lokale Prüfung wiederholen. Der anonyme Aufruf muss 401 liefern. Im privaten Plugin beide vollständigen Bereiche `<MCP_RESOURCE_URL>/Reports.Read` und `<MCP_RESOURCE_URL>/Details.Read` anfordern, die Verbindung neu autorisieren und die Werkzeugliste aktualisieren. Im erweiterten Modus benötigen alle sechs Werkzeuge beide Bereiche. Als Erstes nur den Katalog abfragen. Anschließend mit identischen Filtern eine Anzahl und einen bekannten Auftrag mit der Weboberfläche abgleichen. Antwortzeiten und Belastung der gemeinsamen MariaDB beobachten.
+9. Den Dienst starten und die lokale Prüfung wiederholen. Der anonyme Aufruf muss 401 liefern. Im privaten Plugin die Bereiche `<MCP_RESOURCE_URL>/Reports.Read`, `<MCP_RESOURCE_URL>/Details.Read` und [`offline_access` für die Token-Erneuerung](../machma_mcp/BETRIEB.md#3-die-chatgpt-verbindung-einmalig-erneuern) anfordern, die Verbindung neu autorisieren und die Werkzeugliste aktualisieren. Im erweiterten Modus benötigen alle sechs Werkzeuge beide API-Berechtigungen im Zugriffstoken. Als Erstes nur den Katalog abfragen. Anschließend mit identischen Filtern eine Anzahl und einen bekannten Auftrag mit der Weboberfläche abgleichen. Antwortzeiten und Belastung der gemeinsamen MariaDB beobachten.
 
 ```bash
 sudo systemctl start machma-mcp.service
@@ -120,4 +120,4 @@ sudo -u datlaeuft_mcp mariadb --protocol=socket -e "SHOW GRANTS"
 sudoedit /etc/machma-mcp.env
 ```
 
-`MCP_ENABLE_DETAILS=0` setzen, `MCP_ALLOWED_GROUP_ID` entfernen und den Dienst mit `sudo systemctl start machma-mcp.service` starten. Das Plugin auf den bisherigen Bereich `Reports.Read` zurückstellen, die zusätzliche Entra-Berechtigung entziehen und die Werkzeugliste aktualisieren. Der reine Summenmodus hat wieder die ursprüngliche kontogebundene Freigabe für unternehmensweite Summen. Bereits übermittelte Ergebnisse bleiben vom Abschalten unberührt.
+`MCP_ENABLE_DETAILS=0` setzen, `MCP_ALLOWED_GROUP_ID` entfernen und den Dienst mit `sudo systemctl start machma-mcp.service` starten. Das Plugin auf `Reports.Read` mit `offline_access` zurückstellen, die zusätzliche Entra-Berechtigung entziehen und die Werkzeugliste aktualisieren. Der reine Summenmodus hat wieder die ursprüngliche kontogebundene Freigabe für unternehmensweite Summen. Bereits übermittelte Ergebnisse bleiben vom Abschalten unberührt.

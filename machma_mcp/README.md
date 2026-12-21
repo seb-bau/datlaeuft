@@ -2,6 +2,8 @@
 
 Die Erweiterung ist ab Werk aus. Die [bestehenden Lesewerkzeuge](../reporting_mcp/DETAILS.md) laufen weiter. Für die Aktivierung werden ein zusätzlicher delegierter Bereich, ein lokaler Anwendungsprozess und eine Aktualisierung der Werkzeuge benötigt. Ein Git-Update allein aktiviert keine Schreibrechte.
 
+Für eine vorhandene Installation siehe [Dienste aktualisieren, Tunnel beim Systemstart aktivieren und ChatGPT-Verbindung erneuern](BETRIEB.md).
+
 ## Welche Aktionen verfügbar sind
 
 | Bereich | Funktionen |
@@ -29,12 +31,37 @@ Je Prüfart sind `template_id` für den veröffentlichten Platzbaustein, `schedu
 
 Mit denselben Eingaben über `inspection_preview` eine einzige Karte für alle anlegbaren Pläne öffnen. Erst die Freigabe in der Karte löst bei aktiviertem Schreibbetrieb die [Sammelanlage im Web](../docs/spielplatzverwaltung.md#prüfpläne-gesammelt-anlegen) aus. Vorhandene und deaktivierte Pläne sowie blockierte Kombinationen bleiben unverändert. Bei einem geänderten Stand die Auswahl erneut prüfen.
 
+## Mehrere Änderungen in einer Karte
+
+Für einen Auftrag mit mehreren Änderungen die jeweiligen Stände mit `inspection_view` prüfen. Anschließend genau einmal `inspection_preview` mit der Liste `commands` aufrufen. Bei einer Einzeländerung bleibt `command` gültig. Pro Aufruf nur eine der beiden Varianten verwenden.
+
+Für acht Kategorien enthält die Liste acht Einträge. Die Karte zeigt alle acht Namen und einmal **Alle 8 ausführen** und **Abbrechen**.
+
+```json
+{
+  "commands": [
+    {"action": "category_create", "fields": {"name": "Dächer"}},
+    {"action": "category_create", "fields": {"name": "Fassaden"}},
+    {"action": "category_create", "fields": {"name": "Treppen"}},
+    {"action": "category_create", "fields": {"name": "Fenster"}},
+    {"action": "category_create", "fields": {"name": "Türen"}},
+    {"action": "category_create", "fields": {"name": "Wege"}},
+    {"action": "category_create", "fields": {"name": "Beleuchtung"}},
+    {"action": "category_create", "fields": {"name": "Grünflächen"}}
+  ]
+}
+```
+
+Auch unterschiedliche Schreibaktionen mit bereits bekannten IDs und einzelnen Uploads sind möglich. Eine Liste umfasst 1 bis 100 Einträge innerhalb des Anfragelimits von 128 KiB. Große Felder vorab hochladen. Bei Überschreitungen die Auswahl prüfen und nie eigenständig auf mehrere Karten verteilen. Getrennte Aufrufe lassen sich nachträglich nicht zu einer Karte verbinden.
+
+Die gesamte Liste erhält eine kontogebundene, einmal verwendbare Freigabe für fünf Minuten. Alle Einträge werden vor der ersten Änderung und unmittelbar vor ihrer Ausführung geprüft. Widersprechen sich die Änderungen, hat sich der Stand geändert oder lehnt ein Formular die Eingaben ab, wird die gemeinsame Datenbanktransaktion verworfen. Ausgeführte externe Abfragen wie die Koordinatensuche lassen sich nicht zurücknehmen. Bei unklarer Rückmeldung den Stand in MachMa! nachsehen. Die Audit-Einträge teilen sich die Vorgangskennung.
+
 ## Ablauf im Chat
 
 1. `inspection_actions` zeigt die verfügbaren Aktionen und Eingabefelder des angemeldeten Kontos. `inspection_view` mit der Aktion `choices` liefert Auswahllisten für die Prüfverwaltung. Die bisherigen Leseabfragen bleiben für die Objektsuche verfügbar.
-2. Mit `inspection_view` für die konkrete Aktion die Ziel-IDs und den Stand prüfen. Eingaben bestehen aus `action`, `ids` und `fields`. Bei einer vorhandenen Prüfgruppe lassen sich einzelne ERP-IDs in `add_targets` oder `remove_targets` übergeben. `target_ids` ersetzt die gesamte Liste. Für einen Planentwurf ersetzt `items` alle Zeilen. Beim Bearbeiten vorhandener Zeilen die stabilen Schlüssel übernehmen.
+2. Mit `inspection_view` für die konkrete Aktion die Ziel-IDs und den Stand prüfen. Jeder Eintrag besteht aus `action`, `ids` und `fields`. Bei einer vorhandenen Prüfgruppe lassen sich einzelne ERP-IDs in `add_targets` oder `remove_targets` übergeben. `target_ids` ersetzt die gesamte Liste. Für einen Planentwurf ersetzt `items` alle Zeilen. Beim Bearbeiten vorhandener Zeilen die stabilen Schlüssel übernehmen.
 3. `inspection_preview` öffnet die MachMa!-Karte in ChatGPT. Die vollständige Vorschau mit Ziel, Eingaben, bisherigen Werten und Folgen prüfen. Die fachliche Validierung der Webfunktion erfolgt beim Speichern. Der Entwurf reserviert keine Datensätze.
-4. In der Karte **Änderung ausführen** oder **Abbrechen** wählen. Eine Textantwort kann keine Freigabe ersetzen. Der Schreibdienst verbraucht den Vorgang einmalig und prüft vor der Ausführung das Konto, die Fachrechte und den vorgemerkten Stand erneut. Bei einer Abweichung den aktuellen Stand laden und eine neue Vorschau erstellen.
+4. In der Karte **Änderung ausführen**, bei mehreren Änderungen **Alle … ausführen** oder **Abbrechen** wählen. Eine Textantwort kann keine Freigabe ersetzen. Der Schreibdienst verbraucht den Vorgang einmalig und prüft vor der Ausführung das Konto, die Fachrechte und den vorgemerkten Stand erneut. Bei einer Abweichung den aktuellen Stand laden und eine neue Vorschau erstellen.
 5. Status und betroffene Datensätze nachprüfen. Bei Zeitüberschreitung oder unklarem Ausgang keine automatische Wiederholung vornehmen. Der ausgeführte Vorgang erhält beim Commit zusätzlich zum Webprotokoll den Audit-Eintrag `machma_mcp.inspection` mit Konto, Aktion, Ziel-IDs und Vorgangskennung.
 
 **Freigabe im Client**

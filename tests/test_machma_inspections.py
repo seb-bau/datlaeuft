@@ -43,6 +43,7 @@ from app.photo_service import commission_photo_path, store_commission_photo_byte
 from machma_mcp.core.contract import Envelope
 from machma_mcp.write.actions import ACTIONS, JOB, PDF, PLAN, SITE
 from machma_mcp.write.service import Inspections, Rejected
+from machma_mcp.write.web import batch_transaction
 from machma_mcp.write.worker import Worker
 from reporting_mcp.identity import Identity
 
@@ -95,6 +96,142 @@ class InspectionTests(TestCase):
     def apply(self, preview, decision="confirm"):
         payload = {k: preview["control"][k] for k in ("preview_id", "confirmation", "test_only")}
         return self.service.run("decide", {**payload, "decision": decision})
+
+    def batch(self, *commands):
+        return self.service.run("card", {"commands": list(commands)})
+
+    def category(self, name):
+        return {"action": "category_create", "fields": {"name": name}}
+
+    def test_eight_categories_share_one_decision_and_audit_id(self):
+        names = [f"Gruppe {i}" for i in range(1, 9)]
+        preview = self.batch(*(self.category(name) for name in names))
+        self.assertEqual(preview["control"]["count"], 8)
+        self.assertEqual([row["Eingaben"]["name"] for row in preview["display"]["Vorschau"]], names)
+        self.assertEqual(len(self.service.session.items), 1)
+        with self.app.app_context():
+            created = SafetyInspectionCategory.query.filter(SafetyInspectionCategory.name.in_(names))
+            self.assertEqual(created.count(), 0)
+        result = self.apply(preview)
+        self.assertEqual(result["Anzahl"], 8)
+        self.assertTrue(result["Speicherung"])
+        with self.assertRaises(Rejected):
+            self.apply(preview)
+        with self.app.app_context():
+            created = SafetyInspectionCategory.query.filter(SafetyInspectionCategory.name.in_(names))
+            self.assertCountEqual([row.name for row in created], names)
+            logs = AuditLog.query.filter_by(action="machma_mcp.inspection").all()
+            self.assertEqual(len(logs), 8)
+            self.assertEqual({row.entity_id for row in logs}, {preview["control"]["preview_id"]})
+            self.assertEqual({row.actor_user_id for row in logs}, {self.manager_id})
+
+    def test_mixed_batch_with_web_validation_failure_rolls_back_every_action(self):
+        schedule = {"action": "schedule_edit", "ids": {"schedule_id": self.schedule_id}, "fields": {"name": "Neu"}}
+        preview = self.batch(schedule, self.category("Haus"), self.category(" HAUS "))
+        result = self.apply(preview)
+        self.assertFalse(result["Speicherung"])
+        self.assertIn("Änderung 3 von 3", result["Meldungen"][0])
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionSchedule.query.one().name, "Monatlich")
+            self.assertIsNone(SafetyInspectionCategory.query.filter_by(name="Haus").first())
+            self.assertEqual(AuditLog.query.count(), 0)
+        self.assertTrue(self.apply(self.batch(schedule, self.category("Haus")))["Speicherung"])
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionSchedule.query.one().name, "Neu")
+            self.assertEqual(SafetyInspectionCategory.query.filter_by(name="Haus").count(), 1)
+
+    def test_batch_preflight_rejects_stale_last_change_before_first_dispatch(self):
+        preview = self.batch(
+            self.category("A"),
+            {"action": "schedule_edit", "ids": {"schedule_id": self.schedule_id}, "fields": {"name": "Neu"}},
+        )
+        with self.app.app_context():
+            SafetyInspectionSchedule.query.one().name = "Anders"
+            db.session.commit()
+        with patch("machma_mcp.write.service.dispatch") as dispatch:
+            result = self.apply(preview)
+            self.assertFalse(result["Speicherung"])
+            self.assertIn("Zwischenzeitliche", result["Meldungen"][0])
+            dispatch.assert_not_called()
+        with self.assertRaises(Rejected):
+            self.apply(preview)
+
+    def test_batch_validates_every_command_before_creating_a_card(self):
+        first = self.category("A")
+        for commands in (
+            [], [first] * 101, [first, first], [first, {"action": "choices"}],
+            [first, {"action": "schedule_edit"}], [first, {"action": "category_create"}],
+            [first, {"action": "unknown"}], [first, {"commands": [first]}],
+        ):
+            with self.assertRaises((Rejected, ValidationError)):
+                self.batch(*commands)
+        with self.assertRaises(ValidationError):
+            self.service.run("card", {**first, "commands": [first]})
+        self.assertFalse(self.service.session.items)
+
+    def test_batch_cancel_trial_and_expiry_do_not_dispatch(self):
+        commands = [self.category("A"), self.category("B")]
+        with patch("machma_mcp.write.service.dispatch") as dispatch:
+            card = self.batch(*commands)
+            self.assertFalse(self.apply(card, "cancel")["Speicherung"])
+            with self.assertRaises(Rejected):
+                self.apply(card)
+            card = self.batch(*commands)
+            with patch("machma_mcp.write.session.time.monotonic", return_value=10**14):
+                with self.assertRaises(Rejected):
+                    self.apply(card)
+            self.service = Inspections(self.app, self.service.identity)
+            self.assertTrue(self.apply(self.batch(*commands))["Testlauf"])
+            dispatch.assert_not_called()
+
+    def test_batch_rechecks_permissions_and_cannot_mix_cards(self):
+        commands = [self.category("A"), self.category("B")]
+        first = self.batch(*commands)
+        second = self.batch(*reversed(commands))
+        first["control"]["confirmation"] = second["control"]["confirmation"]
+        with self.assertRaises(Rejected):
+            self.apply(first)
+        with self.app.app_context():
+            actor = db.session.get(User, self.manager_id)
+            actor.is_admin = False
+            actor.can_review_safety_inspections = True
+            db.session.commit()
+        with self.assertRaises(Rejected):
+            self.apply(second)
+        with self.assertRaises(Rejected):
+            self.batch({"action": "job_cancel", "ids": {"job_id": self.job_id}, "fields": {"reason": "A"}}, *commands)
+        with self.app.app_context():
+            self.assertEqual(AuditLog.query.count(), 0)
+
+    def test_batch_rollback_removes_new_photo_copies(self):
+        image = BytesIO()
+        Image.new("RGB", (4, 4), "red").save(image, format="PNG")
+        commission = SimpleNamespace(public_id=str(uuid4()))
+        with self.app.app_context():
+            g.isolated_inspection_storage = True
+            with self.assertRaises(Rejected), batch_transaction():
+                copy = store_commission_photo_bytes(commission, image.getvalue(), "Mangel.png")
+                paths = [commission_photo_path(name) for name in (copy.storage_name, copy.thumbnail_storage_name)]
+                self.assertTrue(all(path.is_file() for path in paths))
+                raise Rejected("Abbruch")
+            self.assertFalse(any(path.exists() for path in paths))
+
+    def test_batch_rollback_removes_generated_protocol_and_dms_copy(self):
+        with self.app.app_context():
+            job = db.session.get(SafetyInspectionJob, self.job_id)
+            job.status = "completed"
+            db.session.commit()
+        protocol = {"action": "protocol_create", "ids": {"job_id": self.job_id}}
+        preview = self.batch(protocol, self.category("Haus"), self.category(" HAUS "))
+        result = self.apply(preview)
+        self.assertFalse(result["Speicherung"])
+        self.assertIn("Änderung 3 von 3", result["Meldungen"][0])
+        self.assertFalse(list(Path(self.app.instance_path).rglob("*.pdf")))
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionProtocol.query.count(), 0)
+            self.assertEqual(DmsDocument.query.count(), 0)
+        self.assertTrue(self.apply(self.batch(protocol, self.category("Haus")))["Speicherung"])
+        self.assertEqual(len(list(Path(self.app.instance_path).rglob("*.pdf"))), 2)
 
     def test_trial_card_is_default_and_cannot_dispatch(self):
         self.service = Inspections(self.app, self.service.identity)
