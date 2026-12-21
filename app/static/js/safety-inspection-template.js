@@ -245,7 +245,7 @@
       }
       renderItems();
       input.value = "";
-      state.textContent = "Import übernommen. Zum Speichern bitte „Entwurf speichern“ wählen.";
+      state.textContent = "Import übernommen. Zum Speichern bitte „Entwurf speichern“ oder „Version veröffentlichen“ wählen.";
     }));
     form.addEventListener("submit", (event) => {
       if (busy) {

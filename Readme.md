@@ -401,3 +401,9 @@ Enthält die Gruppe bereits bearbeitete Prüfungen, Fotos, Mängel, Protokolle, 
 Neue und geänderte Prüfaufträge erzeugen keine Push-Mitteilungen. Das gilt auch für automatische und manuelle Prüferzuweisungen sowie die gesammelte Spielplatzzuweisung. Die beiden Mitteilungstypen werden weder als globale Standardwerte noch in den Benutzereinstellungen oder der Push-Einstellungs-API angeboten. Frühere Einstellungen können sie nicht wieder aktivieren; bereits vorgemerkte oder zur Wiederholung anstehende Nachrichten werden bei der Verarbeitung verworfen.
 
 Push-Mitteilungen für dringende Sicherheitsmängel bleiben mit ihren bisherigen Einstellungen verfügbar. Die Auftragserzeugung, die Zuordnung und die Bereitstellung der Prüfaufträge über die API bleiben erhalten. Es ist keine Datenbankmigration erforderlich.
+
+# Prüfdetailplan direkt veröffentlichen
+
+„Version veröffentlichen“ übernimmt die aktuellen Planangaben, den Änderungshinweis und sämtliche Prüfpunkte aus dem Entwurfsformular. Ein vorheriger Klick auf „Entwurf speichern“ ist nicht erforderlich. Auch importierte Zeilen und die Planvorgabe für „Nicht vorhanden“ werden übernommen.
+
+Speichern und Veröffentlichen erfolgen gemeinsam. Bei ungültigen Eingaben bleibt die Version ein Entwurf; die eingegebenen Angaben und Planzeilen bleiben zur Korrektur im Formular sichtbar. Bereits veröffentlichte Versionen und bestehende Prüfergebnisse werden nicht überschrieben. Es ist keine Datenbankmigration erforderlich.

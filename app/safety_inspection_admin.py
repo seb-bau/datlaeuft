@@ -704,57 +704,12 @@ def template_edit(template_id: int) -> Any:
             )
 
         try:
-            name = request.form.get(
-                "name",
-                "",
-            ).strip()
-
-            if not name:
-                raise ValueError(
-                    "Der Prüfdetailplan benötigt "
-                    "einen Namen."
-                )
-
-            template.name = name
-            template.description = _clean_text(
-                request.form.get("description")
-            )
-            template.legal_reference = _clean_text(
-                request.form.get(
-                    "legal_reference"
-                )
-            )
-            requested_usage = request.form.get("usage", template.usage)
-            if requested_usage not in {"plan", "component"}:
-                raise ValueError("Die Verwendung ist ungültig.")
-            if requested_usage != template.usage and (
-                template.used_for_jobs or template.groups
-                or PlaygroundEquipmentProfile.query.filter_by(template_id=template.id).first()
-                or PlaygroundInspectionBlock.query.filter_by(template_id=template.id).first()
-            ):
-                raise ValueError("Die Verwendung eines zugeordneten Detailplans kann nicht geändert werden.")
-            template.usage = requested_usage
-            template.active = (
-                "active" in request.form
-            )
-            version.change_note = _clean_text(
-                request.form.get("change_note")
-            )
-            if request.form.get("allow_not_present") != request.form.get("initial_allow_not_present"):
-                _save_not_present_default(template)
-            _replace_template_items(version)
+            _save_template_draft(version)
             db.session.commit()
         except (ValueError, IntegrityError) as exc:
             db.session.rollback()
             flash(_write_error(exc), "danger")
         else:
-            audit(
-                "safety_inspection.template_updated",
-                "safety_inspection_template",
-                template.id,
-                {"version_id": version.id},
-            )
-            db.session.commit()
             flash(
                 "Der Prüfdetailplan wurde "
                 "gespeichert.",
@@ -769,7 +724,33 @@ def template_edit(template_id: int) -> Any:
                 )
             )
 
+    return _render_template_form(template, version, submitted=request.method == "POST")
+
+
+def _render_template_form(template, version, *, submitted=False):
     item_rows = template_item_rows(version)
+    form_values = {
+        "name": template.name,
+        "description": template.description or "",
+        "legal_reference": template.legal_reference or "",
+        "usage": template.usage,
+        "active": template.active,
+        "change_note": version.change_note or "",
+        "allow_not_present": template.not_present_mode,
+    }
+    if submitted:
+        for key in form_values.keys() - {"active"}:
+            form_values[key] = request.form.get(key, form_values[key])
+        form_values["active"] = "active" in request.form
+        try:
+            payload = json.loads(request.form.get("items_json", ""))
+        except ValueError:
+            payload = None
+        if isinstance(payload, list) and len(payload) <= MAX_ROWS and all(isinstance(row, dict) for row in payload):
+            try:
+                item_rows = normalize_template_rows(payload)
+            except ValueError:
+                item_rows = payload
 
     return render_template(
         "admin/safety_inspection_template_form.html",
@@ -785,6 +766,7 @@ def template_edit(template_id: int) -> Any:
             reverse=True,
         ),
         item_rows=item_rows,
+        form_values=form_values,
         template_flag_fields=FLAG_FIELDS,
         template_max_rows=MAX_ROWS,
         categories=_category_choices(),
@@ -868,6 +850,8 @@ def template_publish(
     version = db.session.get(
         SafetyInspectionTemplateVersion,
         version_id,
+        with_for_update=True,
+        populate_existing=True,
     )
 
     if (
@@ -877,16 +861,13 @@ def template_publish(
         abort(404)
 
     try:
+        if "items_json" in request.form:
+            _save_template_draft(version)
         publish_safety_inspection_version(
             version,
             current_user,
             request.form.get("change_note"),
         )
-        db.session.commit()
-    except (ValueError, IntegrityError) as exc:
-        db.session.rollback()
-        flash(_write_error(exc), "danger")
-    else:
         audit(
             "safety_inspection."
             "version_published",
@@ -894,6 +875,12 @@ def template_publish(
             version.id,
         )
         db.session.commit()
+    except (ValueError, IntegrityError) as exc:
+        db.session.rollback()
+        flash(_write_error(exc), "danger")
+        if "items_json" in request.form and version.status == SafetyInspectionTemplateVersionStatus.DRAFT.value:
+            return _render_template_form(version.template, version, submitted=True), 400
+    else:
         flash(
             "Die Version wurde veröffentlicht.",
             "success",
@@ -1545,6 +1532,39 @@ def template_export(template_id: int, version_id: int, file_format: str) -> Any:
         mimetype=mimetype,
         as_attachment=True,
         download_name=f"pruefdetailplan-v{version.version_number}.{file_format}",
+    )
+
+
+def _save_template_draft(version: SafetyInspectionTemplateVersion) -> None:
+    if version.status != SafetyInspectionTemplateVersionStatus.DRAFT.value:
+        raise ValueError("Nur ein Entwurf kann bearbeitet werden.")
+    template = version.template
+    name = request.form.get("name", "").strip()
+    if not name:
+        raise ValueError("Der Prüfdetailplan benötigt einen Namen.")
+    template.name = name
+    template.description = _clean_text(request.form.get("description"))
+    template.legal_reference = _clean_text(request.form.get("legal_reference"))
+    requested_usage = request.form.get("usage", template.usage)
+    if requested_usage not in {"plan", "component"}:
+        raise ValueError("Die Verwendung ist ungültig.")
+    if requested_usage != template.usage and (
+        template.used_for_jobs or template.groups
+        or PlaygroundEquipmentProfile.query.filter_by(template_id=template.id).first()
+        or PlaygroundInspectionBlock.query.filter_by(template_id=template.id).first()
+    ):
+        raise ValueError("Die Verwendung eines zugeordneten Detailplans kann nicht geändert werden.")
+    template.usage = requested_usage
+    template.active = "active" in request.form
+    version.change_note = _clean_text(request.form.get("change_note"))
+    if request.form.get("allow_not_present") != request.form.get("initial_allow_not_present"):
+        _save_not_present_default(template)
+    _replace_template_items(version)
+    audit(
+        "safety_inspection.template_updated",
+        "safety_inspection_template",
+        template.id,
+        {"version_id": version.id},
     )
 
 

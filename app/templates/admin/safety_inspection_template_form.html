@@ -161,7 +161,7 @@
       <select class="form-select w-auto" name="allow_not_present" id="notPresentDefault"
               form="{{ 'templateForm' if version.status == draft_status else 'notPresentForm' }}">
         {% for value, label in not_present_options.items() %}
-        <option value="{{ value }}" {% if item.not_present_mode == value %}selected{% endif %}>{{ label }}</option>
+        <option value="{{ value }}" {% if form_values.allow_not_present == value %}selected{% endif %}>{{ label }}</option>
         {% endfor %}
       </select>
       {% if version.status != draft_status %}
@@ -170,7 +170,7 @@
     </div>
     <div class="form-text">
       Die Vorgabe gilt für neue Prüfaufträge aus allen Versionen. Ausnahmen einzelner Prüfpunkte und Fotopflichten bleiben erhalten.
-      {% if version.status == draft_status %}Die Planvorgabe wird mit „Entwurf speichern“ wirksam.{% endif %}
+      {% if version.status == draft_status %}Die Planvorgabe wird mit „Entwurf speichern“ oder „Version veröffentlichen“ wirksam.{% endif %}
     </div>
   </div>
 </div>
@@ -203,7 +203,7 @@
         <button class="btn btn-outline-primary" type="button" id="templateImportButton">Importieren</button>
       </div>
     </div>
-    <div class="form-text mt-2">Importiert wird in den Entwurf. Gespeichert wird über „Entwurf speichern“.</div>
+    <div class="form-text mt-2">Importiert wird in den Entwurf. „Entwurf speichern“ und „Version veröffentlichen“ übernehmen die importierten Zeilen.</div>
     {% endif %}
     <div class="small mt-2" id="templateTransferState" role="status" aria-live="polite"></div>
   </div>
@@ -242,7 +242,7 @@
   </div>
 
   <div class="card-body">
-    <label class="form-label" for="templateUsage">Verwendung</label><select class="form-select mb-3" name="usage" id="templateUsage" {% if version.status != draft_status %}disabled{% endif %}><option value="plan">Vollständiger Detailplan</option><option value="component" {% if item.usage == 'component' %}selected{% endif %}>Wiederverwendbarer Prüfbaustein</option></select>
+    <label class="form-label" for="templateUsage">Verwendung</label><select class="form-select mb-3" name="usage" id="templateUsage" {% if version.status != draft_status %}disabled{% endif %}><option value="plan">Vollständiger Detailplan</option><option value="component" {% if form_values.usage == 'component' %}selected{% endif %}>Wiederverwendbarer Prüfbaustein</option></select>
     <div class="row g-3 mb-4">
       <div class="col-md-6">
         <label class="form-label">
@@ -251,7 +251,7 @@
         <input
           class="form-control"
           name="name"
-          value="{{ item.name }}"
+          value="{{ form_values.name }}"
           {% if version.status != draft_status %}
           readonly
           {% endif %}
@@ -266,7 +266,7 @@
         <input
           class="form-control"
           name="legal_reference"
-          value="{{ item.legal_reference or '' }}"
+          value="{{ form_values.legal_reference }}"
           {% if version.status != draft_status %}
           readonly
           {% endif %}
@@ -280,7 +280,7 @@
             id="templateActive"
             type="checkbox"
             name="active"
-            {% if item.active %}checked{% endif %}
+            {% if form_values.active %}checked{% endif %}
             {% if version.status != draft_status %}
             disabled
             {% endif %}
@@ -305,7 +305,7 @@
           {% if version.status != draft_status %}
           readonly
           {% endif %}
-        >{{ item.description or '' }}</textarea>
+        >{{ form_values.description }}</textarea>
       </div>
 
       <div class="col-md-4">
@@ -319,7 +319,7 @@
           {% if version.status != draft_status %}
           readonly
           {% endif %}
-        >{{ version.change_note or '' }}</textarea>
+        >{{ form_values.change_note }}</textarea>
       </div>
     </div>
 
@@ -378,44 +378,28 @@
 </form>
 
 {% if version.status == draft_status %}
-<form
-  method="post"
-  action="{{ url_for(
-    'safety_inspection_admin.template_publish',
-    template_id=item.id,
-    version_id=version.id
-  ) }}"
-  class="card border-success shadow-sm"
->
-  <input
-    type="hidden"
-    name="csrf_token"
-    value="{{ csrf_token() }}"
-  >
-
+<div class="card border-success shadow-sm">
   <div class="card-body row g-3 align-items-end">
     <div class="col-md-9">
-      <label class="form-label">
-        Veröffentlichungshinweis
-      </label>
-      <input
-        class="form-control"
-        name="change_note"
-        value="{{ version.change_note or '' }}"
-        placeholder="Optionaler Hinweis zu dieser Version"
-      >
+      Die aktuellen Planangaben und Prüfpunkte werden gespeichert und anschließend veröffentlicht.
     </div>
 
     <div class="col-md-3 text-md-end">
       <button
         class="btn btn-success"
         type="submit"
+        form="templateForm"
+        formaction="{{ url_for(
+          'safety_inspection_admin.template_publish',
+          template_id=item.id,
+          version_id=version.id
+        ) }}"
       >
         Version veröffentlichen
       </button>
     </div>
   </div>
-</form>
+</div>
 {% endif %}
 
 <script id="templateEditorConfig" type="application/json">
