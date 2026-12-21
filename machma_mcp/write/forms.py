@@ -7,6 +7,7 @@ from flask import current_app
 from itsdangerous import URLSafeTimedSerializer
 from werkzeug.datastructures import MultiDict
 
+from app.playground_bulk import bulk_form, bulk_signer
 from app.playground_geocoding import playground_coordinate_token
 from app.safety_inspection_template_transfer import normalize_template_rows
 
@@ -54,6 +55,7 @@ REQUIRED = {
     "type_create": "name",
     "equipment_create": "identifier name equipment_type_id change_reason",
     "equipment_edit": "change_reason",
+    "play_plan_bulk": "scope plans",
     "play_plan_create": "name inspection_kind template_id schedule_id",
     "block_create": "placement position_index inspection_kind template_id target",
     "candidates": "object_level",
@@ -76,7 +78,7 @@ def check_fields(command, upload):
         elif field in ("minutes", "target") and key.startswith("surcharge_"):
             if not isinstance(value, list) or not value or any(type(v) not in (str, int) for v in value):
                 raise Rejected("Ziele und Minuten als Listen angeben.")
-        elif field in {"minutes_by_template", "plan"}:
+        elif field in {"minutes_by_template", "plan", "plans"}:
             if not isinstance(value, dict):
                 raise Rejected("Bitte ein Objekt mit benannten Werten angeben.")
         elif field == "items":
@@ -192,6 +194,12 @@ def form_data(command, data, actor_id, upload=None):
         values["coordinate_token"] = playground_coordinate_token(item)
     if key == "block_remove":
         values["action"] = "remove"
+    if key == "play_plan_bulk":
+        values = bulk_form(values)
+        values["action"] = "save"
+        values["preview_token"] = bulk_signer().dumps(
+            {"actor": actor_id, "fingerprint": snapshot["bulk"]}
+        )
     if key in {"playground_rebuild", "playgrounds_rebuild"}:
         signer = URLSafeTimedSerializer(current_app.secret_key, salt="playground-inspection-rebuild")
         values["preview_token"] = signer.dumps(

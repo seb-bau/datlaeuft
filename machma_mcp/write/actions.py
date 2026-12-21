@@ -156,6 +156,11 @@ ACTIONS = {
     "block_remove": Action("Bausteinzuordnung entfernen", SITE + "blocks", "block_id"),
     "type_create": Action("Gerätetyp anlegen", SITE + "types", fields=KIND),
     "type_edit": Action("Gerätetyp und Prüfbausteine ändern", SITE + "types", "type_id", KIND),
+    "play_plan_bulk": Action(
+        "Prüfpläne gesammelt anlegen und fällige Aufträge erzeugen",
+        SITE + "bulk_plans",
+        fields="scope playground_ids plans",
+    ),
     "play_plan_create": Action(
         "Spielplatzplan anlegen und Prüfungen erzeugen", SITE + "plan_edit", "playground_id", PLAY_PLAN
     ),
@@ -216,6 +221,11 @@ GUIDE = {
     "Beauftragung": "building_id ist die lokale Gebäude-ID. Für die Objektlisten der Prüfgruppen sind dagegen ERP-IDs erforderlich.",
     "Spielplatz": "inspection_kind visual/operational/annual. scope selected mit playground_ids oder all. "
     "profiles_* und equipment_types sind ID-Listen. target all/selected, placement before/after.",
+    "Sammelanlage": "play_plan_bulk mit scope all (alle aktiven Plätze) oder selected und playground_ids. "
+    "plans ist ein Objekt mit visual, operational und/oder annual. Je Prüfart template_id (Platzbaustein), "
+    "schedule_id, first_period_start, department_id und/oder fallback_user_id. Optional automatic_archive "
+    "(Standard true), due_at_period_start (Standard false) und alle drei corrective_* Felder wie play_plan_create. "
+    "Mit inspection_view vorab prüfen. Vorhandene und blockierte Pläne werden übersprungen.",
     "Dateien": "inspection_upload verwenden. file_upload ist eine Datei, fields_upload ein vollständiges JSON-Objekt statt fields. "
     "Ein Import liefert Daten zur Prüfung, danach separat übernehmen. file_format csv/xlsx.",
     "Zeitplan": "frequency daily/weekly/monthly/yearly, generation_mode lead_days/previous_month_day.",

@@ -1,0 +1,103 @@
+{% extends "base.html" %}
+{% block title %}Prüfpläne gesammelt anlegen{% endblock %}
+{% block content %}
+<h1 class="h3">Prüfpläne gesammelt anlegen</h1>
+<p>Wähle die Spielplätze und die gewünschten Prüfarten aus. Vorhandene und deaktivierte Pläne bleiben unverändert.</p>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+<form method="post" action="#vorschau" id="bulk-plans">
+  <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+  <section class="card card-body mb-3">
+    <h2 class="h5">Spielplätze</h2>
+    {% set all_sites = request.form.get('scope') == 'all' %}
+    <label><input type="radio" name="scope" value="all" {% if all_sites %}checked{% endif %}> Alle aktiven Spielplätze ({{ playgrounds|length }})</label>
+    <label><input type="radio" name="scope" value="selected" {% if not all_sites %}checked{% endif %}> Nur ausgewählte Spielplätze</label>
+    <div class="overflow-auto border rounded p-2 mt-2" style="max-height: 15rem">
+      {% for site in playgrounds %}
+      <label class="d-block"><input type="checkbox" name="playground_ids" value="{{ site.id }}" {% if site.id|string in request.form.getlist('playground_ids') %}checked{% endif %}>
+        {{ site.name }} · Nr. {{ site.id }}{% if site.address %} · {{ site.address }}{% endif %}
+      </label>
+      {% else %}Keine aktiven Spielplätze vorhanden.{% endfor %}
+    </div>
+  </section>
+  <h2 class="h5">Prüfarten und Vorgaben</h2>
+  <p>Aktiviere mindestens eine Prüfart. Wähle je Prüfart einen festen Prüfer oder eine Abteilung mit optionaler Vertretung.</p>
+  {% macro selection(kind, key, label, options, required=false) %}
+    {% set field = kind ~ '_' ~ key %}
+    <div class="mb-2">
+      <label class="form-label" for="{{ field }}">{{ label }}</label>
+      <select class="form-select" name="{{ field }}" id="{{ field }}" {% if required %}data-required{% endif %}>
+        <option value="">{{ 'Bitte auswählen' if required else 'Keine Vorgabe' }}</option>
+        {% for option in options %}
+          {% set value = option.erp_id if key == 'corrective_commission_type_erp_id' else option.id %}
+          <option value="{{ value }}" {% if request.form.get(field) == value|string %}selected{% endif %}>
+            {{ option.display_name if key == 'fallback_user_id' else option.title if key == 'corrective_task_template_id' else option.code if key == 'corrective_commission_type_erp_id' else option.name }}
+          </option>
+        {% endfor %}
+      </select>
+    </div>
+  {% endmacro %}
+  <div class="row g-3">
+    {% for kind, label in kinds.items() %}
+    <div class="col-lg-4">
+      <fieldset class="card card-body h-100">
+        <legend class="h5"><label><input type="checkbox" name="kinds" value="{{ kind }}" {% if kind in request.form.getlist('kinds') %}checked{% endif %}> {{ label }}</label></legend>
+        {{ selection(kind, 'template_id', 'Platzbaustein', components, true) }}
+        {{ selection(kind, 'schedule_id', 'Zeitplan', schedules, true) }}
+        <label class="form-label" for="{{ kind }}_first_period_start">Erste Prüfperiode ab</label>
+        <input type="date" data-required class="form-control mb-2" id="{{ kind }}_first_period_start" name="{{ kind }}_first_period_start" value="{{ request.form.get(kind ~ '_first_period_start', '') }}">
+        {{ selection(kind, 'department_id', 'Abteilung', departments) }}
+        {{ selection(kind, 'fallback_user_id', 'Fester Prüfer / Vertretung', users) }}
+        <label><input type="checkbox" name="{{ kind }}_due_at_period_start" {% if kind ~ '_due_at_period_start' in request.form %}checked{% endif %}> Prüffrist am Periodenbeginn</label>
+        <label><input type="checkbox" name="{{ kind }}_automatic_archive" {% if kind not in request.form.getlist('kinds') or kind ~ '_automatic_archive' in request.form %}checked{% endif %}> Protokolle automatisch archivieren</label>
+        <details class="mt-3" {% if request.form.get(kind ~ '_corrective_commission_type_erp_id') or request.form.get(kind ~ '_corrective_craft_activity_id') or request.form.get(kind ~ '_corrective_task_template_id') %}open{% endif %}>
+          <summary class="mb-2">Mängelaufträge (optional)</summary>
+          {{ selection(kind, 'corrective_commission_type_erp_id', 'Auftragsart', commission_types) }}
+          {{ selection(kind, 'corrective_craft_activity_id', 'Gewerk', crafts) }}
+          {{ selection(kind, 'corrective_task_template_id', 'Leistungsposition', tasks) }}
+        </details>
+      </fieldset>
+    </div>
+    {% endfor %}
+  </div>
+  <div class="mt-3">
+    <button class="btn btn-outline-primary" name="action" value="preview">Vorschau erstellen</button>
+    <a class="btn btn-outline-secondary" href="{{ url_for('playgrounds.index') }}">Zurück</a>
+  </div>
+  {% if preview %}
+  <p id="refresh-preview" class="alert alert-info mt-3" hidden>Die Auswahl wurde geändert. Bitte erstelle eine neue Vorschau.</p>
+  <section id="vorschau" class="mt-4">
+    <h2 class="h5">Vorschau</h2>
+    <p><strong>{{ preview.ready }} {{ 'neuer Prüfplan' if preview.ready == 1 else 'neue Prüfpläne' }}</strong> mit {{ preview.jobs }} sofort {{ 'erzeugtem Prüfauftrag' if preview.jobs == 1 else 'erzeugten Prüfaufträgen' }} · {{ preview.skipped }} vorhanden · {{ preview.blocked }} blockiert</p>
+    <ul>
+      {% for item in preview.summaries %}
+      <li><strong>{{ item.kind }}</strong> · {{ item.template }} · {{ item.schedule }} ab {{ item.start }} · Frist am {{ 'Periodenbeginn' if item.due_start else 'Periodenende' }} · {{ 'automatische Archivierung' if item.archive else 'manuelle Archivierung' }}</li>
+      {% endfor %}
+    </ul>
+    {% if preview.blocked %}
+    <p class="alert alert-warning">Blockierte Pläne werden übersprungen. Prüfe die Hinweise und bei fehlenden Bausteinen die <a href="{{ url_for('playgrounds.types') }}">Gerätetypen und Prüfbausteine</a>.</p>
+    {% endif %}
+    <div class="table-responsive">
+      <table class="table table-striped align-middle">
+        <thead><tr><th>Spielplatz</th><th>Prüfart</th><th>Prüfplan</th><th>Prüfer</th><th>Aufträge</th><th>Ergebnis</th></tr></thead>
+        <tbody>
+          {% for row in preview.rows %}
+          <tr>
+            <td>{{ row.site }} · Nr. {{ row.site_id }}</td><td>{{ row.kind }}</td><td>{{ row.name }}</td>
+            <td>{{ row.inspector|default('–') }}</td><td>{{ row.jobs }}</td>
+            <td><strong>{{ row.status }}</strong>{% for message in row.errors %}<div>{{ message }}</div>{% endfor %}</td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% if preview.ready %}
+    <input type="hidden" name="preview_token" value="{{ token }}">
+    <button class="btn btn-primary" name="action" value="save">{{ preview.ready }} {{ 'Prüfplan' if preview.ready == 1 else 'Prüfpläne' }} verbindlich anlegen</button>
+    {% endif %}
+  </section>
+  {% endif %}
+</form>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/playground_bulk.js') }}"></script>
+{% endblock %}

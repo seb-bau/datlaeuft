@@ -87,6 +87,8 @@ def proposal(command, data, upload):
             or command.fields.get("building_id")
         ):
             raise Rejected("Bitte ein Gebäude aus dem Bearbeitungsstand auswählen.")
+    if "Sammelanlage" in info and not info["Sammelanlage"]["Neue Prüfpläne"]:
+        raise Rejected("Keine neuen Prüfpläne anlegbar. Bitte die Hinweise mit inspection_view prüfen.")
     if "Neuerstellung" in info:
         if not info["Neuerstellung"]["job_count"]:
             raise Rejected("Es sind keine offenen Spielplatzprüfungen vorhanden.")

@@ -4,6 +4,7 @@ from datetime import date
 
 from app import models
 from app.extensions import db
+from app.playground_bulk import bulk_preview
 from app.playground_rebuild import rebuild_preview
 from app.playground_service import INSPECTION_KINDS, inspection_labels
 from app.safety_inspection_group_objects import target_version
@@ -222,6 +223,41 @@ def state(command, lock=False):
             raise Rejected("Bitte gültige Prüfdetailpläne auswählen.")
         snapshot["plans"] = [record(row) for row in templates]
         info["Auswahl"] = {str(row.id): row.name for row in templates}
+    if key == "play_plan_bulk" and values:
+        try:
+            preview = bulk_preview(values, lock=lock)
+        except ValueError as exc:
+            raise Rejected(str(exc)) from exc
+        snapshot["bulk"] = preview["fingerprint"]
+        info["Sammelanlage"] = {
+            "Neue Prüfpläne": preview["ready"],
+            "Sofort erzeugte Aufträge": preview["jobs"],
+            "Vorhanden oder deaktiviert": preview["skipped"],
+            "Blockiert": preview["blocked"],
+            "Vorgaben": [
+                {
+                    "Prüfart": item["kind"],
+                    "Platzbaustein": item["template"],
+                    "Zeitplan": item["schedule"],
+                    "Erste Prüfperiode ab": item["start"],
+                    "Automatisch archivieren": item["archive"],
+                    "Prüffrist am Periodenbeginn": item["due_start"],
+                }
+                for item in preview["summaries"]
+            ],
+            "Je Spielplatz und Prüfart": [
+                {
+                    "Spielplatz": f"{row['site']} (Nr. {row['site_id']})",
+                    "Prüfart": row["kind"],
+                    "Prüfplan": row["name"],
+                    "Ergebnis": row["status"],
+                    "Prüfer": row.get("inspector"),
+                    "Aufträge": row["jobs"],
+                    "Hinweise": row["errors"],
+                }
+                for row in preview["rows"]
+            ],
+        }
     if key in {"playgrounds_rebuild", "playground_rebuild"}:
         preview = rebuild_preview(command.ids.get("playground_id"), locking=lock)
         info["Neuerstellung"] = {k: v for k, v in preview.items() if k not in {"batches", "fingerprint"}}
