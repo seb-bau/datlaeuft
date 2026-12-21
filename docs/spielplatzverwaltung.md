@@ -14,6 +14,22 @@ Ein Platz ohne Geräte erhält weiterhin die allgemeinen Prüfpunkte. Fehlt für
 
 Eigene Prüfplanhinweise werden neutral dargestellt. Die Datenmigration `df93c6b0a251` entfernt einmalig die importierten Textblöcke „INTERVALL PRÜFEN: Bestandsangabe …“ mit dem zugehörigen Konformitätshinweis sowie „Erste Prüfung ab Startdatum; frühere Prüfdaten unbekannt …“ aus Spielplatz-Prüfplänen. Andere Notizen und normale Prüfgruppen bleiben erhalten. Die ursprünglichen und bereinigten Texte werden im Änderungsprotokoll gespeichert. Zeitpläne, Prüffristen und bestehende Prüfaufträge werden durch diese Bereinigung nicht geändert. Ein Downgrade stellt nur seit der Bereinigung unveränderte Hinweise wieder her.
 
+## Prüfpläne gesammelt anlegen
+
+Unter **Verkehrssicherung → Spielplätze → Prüfpläne gesammelt anlegen** können Verwaltungsberechtigte die fehlenden Pläne für alle aktiven Spielplätze oder eine Auswahl ergänzen.
+
+1. Spielplätze auswählen und eine oder mehrere Prüfarten aktivieren.
+2. Je Prüfart einen veröffentlichten Platzbaustein, den Zeitplan und den Beginn der ersten Prüfperiode angeben. Ein zurückliegendes Datum kann mehrere sofort zu erzeugende Prüfaufträge auslösen.
+3. Einen festen Prüfer oder eine Abteilung mit optionaler Vertretung auswählen. Prüffrist, automatische Archivierung und die drei zusammengehörigen Angaben für Mängelaufträge lassen sich je Prüfart einstellen.
+4. **Vorschau erstellen** zeigt je Spielplatz und Prüfart den Plannamen, den ermittelten Prüfer, die Zahl sofort entstehender Aufträge und mögliche Hindernisse. Bei einem zukünftigen Start ohne fällige Aufträge wird der Gerätebestand zum geplanten Start geprüft.
+5. Mit **Prüfpläne verbindlich anlegen** nur die mit **Anlegen** gekennzeichneten Pläne speichern. Die Zahl im Schaltflächentext zeigt den Umfang der Freigabe.
+
+Bereits vorhandene Pläne bleiben auch dann erhalten, wenn sie deaktiviert sind. Für blockierte Pläne zuerst die angezeigten Ursachen beheben, etwa fehlende Zuordnungen unter **Gerätetypen und Prüfbausteine**. Anschließend kann die Sammelanlage für dieselbe Auswahl erneut aufgerufen werden. Ein Platzbaustein ersetzt keine Gerätezuordnung.
+
+Die Webvorschau gilt 30 Minuten für das angemeldete Konto. Beim Bestätigen werden die Angaben und der Prüfumfang erneut geprüft. Bei Abweichungen ist eine neue Vorschau erforderlich. Tritt beim Speichern oder bei der Auftragserzeugung ein Fehler auf, wird der gesamte Speichervorgang zurückgerollt. Für jeden angelegten Plan gibt es einen Eintrag im Änderungsprotokoll.
+
+Die [Sammelanlage über MachMa!](../machma_mcp/README.md#spielplatzpläne-gesammelt-anlegen) verwendet dieselben Regeln. Eine zusätzliche Datenbankmigration ist nicht erforderlich.
+
 ## Prüfarten und gemeinsame Vorlagen
 
 Unter **Verkehrssicherung → Spielplätze → Gemeinsame Vorlagen** lassen sich die Anzeigenamen der drei Prüfarten ändern. Die Schlüssel bleiben erhalten. Die bisherige operative Inspektion dient als Verschleißprüfung und kann mit eigenem Prüfplan, Zeitplan, Platzbaustein und Prüfer geführt werden.

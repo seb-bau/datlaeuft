@@ -10,10 +10,24 @@ Die Erweiterung ist ab Werk aus. Die [bestehenden Lesewerkzeuge](../reporting_mc
 | Zeitpläne und Prüfgruppen | Anlage und Änderung, Objektsuche und Import, feste Zuordnungen, fällige Prüfungen erzeugen, unbearbeitete Aufträge zurücksetzen und Gruppen löschen |
 | Prüfaufträge und Mängel | Zuweisen, abbrechen, Mangel verwerfen, wieder öffnen, Instandhaltungsauftrag mit Übergabe an Wowiport vormerken |
 | Prüfprotokolle | Versionen erzeugen, korrigieren, PDF abrufen und die DMS-Archivierung erneut anstoßen |
-| Spielplätze | Standort und Koordinaten, Geräte, Gerätetypen, Bezeichnungen und Bausteine, Pläne, Prüferzuweisung, Erzeugung und Neuerstellung offener Prüfungen |
+| Spielplätze | Standort und Koordinaten, Geräte, Gerätetypen, Bezeichnungen und Bausteine, Einzel- und Sammelanlage von Prüfplänen, Prüferzuweisung, Erzeugung und Neuerstellung offener Prüfungen |
 | Auswertung | Prüfgruppenbericht als Excel |
 
 Der Katalog enthält die Schreibaktionen der vier Webbereiche `safety_inspection_admin`, `safety_inspection_jobs_admin`, `safety_inspection_protocol_admin` und `playgrounds`. Der Test vergleicht die registrierten POST-Endpunkte einschließlich der Varianten mit unterschiedlichen IDs. Aktionen der mobilen Offline-API, allgemeine Stammdatenverwaltung und freie SQL-Befehle liegen außerhalb dieser Schnittstelle.
+
+## Spielplatzpläne gesammelt anlegen
+
+Die Aktion `play_plan_bulk` benötigt Verwaltungsrechte. Zuerst mit `inspection_view` und allen geplanten Eingaben die Auswirkungen prüfen. Die Vorschau zählt neue, vorhandene und blockierte Pläne sowie sofort entstehende Aufträge. Sie enthält die Gründe je Spielplatz und Prüfart. Wenn kein Plan angelegt werden kann, steht nur die Lesevorschau zur Verfügung.
+
+| Feld in `fields` | Bedeutung |
+| --- | --- |
+| `scope` | `all` für alle aktiven Plätze oder `selected` für eine Auswahl |
+| `playground_ids` | Nur bei `selected` eine nicht leere Liste eindeutiger lokaler Spielplatz-IDs |
+| `plans` | Objekt mit mindestens einem der Schlüssel `visual`, `operational`, `annual`. Jeder Schlüssel enthält die Vorgaben für eine Prüfart. |
+
+Je Prüfart sind `template_id` für den veröffentlichten Platzbaustein, `schedule_id` und `first_period_start` im Format JJJJ-MM-TT erforderlich. Für die Zuständigkeit entweder `fallback_user_id` als festen Prüfer oder `department_id` mit optionaler `fallback_user_id` wählen. `automatic_archive` ist standardmäßig aktiv, `due_at_period_start` inaktiv. Optional alle drei Felder `corrective_commission_type_erp_id`, `corrective_craft_activity_id` und `corrective_task_template_id` angeben.
+
+Mit denselben Eingaben über `inspection_preview` eine einzige Karte für alle anlegbaren Pläne öffnen. Erst die Freigabe in der Karte löst bei aktiviertem Schreibbetrieb die [Sammelanlage im Web](../docs/spielplatzverwaltung.md#prüfpläne-gesammelt-anlegen) aus. Vorhandene und deaktivierte Pläne sowie blockierte Kombinationen bleiben unverändert. Bei einem geänderten Stand die Auswahl erneut prüfen.
 
 ## Ablauf im Chat
 

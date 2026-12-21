@@ -43,6 +43,7 @@ from .playground_service import (
     validate_playground,
     validate_playground_plan,
 )
+from .playground_bulk import bulk_preview, bulk_signer, read_bulk_form, save_bulk_plans
 from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
 from .playground_assignment import assign_playground_inspector, available_playground_inspectors
 from .playground_geocoding import (
@@ -672,6 +673,80 @@ def types(type_id=None):
     )
 
 
+def plan_choices(*, bulk=False):
+    components = SafetyInspectionTemplate.query.filter_by(usage="component", active=True)
+    commissions = WowiCommissionType.query
+    if bulk:
+        components = components.filter(SafetyInspectionTemplate.versions.any(status="published"))
+        commissions = commissions.filter_by(active=True)
+    return dict(
+        components=components.order_by(SafetyInspectionTemplate.name).all(),
+        schedules=SafetyInspectionSchedule.query.filter_by(active=True)
+        .order_by(SafetyInspectionSchedule.name)
+        .all(),
+        departments=WowiDepartment.query.filter_by(active=True)
+        .order_by(WowiDepartment.name)
+        .all(),
+        users=available_playground_inspectors(),
+        commission_types=commissions.order_by(WowiCommissionType.id).all(),
+        crafts=CraftActivity.query.filter_by(active=True)
+        .order_by(CraftActivity.name)
+        .all(),
+        tasks=TimeTaskTemplate.query.filter_by(active=True)
+        .order_by(TimeTaskTemplate.title)
+        .all(),
+    )
+
+
+@playgrounds_bp.route("/plans/bulk", methods=["GET", "POST"])
+@login_required
+@safety_inspection_manage_required
+def bulk_plans():
+    preview = token = error = None
+    status = 200
+    if request.method == "POST":
+        try:
+            save = request.form.get("action") == "save"
+            signer = bulk_signer()
+            if save:
+                payload = signer.loads(request.form.get("preview_token", ""), max_age=1800)
+                if payload["actor"] != current_user.id:
+                    raise ValueError("Bitte eine eigene Vorschau erstellen.")
+            preview = bulk_preview(read_bulk_form(request.form), lock=save)
+            if save:
+                if payload["fingerprint"] != preview["fingerprint"]:
+                    raise ValueError("Eingaben oder Daten haben sich geändert. Bitte die Vorschau erneuern.")
+                save_bulk_plans(preview, current_user)
+                db.session.commit()
+                flash(
+                    f"{preview['ready']} Prüfpläne und {preview['jobs']} Prüfaufträge angelegt. "
+                    f"{preview['skipped']} vorhandene Pläne übersprungen, {preview['blocked']} blockiert.",
+                    "success",
+                )
+                return redirect(url_for("playgrounds.index"))
+            token = signer.dumps({"actor": current_user.id, "fingerprint": preview["fingerprint"]})
+        except (BadSignature, ValueError, IntegrityError, OperationalError) as exc:
+            db.session.rollback()
+            preview = None
+            if isinstance(exc, BadSignature):
+                error = "Die Vorschau ist ungültig oder abgelaufen. Bitte erneut prüfen."
+            elif isinstance(exc, ValueError):
+                error = str(exc)
+            elif isinstance(exc, IntegrityError):
+                error = "Ein Plan oder eine Bezeichnung ist bereits vergeben. Bitte die Vorschau erneuern."
+            else:
+                if not exc.orig.args or exc.orig.args[0] not in {1020, 1205, 1213}:
+                    raise
+                error = "Ein anderer Vorgang bearbeitet die Prüfungen. Bitte erneut prüfen."
+            status = 409 if save else 400
+    return render_template(
+        "admin/playground_bulk.html",
+        playgrounds=Playground.query.filter_by(active=True).order_by(Playground.name, Playground.id).all(),
+        kinds=inspection_labels(), preview=preview, token=token, error=error,
+        **plan_choices(bulk=True),
+    ), status
+
+
 @playgrounds_bp.route("/<int:playground_id>/plans/new", methods=["GET", "POST"])
 @playgrounds_bp.route(
     "/<int:playground_id>/plans/<int:plan_id>", methods=["GET", "POST"]
@@ -759,25 +834,7 @@ def plan_edit(playground_id, plan_id=None):
         item=item,
         playground=playground,
         kinds=inspection_labels(),
-        components=SafetyInspectionTemplate.query.filter_by(
-            usage="component", active=True
-        )
-        .order_by(SafetyInspectionTemplate.name)
-        .all(),
-        schedules=SafetyInspectionSchedule.query.filter_by(active=True)
-        .order_by(SafetyInspectionSchedule.name)
-        .all(),
-        departments=WowiDepartment.query.filter_by(active=True)
-        .order_by(WowiDepartment.name)
-        .all(),
-        users=available_playground_inspectors(),
-        commission_types=WowiCommissionType.query.order_by(WowiCommissionType.id).all(),
-        crafts=CraftActivity.query.filter_by(active=True)
-        .order_by(CraftActivity.name)
-        .all(),
-        tasks=TimeTaskTemplate.query.filter_by(active=True)
-        .order_by(TimeTaskTemplate.title)
-        .all(),
+        **plan_choices(),
     )
 
 

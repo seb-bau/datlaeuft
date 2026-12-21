@@ -8,6 +8,7 @@
     {% if has_missing_coordinates %}
     <a class="btn btn-outline-primary" href="{{ url_for('playgrounds.coordinates') }}">Fehlende GPS-Koordinaten ermitteln</a>
     {% endif %}
+    <a class="btn btn-primary" href="{{ url_for('playgrounds.bulk_plans') }}">Prüfpläne gesammelt anlegen</a>
     <a class="btn btn-outline-primary" href="{{ url_for('playgrounds.assign') }}">Prüfer gesammelt zuweisen</a>
     <a class="btn btn-outline-warning" href="{{ url_for('playgrounds.rebuild') }}">Alle offenen Prüfungen neu erstellen</a>
     <a class="btn btn-outline-primary" href="{{ url_for('playgrounds.types') }}">Gerätetypen und Prüfbausteine</a>

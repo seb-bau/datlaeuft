@@ -122,7 +122,7 @@ def validate_equipment(equipment):
 def validate_playground_plan(group):
     if group.inspection_kind not in INSPECTION_KINDS:
         raise ValueError("Die Prüfart ist ungültig.")
-    validate_playground(group.playground)
+    unit = validate_playground(group.playground)
     published_component(group.template)
     if group.schedule is None:
         raise ValueError("Bitte einen gültigen Zeitplan auswählen.")
@@ -164,8 +164,8 @@ def validate_playground_plan(group):
         or group.fallback_user.craftsman_erp_id is None
     ):
         raise ValueError("Der ausgewählte Prüfer ist nicht verfügbar.")
-    _resolve_safety_inspection_assignment(
-        validate_playground(group.playground),
+    return _resolve_safety_inspection_assignment(
+        unit,
         group.department,
         group.fallback_user,
     )
@@ -192,7 +192,7 @@ def scope_equipment(playground, on):
     )
 
 
-def equipment_components(kind, equipment):
+def equipment_components(kind, equipment, *, report_type=False):
     type_ids = {item.equipment_type_id for item in equipment}
     if not type_ids:
         return {}
@@ -232,7 +232,8 @@ def equipment_components(kind, equipment):
         if type_id in by_type:
             continue
         if not core[type_id]:
-            raise ValueError(f"Für „{item.name}“ fehlt ein Prüfbaustein für {inspection_labels()[kind]}.")
+            name = item.equipment_type.name if report_type else item.name
+            raise ValueError(f"Für „{name}“ fehlt ein Prüfbaustein für {inspection_labels()[kind]}.")
         selected = shared[type_id]
         shared_ids = {block.template_id for block in selected}
         by_type[type_id] = (
@@ -533,6 +534,19 @@ def reconcile_playground_job(job, on):
     return 0
 
 
+def due_playground_periods(group, on):
+    start = group.first_period_start
+    for _ in range(10000):
+        if group.ends_on and start > group.ends_on:
+            return
+        if inspection_generation_date(start, group.schedule) > on:
+            return
+        end = next_period_start(start, group.schedule) - timedelta(days=1)
+        yield start, end, min(max(start, on), end)
+        start = end + timedelta(days=1)
+    raise ValueError("Der Prüfplan erzeugt zu viele Prüfperioden.")
+
+
 def generate_playground_inspections(on=None, group_id=None):
     on = on or date.today()
     stats = {"groups": 0, "created": 0, "existing": 0, "unassigned": 0, "errors": 0}
@@ -555,13 +569,7 @@ def generate_playground_inspections(on=None, group_id=None):
                 if not group.playground.active:
                     continue
                 validate_playground_plan(group)
-                start = group.first_period_start
-                for iteration in range(10000):
-                    if group.ends_on and start > group.ends_on:
-                        break
-                    if inspection_generation_date(start, group.schedule) > on:
-                        break
-                    end = next_period_start(start, group.schedule) - timedelta(days=1)
+                for start, end, scope_date in due_playground_periods(group, on):
                     job = (
                         SafetyInspectionJob.query.filter_by(
                             group_id=group.id,
@@ -573,20 +581,15 @@ def generate_playground_inspections(on=None, group_id=None):
                         .one_or_none()
                     )
                     if job is None:
-                        create_playground_job(
-                            group, start, end, min(max(start, on), end)
-                        )
+                        create_playground_job(group, start, end, scope_date)
                         stats["created"] += 1
                     else:
                         job = current_playground_job(job, locking=True)
                         stats["existing"] += 1
                         if end >= on and job.status not in {"missed", "canceled"}:
                             stats["created"] += reconcile_playground_job(
-                                job, min(max(start, on), end)
+                                job, scope_date
                             )
-                    start = end + timedelta(days=1)
-                else:
-                    raise ValueError("Der Prüfplan erzeugt zu viele Prüfperioden.")
                 group.last_generation_at = utc_now()
                 group.last_generation_error = None
         except ValueError as exc:

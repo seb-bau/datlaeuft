@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 from dataclasses import replace
+from datetime import date
 from io import BytesIO
 from pathlib import Path
 from types import SimpleNamespace
@@ -571,6 +572,49 @@ class InspectionTests(TestCase):
             self.assertEqual(template.time_allowance_minutes, 32)
             self.assertTrue(template.requires_duration)
             self.assertFalse(template.allow_not_present)
+
+    def test_bulk_playground_card_and_changed_selection(self):
+        with self.app.app_context():
+            SafetyInspectionTemplate.query.one().usage = "component"
+            site = Playground(name="Spielplatz", economic_unit_erp_id=7, created_by_user_id=self.manager_id)
+            db.session.add(site)
+            db.session.commit()
+            site_id = site.id
+        plan = dict(
+            first_period_start=date.today().isoformat(),
+            schedule_id=self.schedule_id,
+            template_id=self.template_id,
+            fallback_user_id=self.craftsman_id,
+        )
+        fields = {"scope": "all", "plans": {"visual": plan, "annual": dict(plan, automatic_archive=False)}}
+        command = {"action": "play_plan_bulk", "fields": fields}
+        view = self.service.run("view", command)
+        self.assertEqual(view["Ziel"]["Sammelanlage"]["Neue Prüfpläne"], 2)
+        card = self.preview("play_plan_bulk", fields)
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionGroup.query.filter_by(playground_id=site_id).count(), 0)
+            db.session.add(Playground(name="Neu", economic_unit_erp_id=8, created_by_user_id=self.manager_id))
+            db.session.commit()
+        with self.assertRaisesRegex(Rejected, "Zwischenzeitliche"):
+            self.apply(card)
+        fields.update(scope="selected", playground_ids=[site_id])
+        card = self.preview("play_plan_bulk", fields)
+        self.assertTrue(self.apply(card)["Speicherung"])
+        with self.assertRaises(Rejected):
+            self.apply(card)
+        with self.app.app_context():
+            plans = {p.inspection_kind: p for p in SafetyInspectionGroup.query.filter_by(playground_id=site_id)}
+            self.assertTrue(plans["visual"].automatic_archive)
+            self.assertFalse(plans["annual"].automatic_archive)
+            self.assertEqual(SafetyInspectionGroup.query.count(), 3)
+            self.assertGreater(SafetyInspectionJob.query.filter_by(playground_id=site_id).count(), 0)
+            self.assertEqual(AuditLog.query.filter_by(action="machma_mcp.inspection").count(), 1)
+        with self.assertRaisesRegex(Rejected, "Keine neuen"):
+            self.preview("play_plan_bulk", fields)
+        for invalid in ({"schedule_id": True}, {"active": False}, {"first_period_start": "heute"},
+                        {"automatic_archive": "false"}, {"fallback_user_id": -1}):
+            with self.assertRaises(Rejected):
+                self.preview("play_plan_bulk", dict(fields, plans={"annual": {**plan, **invalid}}))
 
     def test_rebuild_uses_the_native_preview_and_never_uses_user_tokens(self):
         with self.assertRaises(Rejected):
