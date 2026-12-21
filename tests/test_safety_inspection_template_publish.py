@@ -60,6 +60,19 @@ class InspectionTemplatePublishTests(unittest.TestCase):
         page = html.fromstring(response.data)
         return json.loads(page.xpath('string(//script[@id="templateEditorConfig"])'))["rows"]
 
+    def test_legal_reference_is_only_shown_in_the_editor(self):
+        response = self.manager.get("/admin/safety-inspections/templates")
+        self.assertEqual(response.status_code, 200)
+        table = html.fromstring(response.text).xpath('//table[contains(@class, "datatable")]')[0]
+        headers = table.xpath("thead/tr/th")
+        self.assertNotIn("Rechtsgrundlage", table.text_content())
+        self.assertNotIn("Alte Grundlage", table.text_content())
+        self.assertIn("Neuer Detailplan", table.text_content())
+        for row in table.xpath("tbody/tr"):
+            self.assertEqual(len(row.xpath("td")), len(headers))
+        editor = html.fromstring(self.manager.get(self.edit_url).text)
+        self.assertEqual(editor.xpath('//input[@name="legal_reference"]/@value'), ["Alte Grundlage"])
+
     def test_publish_submits_the_editor_form_and_its_single_change_note(self):
         response = self.manager.get(self.edit_url)
         self.assertEqual(response.status_code, 200)

@@ -6,6 +6,7 @@ from uuid import uuid4
 
 from alembic.migration import MigrationContext
 from alembic.operations import Operations
+from lxml import html
 import sqlalchemy as sa
 import test_playgrounds as fixtures
 
@@ -51,6 +52,32 @@ class PlaygroundBlockTests(unittest.TestCase):
         db.session.add(item)
         db.session.flush()
         return item
+
+    def test_equipment_type_list_counts_direct_profiles_by_inspection_kind(self):
+        self.block("Gemeinsamer Baustein")
+        db.session.add_all([
+            PlaygroundEquipmentType(name="Ohne Zuordnung"),
+            PlaygroundEquipmentProfile(
+                equipment_type=self.equipment_type, inspection_kind="visual", template=self.base,
+            ),
+            PlaygroundEquipmentProfile(
+                equipment_type=self.equipment_type, inspection_kind="annual", template=self.device,
+            ),
+        ])
+        db.session.commit()
+        response = self.web().get("/admin/safety-inspections/playgrounds/types")
+        self.assertEqual(response.status_code, 200)
+        page = html.fromstring(response.text)
+        counts = {
+            link.findtext("span"): link.find("small")
+            for link in page.xpath("//a[small/span[@title]]")
+        }
+        self.assertEqual(counts["Testgerät"].text_content(), "(2/0/1)")
+        self.assertEqual(counts["Ohne Zuordnung"].text_content(), "(0/0/0)")
+        self.assertEqual(
+            counts["Testgerät"].xpath("span/@title"),
+            ["Sichtprüfung", "Verschleißprüfung", "Jahresprüfung"],
+        )
 
     def test_scoped_order_and_offline_headings_keep_repeated_devices_separate(self):
         self.block("Ende", placement="after", types=[self.equipment_type])
@@ -143,7 +170,7 @@ class PlaygroundBlockTests(unittest.TestCase):
         labels = {"visual": "Kurz", "annual": "Jahr", "operational": "Eigene Bezeichnung"}
         self.assertEqual(client.post(self.url + "/labels", data=labels).status_code, 302)
         self.assertIn("Eigene Bezeichnung", client.get(self.url).text)
-        self.assertIn("Eigene Bezeichnung", client.get("/admin/safety-inspections/playgrounds/types").text)
+        self.assertIn('title="Eigene Bezeichnung"', client.get("/admin/safety-inspections/playgrounds/types").text)
         form = {
             "template_id": template.id, "inspection_kind": "operational", "placement": "after",
             "position_index": "3", "target": "selected",

@@ -675,9 +675,11 @@ def types(type_id=None):
         "admin/playground_types.html",
         item=item,
         playground_usage=playground_usage,
-        items=PlaygroundEquipmentType.query.order_by(
-            PlaygroundEquipmentType.name
-        ).all(),
+        items=PlaygroundEquipmentType.query.options(
+            selectinload(PlaygroundEquipmentType.profiles)
+        )
+        .order_by(PlaygroundEquipmentType.name)
+        .all(),
         kinds=inspection_labels(),
         components=SafetyInspectionTemplate.query.filter_by(
             usage="component", active=True
