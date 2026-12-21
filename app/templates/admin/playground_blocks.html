@@ -48,7 +48,7 @@
 <div class="card mb-3" id="assignment">
   <div class="card-body">
     <h2 class="h5">{{ 'Zuordnung bearbeiten' if item.id else 'Neue Zuordnung' }}</h2>
-    <p>Die Prüfpunkte pflegst du zentral in der <a href="{{ url_for('safety_inspection_admin.templates') }}">Detailplanverwaltung</a>. Neue Prüfaufträge verwenden die zuletzt veröffentlichte Version.</p>
+    <p>Die Prüfpunkte pflegst du zentral in der <a href="{{ url_for('safety_inspection_admin.templates') }}">Detailplanverwaltung</a>. Änderungen an den Zuordnungen aktualisieren unbearbeitete Prüfaufträge. Begonnene und mobil vorbereitete Aufträge behalten ihren Umfang und erhalten einen Hinweis.</p>
     <form method="post">
       <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
       {% if item.id %}<input type="hidden" name="revision" value="{{ item.revision }}">{% endif %}
@@ -109,7 +109,7 @@
       <form method="post" class="mt-2">
         <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         <input type="hidden" name="revision" value="{{ item.revision }}">
-        <p>Der Baustein „{{ item.template.name }}“ und alle vorhandenen Prüfaufträge bleiben erhalten.</p>
+        <p>Der Baustein „{{ item.template.name }}“ bleibt erhalten. Die zugehörigen Prüfpunkte entfallen in unbearbeiteten Aufträgen, sofern keine andere Zuordnung gilt.</p>
         <button class="btn btn-outline-danger" name="action" value="remove">Zuordnung jetzt entfernen</button>
       </form>
     </details>

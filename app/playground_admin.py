@@ -45,6 +45,7 @@ from .playground_service import (
 )
 from .playground_bulk import bulk_preview, bulk_signer, read_bulk_form, save_bulk_plans
 from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
+from .playground_requirements import refresh_requirements
 from .playground_assignment import assign_playground_inspector, available_playground_inspectors
 from .playground_geocoding import (
     GeocodingUnavailable, fill_playground_coordinates, geocoding_is_available, geocoding_interval_ms,
@@ -546,6 +547,9 @@ def blocks(block_id=None):
     if request.method == "POST":
         try:
             check_revision(item)
+            kinds = {item.inspection_kind} if item.id else set()
+            all_types = item.all_types
+            type_ids = {entry.id for entry in item.equipment_types}
             if request.form.get("action") == "remove" and item.id is not None:
                 audit("playground.block_removed", "playground_inspection_block", item.id, {
                     "inspection_kind": item.inspection_kind, "template_id": item.template_id,
@@ -553,6 +557,10 @@ def blocks(block_id=None):
                 db.session.delete(item)
             else:
                 save_block(item)
+                kinds.add(item.inspection_kind)
+                all_types = all_types or item.all_types
+                type_ids.update(entry.id for entry in item.equipment_types)
+            refresh_requirements(current_user, kinds=kinds, type_ids=None if all_types else type_ids)
             db.session.commit()
             flash("Zuordnung der Vorlage aktualisiert.", "success")
             return redirect(url_for("playgrounds.blocks"))
@@ -607,6 +615,10 @@ def types(type_id=None):
                     )
             db.session.add(item)
             db.session.flush()
+            changed_kinds = {
+                kind for kind, ids in selected.items()
+                if set(ids) != {profile.template_id for profile in item.profiles if profile.inspection_kind == kind}
+            }
             for profile in list(item.profiles):
                 if profile.template_id not in selected[profile.inspection_kind]:
                     db.session.delete(profile)
@@ -624,6 +636,8 @@ def types(type_id=None):
                                 template_id=template_id,
                             )
                         )
+            if changed_kinds:
+                refresh_requirements(current_user, kinds=changed_kinds, type_ids={item.id})
             audit(
                 "playground.equipment_type_saved",
                 "playground_equipment_type",
@@ -770,6 +784,7 @@ def plan_edit(playground_id, plan_id=None):
     if request.method == "POST":
         try:
             with db.session.no_autoflush:
+                previous_template_id = item.template_id
                 item.playground = playground
                 item.inspection_kind = request.form.get("inspection_kind")
                 item.name = text_field("name", required=True)
@@ -819,6 +834,8 @@ def plan_edit(playground_id, plan_id=None):
                 playground.id,
                 {"plan_id": item.id, "inspection_kind": item.inspection_kind},
             )
+            if plan_id and previous_template_id != item.template_id:
+                refresh_requirements(current_user, group_id=item.id)
             result = generate_playground_inspections(group_id=item.id)
             if result["errors"]:
                 raise ValueError(

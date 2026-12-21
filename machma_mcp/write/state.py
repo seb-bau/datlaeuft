@@ -207,6 +207,17 @@ def state(command, lock=False):
             defaults["profiles_" + kind] = sorted(
                 p.template_id for p in item.profiles if p.inspection_kind == kind
             )
+    if (
+        key in {"block_create", "block_edit", "block_remove"}
+        or key == "type_edit" and any(name.startswith("profiles_") for name in values)
+        or key == "play_plan_edit" and "template_id" in values
+        or key == "template_publish" and objects["template_id"].usage == "component"
+        or key in {"template_not_present", "template_edit", "template_bulk"} and "allow_not_present" in values
+    ):
+        info["Spielplatzprüfungen"] = (
+            "Geänderte Prüfvorgaben werden in unbearbeitete Aufträge übernommen. "
+            "Begonnene und mobil vorbereitete Aufträge behalten ihren Umfang und erhalten einen Hinweis."
+        )
     if key == "inspection_labels":
         defaults.update(inspection_labels())
     if key in {"block_edit", "block_remove"}:

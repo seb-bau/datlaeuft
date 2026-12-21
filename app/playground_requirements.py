@@ -1,0 +1,206 @@
+from sqlalchemy.orm import selectinload
+
+from .audit import audit
+from .extensions import db
+from .models import (
+    PlaygroundEquipment,
+    SafetyInspectionGroup,
+    SafetyInspectionJob,
+    SafetyInspectionResult,
+    SafetyInspectionTemplateItem,
+    SafetyInspectionTemplateVersion,
+    utc_now,
+)
+from .playground_assignment import unstarted_playground_job
+from .playground_service import component_rows, equipment_components, published_component
+
+PROTECTED_NOTICE = (
+    "Die Prüfvorgaben haben sich geändert. Für diesen begonnenen oder mobil vorbereiteten "
+    "Auftrag gilt weiterhin der bisherige Prüfumfang."
+)
+
+
+def set_notice(job, notice, actor):
+    data = dict(job.scope_data or {})
+    if data.get("requirements_notice") == notice:
+        return
+    if notice:
+        data["requirements_notice"] = notice
+    else:
+        data.pop("requirements_notice", None)
+    job.scope_data = data
+    job.updated_at = utc_now()
+    audit(
+        "playground.requirements_notice",
+        "safety_inspection_job",
+        job.id,
+        {"notice": notice, "scope_version": job.scope_version},
+        actor_user_id=actor.id,
+    )
+
+
+def current_requirements(job, cache):
+    base = published_component(job.group.template)
+    components = [(None, base, None)]
+    equipment = {result.equipment_id: result.equipment for result in job.results if result.equipment_id}
+    entries = (job.scope_data or {}).get("equipment", [])
+    if any(entry["id"] not in equipment for entry in entries):
+        raise ValueError("Der gespeicherte Gerätebestand ist unvollständig.")
+    devices = [equipment[entry["id"]] for entry in entries]
+    key = job.group.inspection_kind, frozenset(device.equipment_type_id for device in devices)
+    if key not in cache:
+        cache[key] = equipment_components(job.group.inspection_kind, devices)
+    by_type = cache[key]
+    updated = []
+    for entry, device in zip(entries, devices):
+        versions = by_type[device.equipment_type_id]
+        components.extend((device, version, placement) for version, placement in versions)
+        updated.append({**entry, "template_versions": [version.id for version, _ in versions]})
+    sections, keys = {}, set()
+    rows = [
+        row
+        for device, version, placement in components
+        for row in component_rows(job, device, version, placement, keys, sections)
+    ]
+    return base, updated, sections, rows
+
+
+def matches(result, row):
+    return all(getattr(result, name) == value for name, value in row.items())
+
+
+def replace_unchecked_rows(job, rows):
+    existing = {item.item_key: item for item in job.results if not item.excluded_reason}
+    excluded = [item for item in job.results if item.excluded_reason]
+    for index, item in enumerate(job.results, 1):
+        item.position_index = -index
+    db.session.flush()
+    ordered = []
+    for row in rows:
+        result = existing.get(row["item_key"])
+        if result is None:
+            result = SafetyInspectionResult(**row)
+        elif not matches(result, row):
+            for name, value in row.items():
+                setattr(result, name, value)
+            result.version += 1
+        ordered.append(result)
+    ordered.extend(excluded)
+    for position, result in enumerate(ordered):
+        result.position_index = position
+    job.results[:] = ordered
+
+
+def refresh_job(job, actor, cache):
+    try:
+        base, entries, sections, rows = current_requirements(job, cache)
+    except ValueError as exc:
+        set_notice(job, f"Prüfumfang unverändert. Bitte die Prüfvorgaben prüfen. {exc}", actor)
+        return
+    data = dict(job.scope_data or {})
+    current = [result for result in job.results if not result.excluded_reason]
+    if (
+        job.template_version_id == base.id
+        and data.get("block_sections", {}) == sections
+        and data.get("equipment", []) == entries
+        and len(current) == len(rows)
+        and all(matches(result, row) for result, row in zip(current, rows))
+    ):
+        set_notice(job, None, actor)
+        return
+    photographed = {result.id for result in job.results if result.photos}
+    if (
+        not unstarted_playground_job(job, job.results, photographed)
+        or job.defects
+        or job.duration_minutes is not None
+    ):
+        set_notice(job, PROTECTED_NOTICE, actor)
+        return
+    previous = {
+        "base_version_id": job.template_version_id,
+        "scope_version": job.scope_version,
+        "items": [result.item_key for result in current],
+    }
+    replace_unchecked_rows(job, rows)
+    for template in {row["template_item"].template_version.template for row in rows}:
+        template.used_for_jobs = True
+    data.pop("requirements_notice", None)
+    data.pop("block_sections", None)
+    if sections:
+        data["block_sections"] = sections
+    job.scope_data = {**data, "base_version_id": base.id, "equipment": entries}
+    job.template_version = base
+    job.scope_version += 1
+    job.updated_at = utc_now()
+    audit(
+        "playground.requirements_updated",
+        "safety_inspection_job",
+        job.id,
+        {
+            "previous": previous,
+            "base_version_id": base.id,
+            "scope_version": job.scope_version,
+            "items": [row["item_key"] for row in rows],
+        },
+        actor_user_id=actor.id,
+    )
+
+
+def refresh_requirements(actor, *, template_ids=None, group_id=None, kinds=None, type_ids=None):
+    db.session.flush()
+    query = SafetyInspectionJob.query.filter(
+        SafetyInspectionJob.playground_id.is_not(None),
+        SafetyInspectionJob.status.in_(("planned", "in_progress")),
+        SafetyInspectionJob.replacement_job_id.is_(None),
+    )
+    if group_id is not None:
+        query = query.filter_by(group_id=group_id)
+    if template_ids is not None:
+        versions = db.select(SafetyInspectionTemplateVersion.id).where(
+            SafetyInspectionTemplateVersion.template_id.in_(template_ids)
+        )
+        query = query.filter(
+            db.or_(
+                SafetyInspectionJob.group.has(SafetyInspectionGroup.template_id.in_(template_ids)),
+                SafetyInspectionJob.results.any(
+                    db.and_(
+                        SafetyInspectionResult.excluded_reason.is_(None),
+                        SafetyInspectionResult.template_item.has(
+                            SafetyInspectionTemplateItem.template_version_id.in_(versions)
+                        ),
+                    )
+                ),
+            )
+        )
+    if kinds is not None:
+        query = query.filter(SafetyInspectionJob.group.has(SafetyInspectionGroup.inspection_kind.in_(kinds)))
+        relevant = SafetyInspectionResult.equipment_id.is_not(None)
+        if type_ids is not None:
+            relevant = SafetyInspectionResult.equipment.has(
+                PlaygroundEquipment.equipment_type_id.in_(type_ids)
+            )
+        query = query.filter(
+            SafetyInspectionJob.results.any(
+                db.and_(
+                    SafetyInspectionResult.excluded_reason.is_(None),
+                    relevant,
+                )
+            )
+        )
+    jobs = (
+        query.order_by(SafetyInspectionJob.id)
+        .options(
+            selectinload(SafetyInspectionJob.group).selectinload(SafetyInspectionGroup.template),
+            selectinload(SafetyInspectionJob.defects),
+            selectinload(SafetyInspectionJob.results).selectinload(SafetyInspectionResult.photos),
+            selectinload(SafetyInspectionJob.results).selectinload(SafetyInspectionResult.equipment),
+            selectinload(SafetyInspectionJob.results).selectinload(SafetyInspectionResult.template_item),
+        )
+        .populate_existing()
+        .with_for_update()
+        .all()
+    )
+    cache = {}
+    for job in jobs:
+        refresh_job(job, actor, cache)
+    db.session.flush()

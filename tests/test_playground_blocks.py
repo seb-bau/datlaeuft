@@ -91,12 +91,12 @@ class PlaygroundBlockTests(unittest.TestCase):
         self.assertEqual(offline["results"], rows)
         self.assertEqual(rebuild_preview(on=self.today)["batches"][0]["point_count"], len(rows))
 
-    def test_changes_apply_to_new_jobs_without_rewriting_existing_blocks(self):
+    def test_publication_refreshes_untouched_blocks_and_preserves_unaffected_results(self):
         self.equipment("A")
         block = self.block("Vorlage")
         job = self.generate()
         db.session.commit()
-        first_id = job.results[1].id
+        device_result_id = job.results[2].id
         first_key = job.results[1].section_key
         before = rebuild_preview(on=self.today)["fingerprint"]
         block.template.name = "Neue Bezeichnung"
@@ -109,9 +109,11 @@ class PlaygroundBlockTests(unittest.TestCase):
         second = self.equipment("B")
         record_playground_change(self.playground, self.manager, "Ergänzung", second)
         db.session.commit()
-        self.assertEqual(job.results[1].id, first_id)
-        self.assertEqual(job.results[1].item_title, "Vorlage")
-        self.assertEqual(job.scope_data["block_sections"][first_key]["title"], "Vorlage")
+        self.assertEqual(job.results[1].id, device_result_id)
+        self.assertEqual(job.results[2].item_title, "Neue Version")
+        self.assertNotIn(first_key, job.scope_data["block_sections"])
+        self.assertEqual(job.scope_data["block_sections"][job.results[2].section_key]["placement"], "after")
+        self.assertEqual(job.scope_version, 3)
         self.assertEqual(job.scope_data["equipment"][0]["template_versions"][0], job.results[1].template_item.template_version_id)
         self.assertEqual(job.results[-1].item_title, "Neue Version")
         self.assertEqual(generate_playground_inspections(self.today + timedelta(days=7))["errors"], 0)
