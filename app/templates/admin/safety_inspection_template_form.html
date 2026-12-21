@@ -394,6 +394,9 @@
   >
 
   <div class="card-body row g-3 align-items-end">
+    {% if item.usage == "component" %}
+    <div class="col-12">Die Veröffentlichung aktualisiert unbearbeitete Spielplatzprüfungen. Begonnene und mobil vorbereitete Aufträge behalten ihren Umfang und erhalten einen Hinweis.</div>
+    {% endif %}
     <div class="col-md-9">
       <label class="form-label">
         Veröffentlichungshinweis

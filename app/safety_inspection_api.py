@@ -1278,6 +1278,7 @@ def serialize_safety_inspection_job(
             "coordinate_token": playground_coordinate_token(job.playground),
             "name": (job.scope_data or {}).get("playground_name", job.object_location),
             "scope_version": job.scope_version,
+            "requirements_notice": job.playground_requirements_notice,
             "parent_job_id": job.parent_job_id,
             "replacement_job_id": job.replacement_job_id,
             "replaces_job_ids": [previous.id for previous in job.replaced_jobs],

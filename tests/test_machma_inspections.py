@@ -435,6 +435,36 @@ class InspectionTests(TestCase):
             web = store_commission_photo_bytes(commission, image.getvalue(), "Mangel.png")
             self.assertEqual(Path(web.storage_name).parts[0], commission.public_id)
 
+    def test_component_publication_refreshes_playground_after_approval(self):
+        with self.app.app_context():
+            template = SafetyInspectionTemplate.query.one()
+            template.usage = "component"
+            site = Playground(name="Spielplatz", economic_unit_erp_id=7, created_by_user_id=self.manager_id)
+            db.session.add(site)
+            db.session.commit()
+            site_id = site.id
+        self.apply(self.preview("play_plan_create", {
+            "name": "Sichtkontrolle", "template_id": self.template_id, "schedule_id": self.schedule_id,
+            "inspection_kind": "visual", "fallback_user_id": self.craftsman_id,
+        }, playground_id=site_id))
+        self.apply(self.preview("template_revision", template_id=self.template_id))
+        with self.app.app_context():
+            template = SafetyInspectionTemplate.query.one()
+            version = next(item for item in template.versions if item.status == "draft")
+            version.items[0].title = "Prüfvorgabe über MachMa!"
+            db.session.commit()
+            version_id = version.id
+        card = self.preview("template_publish", template_id=self.template_id, version_id=version_id)
+        self.assertIn("Spielplatzprüfungen", card["display"]["Vorschau"]["Ziel"])
+        with self.app.app_context():
+            self.assertEqual(SafetyInspectionJob.query.filter_by(playground_id=site_id).first().scope_version, 1)
+        self.assertTrue(self.apply(card)["Speicherung"])
+        with self.app.app_context():
+            job = SafetyInspectionJob.query.filter_by(playground_id=site_id).first()
+            self.assertEqual(job.scope_version, 2)
+            self.assertEqual(job.results[0].item_title, "Prüfvorgabe über MachMa!")
+            self.assertEqual(db.session.get(SafetyInspectionJob, self.job_id).template_version_id, self.version_id)
+
     def test_block_changes_and_labels(self):
         with self.app.app_context():
             SafetyInspectionTemplate.query.one().usage = "component"

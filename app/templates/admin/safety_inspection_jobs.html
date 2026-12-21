@@ -99,6 +99,9 @@
             <span class="badge {% if item.is_overdue or item.status == 'missed' %}text-bg-danger{% else %}text-bg-secondary{% endif %}">
               {{ status_labels.get(item.status, item.status) }}
             </span>
+            {% if item.playground_requirements_notice %}
+            <div class="small mt-1 text-warning-emphasis">{{ item.playground_requirements_notice }}</div>
+            {% endif %}
           </td>
 
           <td>{{ item.group.name }}</td>

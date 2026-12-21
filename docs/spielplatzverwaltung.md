@@ -30,7 +30,7 @@ Unter **Verkehrssicherung → Spielplätze → Gemeinsame Vorlagen** lassen sich
 4. Eine positive Zahl für die Reihenfolge eintragen. An jeder Position gilt die aufsteigende Reihenfolge. Bei Gleichstand entscheidet die ID der Zuordnung.
 5. Einzelne Gerätetypen auswählen oder die Vorlage für alle jetzigen und künftigen Gerätetypen aktivieren. Eine Vorlage lässt sich für mehrere Prüfarten getrennt konfigurieren.
 
-Ist derselbe Baustein zusätzlich direkt einem Gerätetyp zugeordnet, erscheint er bei diesem Gerät nur einmal an der gewählten Vorlagenposition. Neu veröffentlichte Versionen gelten für neu erzeugte Prüfpunkte. Das Entfernen einer Zuordnung lässt den Prüfbaustein und vorhandene Ergebnisse bestehen. Für einen bewussten Austausch offener Aufträge steht die vorhandene Neuerstellung mit Vorschau zur Verfügung.
+Ist derselbe Baustein zusätzlich direkt einem Gerätetyp zugeordnet, erscheint er bei diesem Gerät nur einmal an der gewählten Vorlagenposition. Eine Veröffentlichung oder geänderte Zuordnung aktualisiert die betroffenen unbearbeiteten Spielplatzprüfungen. Der Baustein selbst bleibt beim Entfernen einer Zuordnung erhalten. Für einen bewussten Austausch offener Aufträge steht die vorhandene Neuerstellung mit Vorschau zur Verfügung.
 
 WattNu zeigt die Vorlagen am jeweiligen Gerät eingeklappt mit der Zahl offener Punkte an. **Alle nicht vorhanden** berücksichtigt nur zulässige offene Punkte dieser Vorlage am ausgewählten Gerät. Die App fragt nur dann nach einer gemeinsamen Begründung, wenn mindestens einer dieser Punkte sie verlangt. Sie ergänzt den Text nur an den betreffenden Punkten und erhält vorhandene Notizen. Die [Planvorgabe für „Nicht vorhanden“](inspection-categories-and-bulk-editing.md) wird je Prüfbaustein eingestellt. Bereits bewertete oder ausgenommene Punkte bleiben unverändert. Fehlt ein Pflichtfoto, bleibt der Punkt offen. Die App speichert die Änderungen gemeinsam lokal und synchronisiert sie mit der jeweiligen Ergebnisversion. Prüfungen ohne Spielplatzzuordnung und alte Aufträge ohne Vorlagendaten behalten die gewohnten Abschnitte.
 
@@ -55,6 +55,17 @@ Die verwendeten Vorlagen müssen aktive, veröffentlichte Prüfbausteine mit `us
 Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
 
 Bereits vorhandene Geräte ohne übernommene Abnahmeunterlagen können ausdrücklich als „Bestandsgerät – Abnahmenachweis offen“ erfasst werden. Sie gehören ab dem Datum der Bestandserfassung zum Prüfumfang. Die Bestandserfassung bestätigt weder einen früheren Einbau noch eine Abnahme oder Freigabe. Der Wechsel zu „In Betrieb“ erfordert weiterhin die tatsächlichen Freigabeangaben. Auch ein gesperrtes oder inzwischen abgebautes Bestandsgerät bleibt zeitlich nachvollziehbar.
+
+## Geänderte Prüfvorgaben
+
+Die Anwendung gleicht offene Spielplatzprüfungen beim Veröffentlichen eines Bausteins, beim Wechsel des Platzbausteins und bei Änderungen an Gerätezuordnungen und gemeinsamen Vorlagen ab. Dazu gehören die Reihenfolge der Vorlagen und geänderte Standardvorgaben für „Nicht vorhanden“. Entwürfe der Prüfpunkte werden erst bei der Veröffentlichung übernommen. Dieselben Regeln gelten bei Änderungen über MachMa!.
+
+- **Unbearbeitet** – Die Prüfung erhält die aktuellen Punkte und bei Änderungen eine neue Umfangsversion. Auftragsnummer, Fristen, Prüfer und unveränderte Prüfpunkte bleiben erhalten. Frühere Ausschlüsse wegen abgebauter Geräte bleiben dokumentiert. Ergänzungsaufträge behalten ihre eigene Geräteauswahl.
+- **Begonnen oder mobil vorbereitet** – Die bisherigen Prüfpunkte und Bewertungen bleiben verbindlich. Ein Hinweis erscheint in der Webansicht und nach der Synchronisation in einer WattNu-Version mit Unterstützung für das optionale Feld `playground.requirements_notice`. Allein durch neue Prüfvorgaben entsteht kein Ergänzungsauftrag.
+- **Abgeschlossen, abgelaufen oder abgebrochen** – Die Prüfung bleibt unverändert.
+- **Fehlende Zuordnung** – Wenn der neue Umfang nicht vollständig ermittelt werden kann, bleibt die bisherige Prüfung erhalten. Der Hinweis nennt den Grund. Bei der Korrektur der Zuordnung erfolgt ein neuer Abgleich.
+
+Der Abgleich erfolgt beim Speichern der betreffenden Änderung. Bereits vor dem Update veröffentlichte Änderungen lösen keinen rückwirkenden Massenlauf aus. Es ist keine Datenbankmigration nötig.
 
 ## Bestehende Prüfaufträge
 

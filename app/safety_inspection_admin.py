@@ -27,6 +27,7 @@ from .auth import (
     safety_inspection_review_required,
 )
 from .extensions import db
+from .playground_requirements import refresh_requirements
 from .inspection_category_icons import category_icon_response, update_category_icon
 from .models import (
     PlaygroundEquipmentProfile,
@@ -473,6 +474,7 @@ def template_bulk():
                 for key, changes in changes_by_id.items() if "time_allowance_minutes" in changes
             })
             changed_count = 0
+            changed_components = set()
             for item in items:
                 changes = changes_by_id[item.id]
                 previous = {name: getattr(item, name) for name, value in changes.items() if getattr(item, name) != value}
@@ -482,7 +484,11 @@ def template_bulk():
                 for name, value in updated.items():
                     setattr(item, name, value)
                 audit("safety_inspection.template_bulk_updated", "safety_inspection_template", item.id, {"previous": previous, "updated": updated})
+                if item.usage == "component" and {"allow_not_present", "require_not_present_note"} & updated.keys():
+                    changed_components.add(item.id)
                 changed_count += 1
+            if changed_components:
+                refresh_requirements(current_user, template_ids=changed_components)
             db.session.commit()
             flash(f"{changed_count} von {len(items)} ausgewählten Prüfdetailplänen wurden geändert.", "success")
             return redirect(url_for("safety_inspection_admin.template_bulk"))
@@ -534,6 +540,8 @@ def _save_not_present_default(template):
         )
         template.allow_not_present = allowed
         template.require_not_present_note = require_note
+        if template.usage == "component":
+            refresh_requirements(current_user, template_ids={template.id})
 
 
 @safety_inspection_admin_bp.post("/admin/safety-inspections/templates/<int:template_id>/not-present")

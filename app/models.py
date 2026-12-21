@@ -6603,6 +6603,12 @@ class SafetyInspectionJob(db.Model):
     )
 
     @property
+    def playground_requirements_notice(self) -> str | None:
+        if self.playground_id and not self.is_terminal:
+            return (self.scope_data or {}).get("requirements_notice")
+        return None
+
+    @property
     def is_terminal(self) -> bool:
         return self.status in {
             SafetyInspectionJobStatus

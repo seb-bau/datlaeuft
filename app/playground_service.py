@@ -277,7 +277,7 @@ def compose_scope(group, on, base_version=None, equipment_ids=None):
     return base_version, components, equipment_data
 
 
-def append_component(job, equipment, version, placement, existing_keys, block_sections):
+def component_rows(job, equipment, version, placement, existing_keys, block_sections):
     equipment_label = f"{equipment.identifier} · {equipment.name}" if equipment else None
     title = equipment_label or version.template.name
     if placement:
@@ -310,36 +310,34 @@ def append_component(job, equipment, version, placement, existing_keys, block_se
         section_title = title
         if heading:
             section_title = f"{title} – {heading}" if equipment else heading
-        job.results.append(
-            SafetyInspectionResult(
-                template_item=item,
-                item_key=key,
-                position_index=len(job.results),
-                equipment=equipment,
-                equipment_label=equipment_label[:255] if equipment_label else None,
-                section_key=section,
-                section_title=section_title[:255],
-                item_title=item.title,
-                item_description=item.description,
-                item_help_text=item.help_text,
-                item_catalog_position=item.catalog_position,
-                required=item.required,
-                allow_not_present=item.effective_allow_not_present,
-                require_not_present_note=item.effective_require_not_present_note,
-                photo_required_no_defect=item.photo_required_no_defect,
-                photo_required_not_present=item.photo_required_not_present,
-                photo_required_defect_info=item.photo_required_defect_info,
-                photo_required_defect_urgent=item.photo_required_defect_urgent,
-            )
+        yield dict(
+            template_item=item,
+            item_key=key,
+            equipment=equipment,
+            equipment_label=equipment_label[:255] if equipment_label else None,
+            section_key=section,
+            section_title=section_title[:255],
+            item_title=item.title,
+            item_description=item.description,
+            item_help_text=item.help_text,
+            item_catalog_position=item.catalog_position,
+            required=item.required,
+            allow_not_present=item.effective_allow_not_present,
+            require_not_present_note=item.effective_require_not_present_note,
+            photo_required_no_defect=item.photo_required_no_defect,
+            photo_required_not_present=item.photo_required_not_present,
+            photo_required_defect_info=item.photo_required_defect_info,
+            photo_required_defect_urgent=item.photo_required_defect_urgent,
         )
-    version.template.used_for_jobs = True
 
 
 def append_components(job, components):
     existing_keys = {result.item_key for result in job.results}
     block_sections = dict(job.scope_data.get("block_sections", {}))
     for equipment, version, placement in components:
-        append_component(job, equipment, version, placement, existing_keys, block_sections)
+        for row in component_rows(job, equipment, version, placement, existing_keys, block_sections):
+            job.results.append(SafetyInspectionResult(position_index=len(job.results), **row))
+        version.template.used_for_jobs = True
     if block_sections:
         job.scope_data = {**job.scope_data, "block_sections": block_sections}
 

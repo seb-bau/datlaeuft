@@ -270,6 +270,9 @@ def publish_safety_inspection_version(
     )
     version.published_by = user
     version.published_at = utc_now()
+    if version.template.usage == "component":
+        from .playground_requirements import refresh_requirements
+        refresh_requirements(user, template_ids={version.template.id})
     return version
 
 
