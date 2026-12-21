@@ -27,7 +27,6 @@ from .auth import (
 from .extensions import db
 from .models import (
     CommissionLocalStatus,
-    PushEventType,
     SafetyInspectionAssignmentSource,
     SafetyInspectionDefect,
     SafetyInspectionDefectStatus,
@@ -40,9 +39,6 @@ from .models import (
     User,
     WowiBuilding,
     utc_now,
-)
-from .push_service import (
-    enqueue_safety_inspection_push,
 )
 from .safety_inspection_service import (
     create_commission_from_safety_defect,
@@ -363,13 +359,6 @@ def job_assign(job_id: int) -> Any:
                     ),
                 },
             )
-
-            if previous_user_id != user.id:
-                enqueue_safety_inspection_push(
-                    item,
-                    PushEventType
-                    .CHANGED_SAFETY_INSPECTION,
-                )
 
             db.session.commit()
 
