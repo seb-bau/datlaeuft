@@ -13,7 +13,7 @@
         <option value="">Bitte auswählen</option>
         {% for user in users %}<option value="{{ user.id }}" {% if request.form.get('inspector_id') == user.id|string %}selected{% endif %}>{{ user.display_name }}</option>{% endfor %}
       </select>
-      {% if not users %}<p class="text-danger mt-2">Es sind keine aktiven Benutzer mit Handwerkerzuordnung verfügbar. Bitte die Benutzerverwaltung prüfen.</p>{% endif %}
+      {% if not users %}<p class="text-danger mt-2">Es sind keine aktiven Benutzer verfügbar. Bitte die Benutzerverwaltung prüfen.</p>{% endif %}
     </div>
     <div class="col-md-6">
       <label class="form-label" for="inspection_kind">Prüfarten</label>

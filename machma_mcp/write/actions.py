@@ -106,7 +106,7 @@ ACTIONS = {
     ),
     "group_generate": Action("Fällige Prüfaufträge erzeugen", PLAN + "group_generate", "group_id"),
     "job_cancel": Action("Prüfauftrag abbrechen", JOB + "job_cancel", "job_id", "reason", review=True),
-    "job_assign": Action("Prüfauftrag einem Handwerker zuweisen", JOB + "job_assign", "job_id", "user_id"),
+    "job_assign": Action("Prüfauftrag einem Prüfer zuweisen", JOB + "job_assign", "job_id", "user_id"),
     "defect_commission": Action(
         "Mangel beauftragen und Wowiport-Übertragung vormerken",
         JOB + "defect_commission",
@@ -215,6 +215,7 @@ GUIDE = {
     "Felder desselben Objekts in einer Aktion zusammenfassen. Acht Kategorien ergeben eine Liste mit acht "
     "category_create und eine einzige Karte. Bei Fehlern nicht in Einzelkarten aufteilen.",
     "Felder": "Nur Änderungen in fields. Schalter als true/false, Datum als JJJJ-MM-TT, optionale Werte mit leerem Text löschen.",
+    "Prüfer": "Die Liste Handwerker in choices enthält alle verfügbaren aktiven Benutzer, auch ohne ERP-Handwerker-ID.",
     "Objekte": "object_level economic_unit, building oder use_unit. add_targets und remove_targets sind Listen von ERP-IDs. "
     "target_ids ersetzt die gesamte Liste. Überschneidungen sind unzulässig.",
     "Plan": "usage plan/component, allow_not_present yes/without_note/no. items ersetzt alle Zeilen einschließlich stable_key. "

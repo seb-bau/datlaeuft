@@ -435,7 +435,7 @@ class PlaygroundTests(unittest.TestCase):
             self.client.get("/admin/safety-inspections/playgrounds").status_code, 302
         )
 
-    def test_plan_forms_offer_available_craftsmen_and_preserve_the_selected_inspector(self):
+    def test_plan_forms_offer_active_users_and_preserve_the_selected_inspector(self):
         inspector = User(
             email="inspector@example.invalid",
             display_name="Anna Prüfer",
@@ -475,7 +475,7 @@ class PlaygroundTests(unittest.TestCase):
                 self.assertIsNotNone(select)
                 self.assertEqual(
                     re.findall(r'<option value="(\d+)"', select.group(1)),
-                    [str(inspector.id), str(self.manager.id)],
+                    [str(inspector.id), str(self.reader.id), str(self.manager.id)],
                 )
                 if plan_id != "new":
                     self.assertRegex(
@@ -588,7 +588,7 @@ class PlaygroundTests(unittest.TestCase):
                 "inspection_kind": "visual",
                 "template_id": str(self.base.id),
                 "schedule_id": str(self.group.schedule_id),
-                "fallback_user_id": str(self.manager.id),
+                "fallback_user_id": str(self.reader.id),
                 "first_period_start": self.today.isoformat(),
                 "active": "on",
             },
@@ -609,7 +609,7 @@ class PlaygroundTests(unittest.TestCase):
         )
         self.assertEqual(response.status_code, 302, response.data)
         job = SafetyInspectionJob.query.filter_by(playground_id=playground.id).one()
-        self.assertEqual(job.assigned_user_id, self.manager.id)
+        self.assertEqual(job.assigned_user_id, self.reader.id)
         self.assertEqual(job.assignment_source, "direct")
         self.assertEqual(len(job.results), 2)
         self.assertEqual(job.results[1].equipment.identifier, "TEST-1")

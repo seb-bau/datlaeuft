@@ -421,11 +421,8 @@ def validate_safety_inspection_group(
     elif not group.department.active:
         raise ValueError("Die ausgewählte Abteilung ist nicht aktiv.")
 
-    if group.fallback_user is not None and (
-            not group.fallback_user.is_active
-            or group.fallback_user.craftsman_erp_id is None
-    ):
-        raise ValueError("Der ausgewählte Handwerker ist nicht verfügbar.")
+    if group.fallback_user is not None and not group.fallback_user.is_active:
+        raise ValueError("Der ausgewählte Prüfer ist nicht verfügbar.")
 
     corrective_values = (
         group.corrective_commission_type_erp_id,
@@ -1166,20 +1163,32 @@ def complete_safety_inspection_job(
     return defects
 
 
+def available_safety_inspectors():
+    return (
+        db.session.query(User.id, User.display_name)
+        .filter(User.is_active_flag.is_(True))
+        .order_by(User.display_name, User.id)
+        .all()
+    )
+
+
+def require_safety_inspector(user_id: int) -> User:
+    user = db.session.get(User, user_id, populate_existing=True)
+    if user is None or not user.is_active:
+        raise ValueError("Der ausgewählte Prüfer ist nicht verfügbar.")
+    return user
+
+
 def _resolve_safety_inspection_assignment(
     economic_unit: WowiEconomicUnit | None,
     department: WowiDepartment | None,
     fallback_user: User | None,
 ):
-    user_available = (
-        fallback_user is not None
-        and fallback_user.is_active
-        and fallback_user.craftsman_erp_id is not None
-    )
+    user_available = fallback_user is not None and fallback_user.is_active
     if department is None:
         if not user_available:
             raise ValueError(
-                "Bitte einen verfügbaren Handwerker fest auswählen."
+                "Bitte einen verfügbaren Prüfer fest auswählen."
             )
         return (
             fallback_user,
@@ -1191,6 +1200,7 @@ def _resolve_safety_inspection_assignment(
         assignment = resolve_department_assignment(
             economic_unit,
             department,
+            require_craftsman_id=False,
         )
     except ValueError:
         if not user_available:

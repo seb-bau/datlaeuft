@@ -36,12 +36,13 @@ from .models import (
     SafetyInspectionResultState,
     SafetyInspectionTemplate,
     SafetyInspectionTemplateVersion,
-    User,
     WowiBuilding,
     utc_now,
 )
 from .safety_inspection_service import (
+    available_safety_inspectors,
     create_commission_from_safety_defect,
+    require_safety_inspector,
 )
 
 
@@ -172,16 +173,9 @@ def job_detail(job_id: int) -> Any:
     if not can_review_inspections and item.time_entry is None:
         abort(403)
 
-    craftsmen = []
-    if can_review_inspections and not item.is_terminal:
-        craftsmen = (
-            User.query.filter(
-                User.is_active_flag.is_(True),
-                User.craftsman_erp_id.isnot(None),
-            )
-            .order_by(User.display_name.asc())
-            .all()
-        )
+    inspectors = []
+    if not item.is_terminal and (current_user.is_admin or current_user.can_manage_safety_inspections):
+        inspectors = available_safety_inspectors()
 
     buildings = []
 
@@ -208,7 +202,7 @@ def job_detail(job_id: int) -> Any:
         job=item,
         can_review_inspections=can_review_inspections,
         protocols=item.protocols if can_review_inspections else [item.time_entry.safety_inspection_protocol],
-        craftsmen=craftsmen,
+        inspectors=inspectors,
         buildings=buildings,
         status_labels=_job_status_labels(),
         result_state_labels=_result_state_labels(),
@@ -317,25 +311,14 @@ def job_assign(job_id: int) -> Any:
         )
     elif not raw_user_id.isdigit():
         flash(
-            "Bitte einen Handwerker auswählen.",
+            "Bitte einen Prüfer auswählen.",
             "danger",
         )
     else:
-        user = db.session.get(
-            User,
-            int(raw_user_id),
-        )
-
-        if (
-                user is None
-                or not user.is_active
-                or user.craftsman_erp_id is None
-        ):
-            flash(
-                "Der ausgewählte Handwerker "
-                "ist nicht verfügbar.",
-                "danger",
-            )
+        try:
+            user = require_safety_inspector(int(raw_user_id))
+        except ValueError as exc:
+            flash(str(exc), "danger")
         else:
             previous_user_id = (
                 item.assigned_user_id

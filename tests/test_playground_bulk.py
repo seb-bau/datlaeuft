@@ -73,6 +73,17 @@ class PlaygroundBulkTests(unittest.TestCase):
         self.assertEqual(job.scope_data["equipment"], [])
         self.assertEqual([row.equipment_id for row in job.results], [None])
 
+    def test_bulk_plans_assign_an_inspector_without_craftsman_id(self):
+        self.data.update(
+            scope="selected", playground_ids=[str(self.other.id)], kinds=["visual"],
+            visual_fallback_user_id=str(self.reader.id),
+        )
+        self.assertIn(self.reader.display_name, self.preview())
+        self.assertEqual(self.web().post(self.path, data=self.data).status_code, 302)
+        job = SafetyInspectionJob.query.one()
+        self.assertEqual(job.group.fallback_user_id, self.reader.id)
+        self.assertEqual(job.assigned_user_id, self.reader.id)
+
     def test_preview_skip_blocked_existing_and_inactive_then_repeat(self):
         self.equipment("A")
         self.group.active = False

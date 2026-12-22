@@ -328,6 +328,28 @@ class InspectionTests(TestCase):
             self.apply(self.preview("job_cancel", {"reason": "Falsch"}, job_id=self.job_id))["Speicherung"]
         )
 
+    def test_assignment_without_craftsman_id_checks_activity_again_on_confirmation(self):
+        with self.app.app_context():
+            inspector = User(email="inspector@example.invalid", display_name="Prüfdienst")
+            db.session.add(inspector)
+            db.session.commit()
+            inspector_id = inspector.id
+        choices = self.service.run("view", {"action": "choices"})
+        self.assertIn({"id": inspector_id, "Name": "Prüfdienst"}, choices["Handwerker"])
+        preview = self.preview("job_assign", {"user_id": inspector_id}, job_id=self.job_id)
+        self.assertEqual(preview["display"]["Vorschau"]["Ziel"]["Prüfer"], "Prüfdienst")
+        self.apply(preview)
+        with self.app.app_context():
+            self.assertEqual(db.session.get(SafetyInspectionJob, self.job_id).assigned_user_id, inspector_id)
+        preview = self.preview("group_edit", {"fallback_user_id": inspector_id}, group_id=self.group_id)
+        with self.app.app_context():
+            db.session.get(User, inspector_id).is_active_flag = False
+            db.session.commit()
+        with self.assertRaisesRegex(Rejected, "nicht verfügbar"):
+            self.apply(preview)
+        with self.app.app_context():
+            self.assertEqual(db.session.get(SafetyInspectionGroup, self.group_id).fallback_user_id, self.craftsman_id)
+
     def test_assignment_and_defect_review(self):
         self.apply(self.preview("job_assign", {"user_id": self.craftsman_id}, job_id=self.job_id))
         with self.app.app_context():

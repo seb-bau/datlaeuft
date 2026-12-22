@@ -161,7 +161,7 @@
           name="department_id"
         >
           <option value="">
-            Keine Abteilung – Handwerker fest wählen
+            Keine Abteilung – Prüfer fest wählen
           </option>
           {% for option in departments %}
           <option
@@ -178,11 +178,11 @@
 
       <div class="col-md-4">
         <label
-          id="craftsmanLabel"
+          id="inspectorLabel"
           class="form-label"
           for="fallbackUserSelect"
         >
-          Handwerker
+          Prüfer
         </label>
         <select
           id="fallbackUserSelect"
@@ -201,7 +201,7 @@
           </option>
           {% endfor %}
         </select>
-        <div id="craftsmanHelp" class="form-text"></div>
+        <div id="inspectorHelp" class="form-text"></div>
       </div>
 
       <div class="col-md-3">
@@ -646,12 +646,12 @@ function updateAssignmentUi() {
   departmentSelect.required = !fallbackUserSelect.value;
   fallbackUserSelect.required = !hasDepartment;
 
-  document.getElementById("craftsmanLabel").textContent =
-    hasDepartment ? "Ersatz-Handwerker" : "Zuständiger Handwerker";
+  document.getElementById("inspectorLabel").textContent =
+    hasDepartment ? "Ersatzprüfer" : "Zuständiger Prüfer";
 
-  document.getElementById("craftsmanHelp").textContent = hasDepartment
+  document.getElementById("inspectorHelp").textContent = hasDepartment
     ? "Wird verwendet, wenn die Zuständigkeit über die Abteilung nicht aufgelöst werden kann."
-    : "Dieser Handwerker erhält alle Prüfaufträge der Gruppe direkt.";
+    : "Dieser Prüfer erhält alle Prüfaufträge der Gruppe direkt.";
 }
 
 function updateCorrectiveOrdersUi() {

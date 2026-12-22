@@ -49,7 +49,6 @@ from .models import (
     SafetyInspectionTemplateVersion,
     SafetyInspectionTemplateVersionStatus,
     TimeTaskTemplate,
-    User,
     WowiBuilding,
     WowiCommissionType,
     WowiDepartment,
@@ -88,10 +87,12 @@ from .safety_inspection_reset import (
     reset_unprocessed_safety_inspection_jobs,
 )
 from .safety_inspection_service import (
+    available_safety_inspectors,
     create_safety_inspection_revision,
     create_safety_inspection_template,
     generate_safety_inspection_jobs,
     publish_safety_inspection_version,
+    require_safety_inspector,
     validate_safety_inspection_group,
     validate_safety_inspection_schedule,
 )
@@ -1719,23 +1720,9 @@ def _save_group(
         "fallback_user_id"
     )
 
-    if fallback_user_id is None:
-        item.fallback_user = None
-    else:
-        fallback_user = db.session.get(
-            User,
-            fallback_user_id,
-        )
-
-        if (
-            fallback_user is None
-            or not fallback_user.is_active
-            or fallback_user
-            .craftsman_erp_id is None
-        ):
-            raise ValueError("Der ausgewählte Handwerker ist nicht verfügbar.")
-
-        item.fallback_user = fallback_user
+    item.fallback_user = (
+        require_safety_inspector(fallback_user_id) if fallback_user_id is not None else None
+    )
 
     item.first_period_start = _form_date(
         "first_period_start",
@@ -1802,14 +1789,7 @@ def _render_group_form(
         )
         .all()
     )
-    fallback_users = (
-        User.query.filter(
-            User.is_active_flag.is_(True),
-            User.craftsman_erp_id.isnot(None),
-        )
-        .order_by(User.display_name.asc())
-        .all()
-    )
+    fallback_users = available_safety_inspectors()
     commission_types = (
         WowiCommissionType.query
         .filter_by(active=True)

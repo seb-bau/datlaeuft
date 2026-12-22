@@ -41,7 +41,6 @@ class PlaygroundAssignmentTests(unittest.TestCase):
         )
         self.successor = User(
             email="successor@example.invalid", display_name="Spätere Vertretung",
-            craftsman_erp_id=19,
         )
         db.session.add_all([self.inspector, self.successor])
         db.session.commit()
@@ -277,7 +276,7 @@ class PlaygroundAssignmentTests(unittest.TestCase):
         select = re.search(r'<select[^>]*id="inspector_id"[^>]*>(.*?)</select>', response.get_data(as_text=True), re.DOTALL)
         self.assertEqual(
             set(re.findall(r'<option value="(\d+)"', select.group(1))),
-            {str(self.manager.id), str(self.inspector.id), str(self.successor.id)},
+            {str(self.manager.id), str(self.reader.id), str(self.inspector.id), str(self.successor.id)},
         )
         for fields in (
             {"scope": "invalid"}, {"inspection_kind": "invalid"},
@@ -285,7 +284,7 @@ class PlaygroundAssignmentTests(unittest.TestCase):
             {"playground_ids": [str(self.playground.id), "999999"]},
             {"playground_ids": [str(2**32)]}, {"inspector_id": ""},
             {"inspector_id": str(inactive.id)}, {"inspector_id": str(blocked.id)},
-            {"inspector_id": str(self.reader.id)}, {"inspector_id": "999999"},
+            {"inspector_id": "999999"},
             {"reason": "x" * 2001},
         ):
             with self.subTest(fields=fields):
