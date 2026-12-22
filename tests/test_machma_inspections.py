@@ -453,6 +453,21 @@ class InspectionTests(TestCase):
             self.assertEqual(template.versions[0].status, "published")
             self.assertEqual(template.versions[0].items[0].title, "Boden")
 
+    def test_type_inspection_settings_support_partial_changes(self):
+        self.apply(self.preview("type_create", {"name": "Wippe", "requires_operational_inspection": False}))
+        with self.app.app_context():
+            equipment_type = PlaygroundEquipmentType.query.one()
+            type_id = equipment_type.id
+            self.assertFalse(equipment_type.requires_operational_inspection)
+            self.assertTrue(equipment_type.requires_visual_inspection)
+        self.apply(self.preview("type_edit", {"requires_annual_inspection": False}, type_id=type_id))
+        with self.app.app_context():
+            equipment_type = PlaygroundEquipmentType.query.one()
+            self.assertTrue(equipment_type.active)
+            self.assertTrue(equipment_type.requires_visual_inspection)
+            self.assertFalse(equipment_type.requires_operational_inspection)
+            self.assertFalse(equipment_type.requires_annual_inspection)
+
     def test_playground_revisions(self):
         self.apply(
             self.preview(

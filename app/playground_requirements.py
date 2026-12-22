@@ -108,18 +108,18 @@ def can_update_scope(job):
     )
 
 
-def remove_exempt_equipment(job, equipment_id, actor):
+def remove_exempt_equipment(job, equipment_ids, actor):
     if not can_update_scope(job):
         set_notice(job, PROTECTED_NOTICE, actor)
         return
-    removed = [row for row in job.results if row.equipment_id == equipment_id and not row.excluded_reason]
+    removed = [row for row in job.results if row.equipment_id in equipment_ids and not row.excluded_reason]
     removed_ids = {row.id for row in removed}
     free_result_positions(job)
     job.results[:] = [row for row in job.results if row.id not in removed_ids]
     for position, row in enumerate(job.results):
         row.position_index = position
     data = dict(job.scope_data)
-    data["equipment"] = [entry for entry in data["equipment"] if entry["id"] != equipment_id]
+    data["equipment"] = [entry for entry in data["equipment"] if entry["id"] not in equipment_ids]
     sections = dict(data.pop("block_sections", {}))
     for row in removed:
         sections.pop(row.section_key, None)
@@ -132,7 +132,7 @@ def remove_exempt_equipment(job, equipment_id, actor):
         "playground.equipment_exempted",
         "safety_inspection_job",
         job.id,
-        {"equipment_id": equipment_id, "scope_version": job.scope_version,
+        {"equipment_ids": sorted(equipment_ids), "scope_version": job.scope_version,
          "removed_items": [row.item_key for row in removed]},
         actor_user_id=actor.id,
     )
@@ -241,7 +241,9 @@ def refresh_requirements(
             selectinload(SafetyInspectionJob.group).selectinload(SafetyInspectionGroup.template),
             selectinload(SafetyInspectionJob.defects),
             selectinload(SafetyInspectionJob.results).selectinload(SafetyInspectionResult.photos),
-            selectinload(SafetyInspectionJob.results).selectinload(SafetyInspectionResult.equipment),
+            selectinload(SafetyInspectionJob.results)
+            .selectinload(SafetyInspectionResult.equipment)
+            .joinedload(PlaygroundEquipment.equipment_type),
             selectinload(SafetyInspectionJob.results).selectinload(SafetyInspectionResult.template_item),
         )
         .populate_existing()
@@ -250,8 +252,13 @@ def refresh_requirements(
     )
     cache = {}
     for job in jobs:
-        if equipment is not None and not equipment.requires_inspection(job.group.inspection_kind):
-            remove_exempt_equipment(job, equipment.id, actor)
+        exempt_ids = {
+            row.equipment_id for row in job.results
+            if row.equipment_id is not None and not row.excluded_reason
+            and not row.equipment.requires_inspection(job.group.inspection_kind)
+        }
+        if exempt_ids:
+            remove_exempt_equipment(job, exempt_ids, actor)
         else:
             refresh_job(job, actor, cache)
     db.session.flush()

@@ -11,7 +11,7 @@ from app.playground_bulk import bulk_form, bulk_signer
 from app.playground_geocoding import playground_coordinate_token
 from app.safety_inspection_template_transfer import normalize_template_rows
 
-from .actions import ACTIONS
+from .actions import ACTIONS, INSPECTION_SETTINGS
 from .state import Rejected, ids
 
 CHECKS = {
@@ -21,9 +21,7 @@ CHECKS = {
     "due_at_period_start",
     "corrective_orders_enabled",
     "include_open_jobs",
-    "requires_visual_inspection",
-    "requires_operational_inspection",
-    "requires_annual_inspection",
+    *INSPECTION_SETTINGS.split(),
     "remove_icon",
     "requires_duration",
 }
@@ -219,7 +217,7 @@ def form_data(command, data, actor_id, upload=None):
     form = MultiDict()
     for name, value in values.items():
         if type(value) is bool:
-            if key in {"template_bulk", "equipment_create", "equipment_edit"}:
+            if key == "template_bulk" or name in INSPECTION_SETTINGS.split():
                 form.add(name, "yes" if value else "no")
             elif value:
                 form.add(name, "1" if name == "corrective_orders_enabled" else "yes")

@@ -21,13 +21,14 @@ PLAY_PLAN = BASE + " due_at_period_start inspection_kind"
 PLAYGROUND = (
     "name address location latitude longitude economic_unit_erp_id building_erp_id active change_reason"
 )
+INSPECTION_SETTINGS = "requires_visual_inspection requires_operational_inspection requires_annual_inspection"
 EQUIPMENT = (
     "identifier name equipment_type_id manufacturer model serial_number location documentation_reference "
     "commissioning_reference status installed_on active_from inventory_recorded_on removed_on "
-    "requires_visual_inspection requires_operational_inspection requires_annual_inspection change_reason"
+    f"{INSPECTION_SETTINGS} change_reason"
 )
 BLOCK = "inspection_kind placement target position_index template_id equipment_types"
-KIND = "name description active profiles_visual profiles_operational profiles_annual"
+KIND = f"name description active profiles_visual profiles_operational profiles_annual {INSPECTION_SETTINGS}"
 BULK = (
     "template_ids category_id requires_duration time_allowance_minutes allow_not_present minutes_by_template"
 )
@@ -226,6 +227,8 @@ GUIDE = {
     "Zuschläge": "target als Liste von z. B. building:42, minutes als gleich lange Liste.",
     "Beauftragung": "building_id ist die lokale Gebäude-ID. Für die Objektlisten der Prüfgruppen sind dagegen ERP-IDs erforderlich.",
     "Spielplatz": "inspection_kind visual/operational/annual. scope selected mit playground_ids oder all. "
+    "requires_visual_inspection, requires_operational_inspection und requires_annual_inspection gelten je "
+    "Gerätetyp und Gerät. false am Typ schließt die Prüfart auf allen Spielplätzen aus. "
     "profiles_* und equipment_types sind ID-Listen. target all/selected, placement before/after.",
     "Sammelanlage": "play_plan_bulk mit scope all (alle aktiven Plätze) oder selected und playground_ids. "
     "plans ist ein Objekt mit visual, operational und/oder annual. Je Prüfart template_id (Platzbaustein), "

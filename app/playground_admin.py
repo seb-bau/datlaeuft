@@ -67,6 +67,22 @@ def text_field(name, maximum=255, required=False):
     return value or None
 
 
+def read_inspection_settings(item):
+    changed = set()
+    for kind in INSPECTION_KINDS:
+        field = f"requires_{kind}_inspection"
+        if field not in request.form:
+            continue
+        value = request.form[field]
+        if value not in {"yes", "no"}:
+            raise ValueError("Bitte die erforderlichen Prüfarten auswählen.")
+        required = value == "yes"
+        if required != (getattr(item, field) is not False):
+            changed.add(kind)
+        setattr(item, field, required)
+    return changed
+
+
 def date_field(name, required=False):
     value = request.form.get(name, "").strip()
     if not value:
@@ -442,18 +458,7 @@ def equipment_edit(playground_id, equipment_id=None):
             ):
                 setattr(item, name, text_field(name, 10000))
             item.status = request.form.get("status", "planned")
-            changed_kinds = set()
-            for kind in INSPECTION_KINDS:
-                field = f"requires_{kind}_inspection"
-                if field not in request.form:
-                    continue
-                value = request.form[field]
-                if value not in {"yes", "no"}:
-                    raise ValueError("Bitte die erforderlichen Prüfarten auswählen.")
-                required = value == "yes"
-                if required != item.requires_inspection(kind):
-                    changed_kinds.add(kind)
-                setattr(item, field, required)
+            changed_kinds = read_inspection_settings(item)
             for name in ("installed_on", "active_from", "inventory_recorded_on", "removed_on"):
                 setattr(item, name, date_field(name))
             validate_equipment(item)
@@ -618,6 +623,7 @@ def types(type_id=None):
             item.name = text_field("name", required=True)
             item.description = text_field("description", 10000)
             item.active = "active" in request.form
+            changed_settings = read_inspection_settings(item)
             selected = {}
             for kind in INSPECTION_KINDS:
                 values = request.form.getlist(f"profiles_{kind}")
@@ -651,13 +657,24 @@ def types(type_id=None):
                                 template_id=template_id,
                             )
                         )
-            if changed_kinds:
-                refresh_requirements(current_user, kinds=changed_kinds, type_ids={item.id})
+            if changed_kinds or changed_settings:
+                refresh_requirements(current_user, kinds=changed_kinds | changed_settings, type_ids={item.id})
+            if changed_settings and type_id:
+                result = generate_playground_inspections(equipment_type_id=item.id, kinds=changed_settings)
+                if result["errors"]:
+                    flash(
+                        f"Bei {result['errors']} Prüfplänen konnten nicht alle Aufträge erzeugt werden. "
+                        "Die betroffenen Spielplätze zeigen den Grund im Prüfplan.",
+                        "warning",
+                    )
             audit(
                 "playground.equipment_type_saved",
                 "playground_equipment_type",
                 item.id,
-                {"profiles": selected},
+                {
+                    "profiles": selected,
+                    "required_inspections": {kind: item.requires_inspection(kind) for kind in INSPECTION_KINDS},
+                },
             )
             db.session.commit()
             return redirect(url_for("playgrounds.types", type_id=item.id))

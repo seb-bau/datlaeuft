@@ -62,6 +62,20 @@ class PlaygroundBulkTests(unittest.TestCase):
         )
         return text
 
+    def test_type_setting_allows_annual_plan_without_profile_only_for_that_kind(self):
+        device = self.equipment("A")
+        self.equipment_type.requires_annual_inspection = False
+        db.session.commit()
+        self.assertTrue(device.requires_inspection("visual"))
+        self.assertTrue(device.requires_inspection("operational"))
+        self.assertFalse(device.requires_inspection("annual"))
+        self.data.update(scope="selected", playground_ids=[str(self.playground.id)], kinds=["annual"])
+        self.preview()
+        self.assertEqual(self.web().post(self.path, data=self.data).status_code, 302)
+        job = SafetyInspectionJob.query.one()
+        self.assertEqual(job.scope_data["equipment"], [])
+        self.assertEqual([row.equipment_id for row in job.results], [None])
+
     def test_exempt_equipment_needs_no_annual_profile_in_preview_or_generation(self):
         self.equipment("A", requires_annual_inspection=False)
         db.session.commit()

@@ -3,26 +3,42 @@
 {% block content %}
 <h1 class="h3">{{ playground.name }} · {{ 'Gerät bearbeiten' if item.id else 'Gerät hinzufügen' }}</h1>
 <form method="post" class="card card-body"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ item.revision or 1 }}"><div class="row g-3">
-{% for field,label in [('identifier','Gerätekennung'),('name','Bezeichnung'),('manufacturer','Hersteller'),('model','Modell'),('serial_number','Seriennummer'),('location','Standort und Besonderheiten'),('documentation_reference','Verweis auf Herstellerunterlagen und Standortfoto'),('commissioning_reference','Verweis auf dokumentierte Abnahme / Freigabe')] %}<div class="col-md-6"><label class="form-label" for="{{ field }}">{{ label }}</label><input class="form-control" name="{{ field }}" id="{{ field }}" value="{{ request.form.get(field, item|attr(field) or '') }}" {% if field in ['identifier','name'] %}required{% endif %}></div>{% endfor %}
-<div class="col-md-6"><label class="form-label" for="type">Gerätetyp</label><select id="type" class="form-select" name="equipment_type_id" required><option value="">Bitte auswählen</option>{% for type in types %}<option value="{{ type.id }}" {% if request.form.get('equipment_type_id', item.equipment_type_id)|string == type.id|string %}selected{% endif %}>{{ type.name }}</option>{% endfor %}</select></div>
+{% for field,label in [('identifier','Gerätekennung'),('name','Bezeichnung'),('manufacturer','Hersteller'),('model','Modell'),('serial_number','Seriennummer'),('location','Standort und Besonderheiten'),('documentation_reference','Verweis auf Herstellerunterlagen und Standortfoto'),('commissioning_reference','Verweis auf dokumentierte Abnahme / Freigabe')] %}<div class="col-md-6"><label class="form-label" for="{{ field }}">{{ label }} <span class="text-muted small" hidden>Am Gerätetyp deaktiviert</span></label><input class="form-control" name="{{ field }}" id="{{ field }}" value="{{ request.form.get(field, item|attr(field) or '') }}" {% if field in ['identifier','name'] %}required{% endif %}></div>{% endfor %}
+<div class="col-md-6">
+  <label class="form-label" for="type">Gerätetyp</label>
+  <select id="type" class="form-select" name="equipment_type_id" required>
+    <option value="">Bitte auswählen</option>
+    {% for equipment_type in types %}
+      <option value="{{ equipment_type.id }}"
+              {% for kind in kinds if not equipment_type.requires_inspection(kind) %}data-exempt-{{ kind }}="yes" {% endfor %}
+              {% if request.form.get('equipment_type_id', item.equipment_type_id)|string == equipment_type.id|string %}selected{% endif %}>
+        {{ equipment_type.name }}
+      </option>
+    {% endfor %}
+  </select>
+</div>
 <div class="col-md-6"><label class="form-label" for="status">Status</label><select class="form-select" name="status" id="status">{% for key,label in states.items() %}<option value="{{ key }}" {% if request.form.get('status', item.status) == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
-{% for field,label in [('installed_on','Eingebaut am'),('active_from','Freigegeben ab'),('inventory_recorded_on','Bestand erfasst am'),('removed_on','Abgebaut am')] %}<div class="col-md-4"><label class="form-label" for="{{ field }}">{{ label }}</label><input class="form-control" type="date" name="{{ field }}" id="{{ field }}" value="{{ request.form.get(field, item|attr(field) or '') }}"></div>{% endfor %}
+{% for field,label in [('installed_on','Eingebaut am'),('active_from','Freigegeben ab'),('inventory_recorded_on','Bestand erfasst am'),('removed_on','Abgebaut am')] %}<div class="col-md-4"><label class="form-label" for="{{ field }}">{{ label }} <span class="text-muted small" hidden>Am Gerätetyp deaktiviert</span></label><input class="form-control" type="date" name="{{ field }}" id="{{ field }}" value="{{ request.form.get(field, item|attr(field) or '') }}"></div>{% endfor %}
 <fieldset class="col-12">
   <legend class="form-label fs-6">Erforderliche Prüfungen</legend>
   {% for kind, label in kinds.items() %}
     {% set field = 'requires_' ~ kind ~ '_inspection' %}
-    <div class="form-check form-check-inline">
+    <div class="form-check form-check-inline" data-inspection-kind="{{ kind }}">
       <input class="form-check-input" type="checkbox" name="{{ field }}" id="{{ field }}" value="yes"
-             {% if request.form.get(field, 'yes' if item.requires_inspection(kind) else 'no') == 'yes' %}checked{% endif %}>
+             {% if request.form.get(field, 'yes' if item|attr(field) is not sameas false else 'no') == 'yes' %}checked{% endif %}>
       <input type="hidden" name="{{ field }}" value="no">
-      <label class="form-check-label" for="{{ field }}">{{ label }}</label>
+      <label class="form-check-label" for="{{ field }}">{{ label }} <span class="text-muted small" hidden>Am Gerätetyp deaktiviert</span></label>
     </div>
   {% endfor %}
   <div class="form-text">
     Entfernen Sie den Haken für jede Prüfart, bei der dieses Gerät entfallen soll.
+    Am Gerätetyp deaktivierte Prüfarten entfallen auf allen Spielplätzen.
     Begonnene und mobil vorbereitete Prüfungen behalten ihren bisherigen Umfang.
   </div>
 </fieldset>
 <div class="col-12"><label class="form-label" for="reason">Grund / Beschreibung der Bestandsänderung</label><textarea class="form-control" id="reason" name="change_reason" required>{{ request.form.get('change_reason','') }}</textarea></div>
 </div><p class="text-muted mt-3">Für prüfpflichtige Geräte gilt Folgendes. Bestandsgeräte mit offenem Abnahmenachweis werden ab der Bestandserfassung geprüft. Die Bestandserfassung bestätigt keine Freigabe. Neue, geplante Geräte erscheinen erst ab ihrer Freigabe in Regelprüfungen. Gesperrte Geräte bleiben sichtbar. Abgebaute Geräte und bisherige Nachweise bleiben in der Historie erhalten.</p><div><button class="btn btn-primary">Speichern</button> <a class="btn btn-outline-secondary" href="{{ url_for('playgrounds.detail', playground_id=playground.id) }}">Zurück</a></div></form>
+{% endblock %}
+{% block scripts %}
+<script src="{{ url_for('static', filename='js/playground_equipment.js') }}"></script>
 {% endblock %}

@@ -5,7 +5,7 @@ import test_playgrounds as fixtures
 
 from app.extensions import db
 from app.models import (
-    AuditLog, PlaygroundEquipmentProfile, PlaygroundInspectionBlock, SafetyInspectionGroup,
+    AuditLog, Playground, PlaygroundEquipmentProfile, PlaygroundEquipmentType, PlaygroundInspectionBlock, SafetyInspectionGroup,
     SafetyInspectionJob, utc_now,
 )
 from app.playground_requirements import refresh_requirements
@@ -39,6 +39,75 @@ class PlaygroundRequirementsTests(unittest.TestCase):
             },
         )
         self.assertEqual(response.status_code, 302, response.data)
+
+    def set_type_visual(self, required):
+        response = self.web().post(
+            f"{self.path}/types/{self.equipment_type.id}",
+            data={
+                "name": self.equipment_type.name, "active": "on",
+                "profiles_visual": [self.device.id],
+                "requires_visual_inspection": "yes" if required else "no",
+            },
+        )
+        self.assertEqual(response.status_code, 302)
+
+    def test_type_switch_updates_all_sites_and_preserves_individual_exceptions(self):
+        first = self.equipment("A")
+        second = self.equipment("B")
+        skipped = self.equipment("C", requires_visual_inspection=False)
+        unrelated = self.equipment("D")
+        unrelated.equipment_type = PlaygroundEquipmentType(name="Anderer Typ")
+        db.session.add(PlaygroundEquipmentProfile(
+            equipment_type=unrelated.equipment_type, inspection_kind="visual", template=self.device,
+        ))
+        other = Playground(
+            name="Zweiter Platz", economic_unit_erp_id=self.unit.erp_id, created_by_user_id=self.manager.id,
+        )
+        group = SafetyInspectionGroup(
+            name="Zweite Sichtprüfung", playground=other, inspection_kind="visual", object_level="playground",
+            template=self.base, fallback_user=self.manager, created_by=self.manager,
+            first_period_start=self.today, schedule=self.group.schedule,
+        )
+        db.session.add(group)
+        third = self.equipment("E")
+        third.playground = other
+        db.session.commit()
+        job = self.generate()
+        other_job = SafetyInspectionJob.query.filter_by(group_id=group.id).one()
+        db.session.commit()
+        self.set_type_visual(False)
+        self.assertEqual([row.equipment_id for row in job.results], [None, unrelated.id])
+        self.assertEqual([row.equipment_id for row in other_job.results], [None])
+        self.assertEqual(job.scope_version, 2)
+        self.assertTrue(first.requires_visual_inspection)
+        self.assertFalse(first.requires_inspection("visual"))
+        self.assertTrue(first.requires_inspection("annual"))
+        new_device = self.equipment("F")
+        record_playground_change(self.playground, self.manager, "Neues Gerät", new_device)
+        db.session.commit()
+        self.assertEqual([row.equipment_id for row in job.results], [None, unrelated.id])
+        self.set_type_visual(True)
+        self.assertFalse(skipped.requires_visual_inspection)
+        self.assertCountEqual(
+            [row.equipment_id for row in job.results], [None, first.id, second.id, unrelated.id, new_device.id],
+        )
+        self.assertEqual([row.equipment_id for row in other_job.results], [None, third.id])
+        self.assertEqual(SafetyInspectionJob.query.count(), 2)
+
+    def test_type_switch_protects_prepared_jobs_and_does_not_create_empty_supplements(self):
+        self.equipment("A")
+        job = self.generate()
+        job.scope_locked_at = utc_now()
+        db.session.commit()
+        ids = [row.id for row in job.results]
+        self.set_type_visual(False)
+        self.assertEqual([row.id for row in job.results], ids)
+        self.assertTrue(job.playground_requirements_notice)
+        self.assertFalse(job.supplements)
+        self.set_type_visual(True)
+        self.assertIsNone(job.playground_requirements_notice)
+        self.assertEqual(job.scope_version, 1)
+        self.assertFalse(job.supplements)
 
     def test_web_exemption_only_removes_one_device_and_can_be_reversed(self):
         first, second = self.equipment("A"), self.equipment("B")
