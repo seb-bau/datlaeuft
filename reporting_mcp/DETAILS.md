@@ -107,6 +107,42 @@ curl -sS --noproxy '*' -o /dev/null -w 'HTTP %{http_code}\n' -X POST http://127.
 
 Der Dienst führt höchstens eine Auswertung gleichzeitig aus. Eine Auswertung kann mehrere SQL-Anweisungen ausführen. Die Begrenzung auf fünf Sekunden gilt je Anweisung. Die Seiten enthalten höchstens 50 Zeilen, bis zu 15 Felder und rund 20 kB Zeilendaten. Eine Folgeseite beginnt beim zurückgegebenen Offset. Lange Texte lassen sich gezielt mit einer einzelnen ID, `limit=1` und `text_offset` in Schritten zu 1.000 Zeichen weiterlesen. Zwischen Seiten können sich Daten ändern. Summen und Anzahlen direkt über die Datenbank bilden. Der erweiterte Modus speichert keine Ergebnisse zwischen Anfragen.
 
+## Bestehende Gerätesichten aktualisieren
+
+Nach den Migrationen `df7c91e24a63` und `ab41d63e092c` enthält jede Gerätetabelle drei Spalten für Prüfarten. Der Lesedienst erwartet diese Felder auch in `web_equipment` und `web_equipment_types`. Die Katalogübersicht kann einen Bereich bereits anzeigen, während seine Feldabfrage und Verknüpfungen mit ihm noch scheitern.
+
+Bei einer bestehenden Standardinstallation mit älteren Sichten zuerst die [Anwendungsmigrationen](../Readme.md#aktualisierungen-und-datenbankmigrationen) prüfen. Die folgende Aktualisierung einmal vor dem Wechsel auf den neuen Katalog ausführen. Wenn der Katalog bereits läuft, lässt sich die Aktualisierung im Betrieb nachholen. Eine Erstinstallation mit aktuellem `provision install` enthält die neuen Sichten bereits.
+
+Im geprüften Checkout der Webanwendung das SQL mit der Python-Umgebung des Lesedienstes erzeugen und prüfen. Den Pfad zur Umgebung bei Bedarf anpassen.
+
+```bash
+cd /var/projects/wattnu
+sql=$(/var/projects/machma-mcp/venv/bin/python -B -m reporting_mcp.provision update-equipment)
+printf '%s\n' "$sql"
+```
+
+Der Befehl erzeugt ausschließlich SQL. Die Prüfung am Anfang des SQL erwartet sechs Quellspalten, die beiden Gerätesichten und `web_access` mit dem ursprünglichen Definer sowie dessen gesperrtes Konto. Das Konto `machma_web_view` erhält SELECT für die jeweils drei Prüfspalten. Die zwei ALTER VIEW übernehmen die Rollenfilter aus dem Katalog. Das Lesekonto `datlaeuft_mcp` behält seine bisherigen Rechte.
+
+Das geprüfte SQL in derselben Shell mit einem MariaDB-Administrationskonto anwenden. MariaDB führt die Änderungen einzeln aus. Bei Fehlern die Ursache beheben und den Block erneut ausführen. Für dieses Update weder `remove` noch `install` aufrufen.
+
+```bash
+(
+    set -euo pipefail
+    test -n "$sql"
+    printf '%s\n' "$sql" | sudo mariadb --protocol=socket
+    sudo -u datlaeuft_mcp mariadb --protocol=socket datlaeuft_mcp <<'SQL'
+SELECT requires_visual_inspection, requires_operational_inspection, requires_annual_inspection
+FROM web_equipment_types LIMIT 0;
+SELECT requires_visual_inspection, requires_operational_inspection, requires_annual_inspection,
+       effective_visual_inspection, effective_operational_inspection, effective_annual_inspection
+FROM web_equipment LIMIT 0;
+SQL
+    echo "Beide Gerätesichten sind lesbar."
+)
+```
+
+Zum Abschluss `data_catalog` für `equipment` und `equipment_types` sowie eine Zählabfrage für `playgrounds` mit `equipment` als verknüpftem Bereich prüfen.
+
 ## Zurück zu den drei Berichten
 
 Den Lesedienst stoppen. Bei vollständig installierter Erweiterung die zusätzlichen Rechte und Sichten mit genau der installierten Version entfernen. Die ursprünglichen drei Sichten und Konten bleiben erhalten.

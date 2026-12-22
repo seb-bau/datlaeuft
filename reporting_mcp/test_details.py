@@ -8,7 +8,7 @@ from pydantic import ValidationError
 
 from .catalog import DATASETS, LINKS
 from .details import execute, page
-from .provision import provision, source_columns
+from .provision import OWNER, definition, provision, source_columns, update_equipment
 from .query import Coverage, Page, Query, QueryError, compile_query
 
 TYPES = {
@@ -41,6 +41,27 @@ class DetailTests(unittest.TestCase):
         sql = provision(str(uuid4()), str(uuid4()), None)
         self.assertNotIn("wattnu_test", sql)
         self.assertNotIn("GRANT ALL", sql)
+
+    def test_equipment_update_only_alters_existing_equipment_views(self):
+        sql = update_equipment()
+        self.assertIn("SIGNAL SQLSTATE", sql[:sql.index("GRANT")])
+        self.assertNotIn("datlaeuft_mcp'@", sql)
+        self.assertNotIn("CREATE ", sql)
+        self.assertNotIn("DROP ", sql)
+        self.assertEqual(sql.count("GRANT "), 2)
+        self.assertEqual(sql.count("ALTER "), 2)
+        for name in ("equipment", "equipment_types"):
+            item = DATASETS[name]
+            self.assertIn(
+                f"ALTER DEFINER = {OWNER} SQL SECURITY DEFINER VIEW datlaeuft_mcp.web_{name} AS\n"
+                f"{definition(item)};",
+                sql,
+            )
+            self.assertIn(
+                "GRANT SELECT (`requires_visual_inspection`, `requires_operational_inspection`, "
+                f"`requires_annual_inspection`) ON wattnu.`{item.table}` TO {OWNER};",
+                sql,
+            )
 
     def test_invalid_queries(self):
         for args in [

@@ -2,6 +2,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import date
 from pathlib import Path
 from uuid import uuid4
@@ -10,7 +11,7 @@ import pymysql
 
 from .catalog import DATASETS
 from .details import COVERAGE_SQL, COVERAGE_TOTALS, MATCHES
-from .provision import provision, remove, source_columns
+from .provision import OWNER, definition, provision, remove, source_columns, update_equipment
 from .query import Query, compile_query
 
 FIXTURE = """
@@ -113,6 +114,37 @@ class DetailDatabaseTests(unittest.TestCase):
             check("SELECT COUNT(*) FROM mysql.columns_priv WHERE User='datlaeuft_mcp'", "0")
             check("SELECT COUNT(*) FROM mysql.db WHERE User='datlaeuft_mcp'", "0")
             check("SELECT COUNT(*) FROM web_access", "1")
+            flags = "requires_visual_inspection, requires_operational_inspection, requires_annual_inspection"
+            for name in ("equipment", "equipment_types"):
+                item = DATASETS[name]
+                old = replace(
+                    item, columns=item.columns.split(" requires_visual_inspection")[0], derived={}, joins=""
+                )
+                statements.extend([
+                    f"ALTER DEFINER = {OWNER} SQL SECURITY DEFINER VIEW web_{name} AS {definition(old)};",
+                    f"REVOKE SELECT ({flags}) ON wattnu.`{item.table}` FROM {OWNER};",
+                ])
+            statements.extend([
+                "INSERT INTO wattnu.playground (id) VALUES (10), (11);",
+                f"INSERT INTO wattnu.playground_equipment_type (id, {flags}) VALUES (1,1,1,0);",
+                f"INSERT INTO wattnu.playground_equipment (id,playground_id,equipment_type_id,{flags}) "
+                "VALUES (1,10,1,1,0,1);",
+                update_equipment(),
+                update_equipment(),
+            ])
+            check("SELECT COUNT(*) FROM mysql.columns_priv WHERE User='datlaeuft_mcp'", "0")
+            for name in ("equipment", "equipment_types"):
+                columns = ", ".join(f"`{key}`" for key in DATASETS[name].fields)
+                statements.append(f"SELECT {columns} FROM web_{name} LIMIT 0;")
+            check(
+                "SELECT effective_visual_inspection, effective_operational_inspection, "
+                "effective_annual_inspection FROM web_equipment",
+                "1\t0\t0",
+            )
+            request = Query(dataset="playgrounds", operation="count", related={"dataset": "equipment"})
+            sql, values = compile_query(request, {"id": "Ganzzahl"}, {"playground_id": "Ganzzahl"})
+            check(sql, "1", values)
+            check("SELECT COUNT(*) FROM web_equipment_types", "1")
             types = {
                 "id": "Ganzzahl",
                 "craftsman": "Text",
@@ -161,6 +193,11 @@ class DetailDatabaseTests(unittest.TestCase):
             check("SELECT COUNT(*) FROM web_commissions", "0")
             check("SELECT COUNT(*) FROM web_invoices", "2")
             check("SELECT COUNT(*) FROM web_plans", "0")
+            check("SELECT COUNT(*) FROM web_equipment", "0")
+            statements.append("UPDATE wattnu.user_account SET can_review_safety_inspections=1 WHERE id=1;")
+            check("SELECT COUNT(*) FROM web_equipment", "1")
+            check("SELECT COUNT(*) FROM web_equipment_types", "0")
+            statements.append("UPDATE wattnu.user_account SET can_review_safety_inspections=0 WHERE id=1;")
             statements.append(
                 "UPDATE wattnu.user_account SET is_foreman=1,internal_commission_approver_user_id=2 WHERE id=1;"
             )

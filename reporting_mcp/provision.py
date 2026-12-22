@@ -166,6 +166,41 @@ EXECUTE IMMEDIATE IF(@matched,
     return ";\n".join(statements) + ";\n"
 
 
+def update_equipment():
+    names = ("equipment_types", "equipment")
+    flags = ("requires_visual_inspection", "requires_operational_inspection", "requires_annual_inspection")
+    required = ", ".join(f"'{key}'" for key in flags)
+    columns = ", ".join(f"`{key}`" for key in flags)
+    check = f"""
+SET SESSION lock_wait_timeout = 5;
+SET @ready = (
+    (SELECT COUNT(*) FROM information_schema.COLUMNS
+     WHERE TABLE_SCHEMA = 'wattnu'
+       AND TABLE_NAME IN ('playground_equipment','playground_equipment_type')
+       AND COLUMN_NAME IN ({required})) = 6
+    AND (SELECT COUNT(*) FROM information_schema.VIEWS
+         WHERE TABLE_SCHEMA = 'datlaeuft_mcp'
+           AND TABLE_NAME IN ('web_equipment','web_equipment_types','web_access')
+           AND DEFINER = 'machma_web_view@localhost' AND SECURITY_TYPE = 'DEFINER') = 3
+    AND EXISTS (SELECT 1 FROM mysql.global_priv
+                WHERE User = 'machma_web_view' AND Host = 'localhost'
+                  AND JSON_VALUE(Priv, '$.account_locked') = 1)
+);
+EXECUTE IMMEDIATE IF(@ready, 'DO 0',
+    'SIGNAL SQLSTATE ''45000'' SET MESSAGE_TEXT = ''Pruefarten, MachMa-Sichten oder gesperrtes Definer-Konto fehlen''')
+"""
+    statements = [check.strip()]
+    for name in names:
+        table = DATASETS[name].table
+        statements.append(f"GRANT SELECT ({columns}) ON wattnu.`{table}` TO {OWNER}")
+    for name in names:
+        statements.append(
+            f"ALTER DEFINER = {OWNER} SQL SECURITY DEFINER VIEW datlaeuft_mcp.web_{name} AS\n"
+            f"{definition(DATASETS[name])}"
+        )
+    return ";\n".join(statements) + ";\n"
+
+
 def remove():
     names = [f"web_{name}" for name in DATASETS] + list(reversed(helpers(str(UUID(int=0)), "", "")))
     statements = []
@@ -181,12 +216,14 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(
         description="SQL für die optionalen MachMa!-Leseansichten ausgeben."
     )
-    parser.add_argument("action", choices=["install", "remove"])
+    parser.add_argument("action", choices=["install", "update-equipment", "remove"])
     action = parser.parse_args().action
     if action == "install":
         identity = Identity.from_environment()
         if not identity.details:
             parser.error("Die Installation erfordert MCP_ENABLE_DETAILS=1.")
         print(provision(identity.user_id, identity.tenant_id, identity.group_id))
+    elif action == "update-equipment":
+        print(update_equipment())
     else:
         print(remove())
