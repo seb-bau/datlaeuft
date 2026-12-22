@@ -8,16 +8,9 @@ from .models import (
     SafetyInspectionJob,
     SafetyInspectionPhoto,
     SafetyInspectionResult,
-    User,
 )
 from .playground_service import INSPECTION_KINDS
-
-
-def available_playground_inspectors():
-    return User.query.filter(
-        User.is_active_flag.is_(True),
-        User.craftsman_erp_id.isnot(None),
-    ).order_by(User.display_name, User.id).all()
+from .safety_inspection_service import require_safety_inspector
 
 
 def unstarted_playground_job(job, results, photographed_result_ids):
@@ -50,9 +43,7 @@ def assign_playground_inspector(
 ):
     if inspection_kind != "all" and inspection_kind not in INSPECTION_KINDS:
         raise ValueError("Bitte eine gültige Prüfart auswählen.")
-    inspector = db.session.get(User, inspector_id, populate_existing=True)
-    if inspector is None or not inspector.is_active or inspector.craftsman_erp_id is None:
-        raise ValueError("Bitte einen verfügbaren Handwerker als Prüfer auswählen.")
+    inspector = require_safety_inspector(inspector_id)
     query = Playground.query
     if playground_ids is not None:
         if not playground_ids:

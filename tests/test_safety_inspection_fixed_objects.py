@@ -197,6 +197,22 @@ class FixedInspectionObjectTests(unittest.TestCase):
             self.form["target_version"] = target_version(group)
             return group.object_level, {t.object_erp_id for t in group.targets}
 
+    def test_fixed_inspector_without_craftsman_id_receives_new_jobs(self):
+        page = html.fromstring(self.manager.get(self.path).data)
+        self.assertIn(str(self.foreman_id), page.xpath('//select[@name="fallback_user_id"]/option/@value'))
+        response = self.save("economic_unit", [8], fallback_user_id=self.foreman_id)
+        self.assertEqual(response.status_code, 302)
+        with self.app.app_context():
+            group = SafetyInspectionGroup.query.one()
+            self.assertEqual(group.fallback_user_id, self.foreman_id)
+            stats = generate_safety_inspection_jobs(group_id=group.id)
+            self.assertEqual(stats["errors"], 0, group.last_generation_error)
+            jobs = SafetyInspectionJob.query.filter_by(economic_unit_erp_id=8).all()
+            self.assertTrue(jobs)
+            for job in jobs:
+                self.assertEqual(job.assigned_user_id, self.foreman_id)
+                self.assertEqual(job.assignment_source, "direct")
+
     def test_save_locks_the_level_until_empty_and_detects_concurrent_changes(self):
         self.assertEqual(self.save("economic_unit", [7, 7]).status_code, 302)
         self.assertIn("zwischenzeitlich", self.save("economic_unit", [8]).get_data(as_text=True))

@@ -8,6 +8,7 @@ from app.playground_bulk import bulk_preview
 from app.playground_rebuild import rebuild_preview
 from app.playground_service import INSPECTION_KINDS, inspection_labels
 from app.safety_inspection_group_objects import target_version
+from app.safety_inspection_service import available_safety_inspectors, require_safety_inspector
 from app.safety_inspection_template_transfer import template_item_rows
 
 from .actions import ACTIONS
@@ -312,10 +313,11 @@ def state(command, lock=False):
     }:
         for field in ("inspector_id", "user_id", "fallback_user_id"):
             if values.get(field) not in (None, ""):
-                user = db.session.get(models.User, values[field])
-                if not user or not user.is_active or user.craftsman_erp_id is None:
-                    raise Rejected("Der Handwerker ist nicht verfügbar.")
-                info["Handwerker"] = user.display_name
+                try:
+                    user = require_safety_inspector(values[field])
+                except ValueError as exc:
+                    raise Rejected(str(exc)) from exc
+                info["Prüfer"] = user.display_name
     stamp = digest([snapshot, defaults, info])
     return info, defaults, stamp, item, snapshot
 
@@ -325,12 +327,11 @@ def choices():
         statement = db.select(getattr(model, identifier), getattr(model, field)).where(*where)
         return [{"id": key, "Name": label} for key, label in db.session.execute(statement.order_by(field))]
 
-    user = models.User
     block = models.PlaygroundInspectionBlock
     return {
-        "Handwerker": options(
-            user, "display_name", user.is_active_flag.is_(True), user.craftsman_erp_id.isnot(None)
-        ),
+        "Handwerker": [
+            {"id": user.id, "Name": user.display_name} for user in available_safety_inspectors()
+        ],
         "Abteilungen": options(models.WowiDepartment, "name", models.WowiDepartment.active.is_(True)),
         "Gewerke": options(
             models.CraftActivity,

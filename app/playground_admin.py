@@ -26,7 +26,6 @@ from .models import (
     SafetyInspectionJob,
     SafetyInspectionSchedule,
     SafetyInspectionTemplate,
-    User,
     WowiBuilding,
     WowiDepartment,
     WowiEconomicUnit,
@@ -46,7 +45,8 @@ from .playground_service import (
 from .playground_bulk import bulk_preview, bulk_signer, read_bulk_form, save_bulk_plans
 from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
 from .playground_requirements import refresh_requirements
-from .playground_assignment import assign_playground_inspector, available_playground_inspectors
+from .playground_assignment import assign_playground_inspector
+from .safety_inspection_service import available_safety_inspectors, require_safety_inspector
 from .playground_geocoding import (
     GeocodingUnavailable, fill_playground_coordinates, geocoding_is_available, geocoding_interval_ms,
     update_open_playground_coordinates, playground_coordinate_token, check_playground_coordinate_token,
@@ -217,7 +217,7 @@ def assign():
     ).order_by(Playground.name, Playground.id).all()
     return render_template(
         "admin/playground_assignment.html", playgrounds=playgrounds,
-        users=available_playground_inspectors(), kinds=inspection_labels(),
+        users=available_safety_inspectors(), kinds=inspection_labels(),
         selected_ids=set(request.form.getlist("playground_ids")), error=error,
     ), status
 
@@ -718,7 +718,7 @@ def plan_choices(*, bulk=False):
         departments=WowiDepartment.query.filter_by(active=True)
         .order_by(WowiDepartment.name)
         .all(),
-        users=available_playground_inspectors(),
+        users=available_safety_inspectors(),
         commission_types=commissions.order_by(WowiCommissionType.id).all(),
         crafts=CraftActivity.query.filter_by(active=True)
         .order_by(CraftActivity.name)
@@ -818,10 +818,9 @@ def plan_edit(playground_id, plan_id=None):
                     if integer_field("department_id")
                     else None
                 )
+                fallback_user_id = integer_field("fallback_user_id")
                 item.fallback_user = (
-                    db.session.get(User, integer_field("fallback_user_id"))
-                    if integer_field("fallback_user_id")
-                    else None
+                    require_safety_inspector(fallback_user_id) if fallback_user_id is not None else None
                 )
                 item.first_period_start = date_field("first_period_start", True)
                 item.ends_on = date_field("ends_on")

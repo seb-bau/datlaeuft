@@ -1454,6 +1454,7 @@ def resolve_department_assignment(
     *,
     require_user: bool = True,
     require_responsible_official: bool = True,
+    require_craftsman_id: bool = True,
 ) -> DepartmentAssignment:
     if not department.active:
         raise ValueError(
@@ -1538,6 +1539,7 @@ def resolve_department_assignment(
     assigned_user: User | None = None
 
     if require_user:
+        user_type = "Handwerker" if require_craftsman_id else "Benutzer"
         manual_mapping = (
             UserJurisdictionPersonMapping.query
             .filter_by(
@@ -1555,33 +1557,27 @@ def resolve_department_assignment(
             if (
                 assigned_user is None
                 or not assigned_user.is_active
-                or assigned_user.craftsman_erp_id
-                is None
+                or (require_craftsman_id and assigned_user.craftsman_erp_id is None)
             ):
                 raise ValueError(
                     "Die manuell zugeordnete "
                     "Wowiport-Person verweist nicht "
-                    "auf einen aktiven Handwerker."
+                    f"auf einen aktiven {user_type}."
                 )
         else:
-            users = User.query.filter_by(
-                person_erp_id=(
-                    responsible_person_erp_id
-                ),
+            user_query = User.query.filter_by(
+                person_erp_id=responsible_person_erp_id,
                 is_active_flag=True,
-            ).all()
-            users = [
-                user
-                for user in users
-                if user.craftsman_erp_id
-                is not None
-            ]
+            )
+            if require_craftsman_id:
+                user_query = user_query.filter(User.craftsman_erp_id.isnot(None))
+            users = user_query.all()
 
             if len(users) != 1:
                 raise ValueError(
                     "Die zuständige Wowiport-Person "
                     "ist keinem eindeutigen aktiven "
-                    "Handwerker zugeordnet."
+                    f"{user_type} zugeordnet."
                 )
 
             assigned_user = users[0]

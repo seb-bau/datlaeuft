@@ -376,6 +376,12 @@ Beim Öffnen einer Kachel übernimmt die Zielliste deren Benutzerumfang. Gespeic
 
 Beim Einspielen die bestehende Aktualisierungsanleitung einschließlich `flask db upgrade` beachten. Die Migration `5d9a3b7c1e82` ergänzt das Feld für Dashboard-Einstellungen; bestehende Benutzer starten ohne persönliche Anpassungen.
 
+# Prüfer in der Verkehrssicherung
+
+Alle aktiven, nicht gesperrten Benutzer können Prüfaufträge erhalten, auch ohne ERP-Handwerker-ID. Das gilt für einzelne Aufträge, feste Prüfer und Vertretungen in Prüfgruppen sowie für Spielplätze. Wer eine Prüfung zugewiesen bekommt, kann sie in WattNu ohne zusätzliche Verwaltungsrechte bearbeiten und abschließen.
+
+Bei einer zuständigen Abteilung hat die manuelle Zuordnung der Wowiport-Person Vorrang. Andernfalls muss die Personen-ID genau einem aktiven, nicht gesperrten Benutzer entsprechen. Kann die Anwendung die Zuständigkeit nicht eindeutig ermitteln, nutzt sie den hinterlegten Ersatzprüfer. Für reguläre Handwerkeraufträge gelten die bisherigen Voraussetzungen.
+
 # Feste Prüfobjekte in Prüfgruppen
 
 Unter Verkehrssicherung → Prüfgruppen zeigt „Prüfobjekte“ die vollständige Objektliste der Gruppe. Über „Objekte hinzufügen“ lassen sich einzelne Objekte, alle passenden Nutzungseinheiten eines oder mehrerer Gebäude, die Objekte ausgewählter Wirtschaftseinheiten oder der gesamte aktuelle Bestand übernehmen. Nutzungsart und Belegung schränken die Auswahl einmalig ein. Auch beim Import von CSV- oder Excel-Dateien werden übergeordnete Objekte einmalig aufgelöst. Die Änderungen werden mit „Prüfgruppe speichern“ wirksam. Um die Prüfebene zu wechseln, zuerst alle Objekte entfernen.

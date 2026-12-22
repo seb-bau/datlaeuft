@@ -159,10 +159,7 @@ def validate_playground_plan(group):
             raise ValueError(
                 "Gewerk und Leistungsposition für Mängelaufträge passen nicht zusammen."
             )
-    if group.fallback_user is not None and (
-        not group.fallback_user.is_active
-        or group.fallback_user.craftsman_erp_id is None
-    ):
+    if group.fallback_user is not None and not group.fallback_user.is_active:
         raise ValueError("Der ausgewählte Prüfer ist nicht verfügbar.")
     return _resolve_safety_inspection_assignment(
         unit,
