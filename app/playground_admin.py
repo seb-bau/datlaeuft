@@ -409,6 +409,18 @@ def detail(playground_id):
     )
 
 
+def equipment_inventory_details(item):
+    return (
+        item.equipment_type_id,
+        item.installed_on,
+        item.active_from,
+        item.inventory_recorded_on,
+        item.removed_on,
+        item.location,
+        item.model,
+    )
+
+
 @playgrounds_bp.route("/<int:playground_id>/equipment/new", methods=["GET", "POST"])
 @playgrounds_bp.route(
     "/<int:playground_id>/equipment/<int:equipment_id>", methods=["GET", "POST"]
@@ -436,16 +448,7 @@ def equipment_edit(playground_id, equipment_id=None):
         try:
             if equipment_id:
                 check_revision(item)
-            previous = (
-                item.equipment_type_id,
-                item.status,
-                item.installed_on,
-                item.active_from,
-                item.inventory_recorded_on,
-                item.removed_on,
-                item.location,
-                item.model,
-            )
+            previous = equipment_inventory_details(item)
             status = request.form.get("status", "planned")
             activating = status == "active" and original_status != "active"
 
@@ -482,17 +485,14 @@ def equipment_edit(playground_id, equipment_id=None):
             )
             db.session.add(item)
             db.session.flush()
-            if not equipment_id or previous != (
-                item.equipment_type_id,
-                item.status,
-                item.installed_on,
-                item.active_from,
-                item.inventory_recorded_on,
-                item.removed_on,
-                item.location,
-                item.model,
-            ):
-                record_playground_change(playground, current_user, reason, item)
+            details_changed = previous != equipment_inventory_details(item)
+            if not equipment_id or original_status != item.status or details_changed:
+                record_playground_change(
+                    playground, current_user, reason, item,
+                    preserve_inventory_revision=(
+                        original_status == "existing" and activating and not details_changed
+                    ),
+                )
             elif changed_kinds:
                 record_playground_change(playground, current_user, reason, item, changed_kinds=changed_kinds)
             else:
