@@ -228,9 +228,13 @@ def store_commission_photo_bytes(
     original_temp_path.replace(
         original_path
     )
+    if "inspection_batch_cleanup" in g:
+        g.inspection_batch_cleanup.callback(original_path.unlink, missing_ok=True)
     thumbnail_temp_path.replace(
         thumbnail_path
     )
+    if "inspection_batch_cleanup" in g:
+        g.inspection_batch_cleanup.callback(thumbnail_path.unlink, missing_ok=True)
 
     safe_filename = (
         secure_filename(original_filename)

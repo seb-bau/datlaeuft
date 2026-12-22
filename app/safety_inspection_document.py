@@ -478,9 +478,14 @@ def create_safety_inspection_protocol(
                 )
             )
 
-        temporary_path.replace(
-            target_path
-        )
+        if "inspection_batch_cleanup" in g:
+            target_path.hardlink_to(temporary_path)
+            g.inspection_batch_cleanup.callback(target_path.unlink, missing_ok=True)
+            temporary_path.unlink()
+        else:
+            temporary_path.replace(
+                target_path
+            )
 
     except SafetyInspectionDocumentError:
         temporary_path.unlink(

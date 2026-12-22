@@ -30,13 +30,14 @@ class UnitTests(unittest.TestCase):
             "ENV_FILE": self.directory / "test.env",
             "WRITER_USER": "writer",
             "READER_GROUP": "reader",
+            "READER_SERVICE": "machma-mcp.service",
+            "TUNNEL_CLIENT": sys.executable,
             "PYTHON": sys.executable,
             "PROTOCOL_DIR": self.instance / "safety_inspection_protocols",
             "PHOTO_DIR": self.instance / "commission_photos",
         }
         self.units = []
-        for suffix in ("service", "socket"):
-            name = "machma-mcp-write." + suffix
+        for name in ("machma-mcp-write.service", "machma-mcp-write.socket", "machma-mcp-tunnel.service"):
             contents = (source / (name + ".in")).read_text()
             for key, value in replacements.items():
                 contents = contents.replace(f"@{key}@", str(value))
@@ -47,7 +48,7 @@ class UnitTests(unittest.TestCase):
 
     def test_instance_mounts(self):
         config = ConfigParser(interpolation=None)
-        config.read(self.units)
+        config.read(self.units[:2])
         service = config["Service"]
         self.assertEqual(service["ProtectSystem"], "strict")
         self.assertEqual(
@@ -78,6 +79,36 @@ class UnitTests(unittest.TestCase):
                 },
             )
 
+    def test_tunnel_autostart(self):
+        config = ConfigParser(interpolation=None, strict=False)
+        config.read(self.units[2])
+        self.assertEqual(config["Install"]["WantedBy"], "multi-user.target")
+        for key in ("Wants", "After"):
+            self.assertIn("network-online.target", config["Unit"][key].split())
+            self.assertIn("machma-mcp.service", config["Unit"][key].split())
+        service = config["Service"]
+        self.assertEqual(service["Restart"], "always")
+        self.assertEqual(service["DynamicUser"], "yes")
+        self.assertEqual(service["LoadCredential"], "runtime-key:/etc/machma-mcp-tunnel.key")
+        self.assertIn("oauth-protected-resource/mcp", service["ExecStartPre"])
+        self.assertEqual(
+            service["ExecStart"], sys.executable + " run --control-plane.api-key=file:${CREDENTIALS_DIRECTORY}/runtime-key"
+        )
+        self.assertNotIn("CONTROL_PLANE_API_KEY=", self.units[2].read_text())
+
+    @unittest.skipUnless(shutil.which("systemctl"), "systemctl fehlt")
+    def test_tunnel_can_be_enabled_offline(self):
+        root = self.directory / "system"
+        units = root / "etc/systemd/system"
+        units.mkdir(parents=True)
+        name = self.units[2].name
+        shutil.copy(self.units[2], units / name)
+        (units / "multi-user.target").write_text("[Unit]\nDescription=Test\n")
+        subprocess.run(["systemctl", "--root", root, "--quiet", "enable", name], check=True)
+        link = units / "multi-user.target.wants" / name
+        self.assertTrue(link.is_symlink())
+        self.assertEqual(link.readlink().name, name)
+
     @unittest.skipUnless(
         shutil.which("systemd-analyze") and Path("/run/systemd/system").is_dir(), "systemd fehlt"
     )
@@ -95,8 +126,9 @@ class FakeService:
     def run(self, method, payload):
         self.calls.append((method, payload))
         if method == "card":
+            previews = [{"Eingaben": item["fields"]} for item in payload.get("commands", [payload])]
             return {
-                "display": {"Vorschau": {"Eingaben": payload["fields"]}, "Testlauf": True},
+                "display": {"Vorschau": previews if len(previews) > 1 else previews[0], "Testlauf": True},
                 "control": {
                     "preview_id": "a" * 32,
                     "confirmation": "Nur in der Karte",
@@ -132,16 +164,20 @@ class GatewayTests(unittest.TestCase):
 
     def test_scopes_and_annotations(self):
         metadata = self.client.get("/.well-known/oauth-protected-resource/mcp").json()
-        self.assertEqual(metadata["scopes_supported"], [*self.identity.scopes, self.identity.write_scope])
+        self.assertEqual(
+            metadata["scopes_supported"], [*self.identity.scopes, self.identity.write_scope, "offline_access"]
+        )
         tools = {item["name"]: item for item in self.rpc("tools/list")["tools"]}
         self.assertEqual(len(tools), 12)
         for name, tool in tools.items():
             scopes = tool["securitySchemes"][0]["scopes"]
+            self.assertIn("offline_access", scopes)
+            self.assertEqual(tool["_meta"]["securitySchemes"], tool["securitySchemes"])
             if name.startswith("inspection_"):
                 self.assertIn(self.identity.write_scope, scopes)
             else:
                 self.assertTrue(tool["annotations"]["readOnlyHint"])
-                self.assertEqual(scopes, self.identity.scopes)
+                self.assertEqual(scopes, [*self.identity.scopes, "offline_access"])
         self.assertNotIn("inspection_apply", tools)
         decision = tools["inspection_decide"]
         self.assertTrue(decision["annotations"]["destructiveHint"])
@@ -210,3 +246,18 @@ class GatewayTests(unittest.TestCase):
             )
             self.assertFalse(result["isError"], result)
             self.assertEqual(self.service.calls[1], ("decide", approval))
+            commands = [command, {"action": "category_create", "fields": {"name": "Haus"}}]
+            for arguments in [{}, {"commands": []}, {"command": command, "commands": commands}]:
+                result = self.rpc("tools/call", {"name": "inspection_preview", "arguments": arguments})
+                self.assertTrue(result["isError"])
+            result = self.rpc(
+                "tools/call", {"name": "inspection_preview", "arguments": {"commands": commands}}
+            )
+            self.assertFalse(result["isError"], result)
+            control = result.pop("_meta")["machma/approval"]
+            self.assertNotIn(control["preview_id"], json.dumps(result))
+            self.assertNotIn(control["confirmation"], json.dumps(result))
+            self.assertEqual(len(result["structuredContent"]["Vorschau"]), 2)
+            self.assertEqual(len(self.service.calls), 3)
+            self.assertEqual(self.service.calls[-1][0], "card")
+            self.assertEqual(len(self.service.calls[-1][1]["commands"]), 2)

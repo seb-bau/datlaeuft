@@ -21,6 +21,13 @@ class Command(StrictModel):
     file_upload: Handle | None = None
 
 
+Commands = Annotated[list[Command], Field(min_length=1, max_length=100)]
+
+
+class Batch(StrictModel):
+    commands: Commands
+
+
 class Approval(StrictModel):
     preview_id: Handle
     confirmation: str = Field(min_length=8, max_length=500)

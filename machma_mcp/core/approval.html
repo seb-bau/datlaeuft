@@ -32,6 +32,10 @@ h1 { font-size: 20px; line-height: 1.24; margin: 16px 0 12px; letter-spacing: -.
 #status[data-kind="success"] { background: var(--wash); color: var(--accent) }
 #summary { max-height: 340px; overflow: auto; overscroll-behavior: contain; scrollbar-width: thin }
 h2 { margin: 17px 0 6px; font-size: 14px }
+.change { border-top: 1px solid var(--line); padding-top: 12px; font-size: 16px; color: var(--accent) }
+ol { margin: 8px 0 0; padding-left: 32px }
+li { padding: 6px 0; border-bottom: 1px solid var(--line); white-space: pre-wrap; unicode-bidi: isolate }
+li::marker { color: var(--dim); font-variant-numeric: tabular-nums }
 dl, dd { margin: 0 }
 .row { display: grid; grid-template-columns: minmax(0, 34%) 1fr; gap: 8px; border-top: 1px solid var(--line); padding: 8px 0 }
 dt { color: var(--dim) }
@@ -171,6 +175,32 @@ function section(name, entries, before) {
         element(values, 'span', format(value, key), before ? 'new' : '');
     }
 }
+function renderPreviews(previews) {
+    const multiple = previews.length > 1;
+    for (const preview of previews) {
+        if (typeof preview?.Aktion !== 'string' || !preview.Aktion) throw new Error();
+        for (const key of ['Ziel', 'Eingaben', 'Bisherige Werte']) {
+            const value = preview[key];
+            if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error();
+        }
+    }
+    if (multiple && previews.every(item => item.Aktion === 'Kategorie anlegen'
+        && Object.keys(item.Eingaben).length === 1 && typeof item.Eingaben.name === 'string'
+        && !item.Datei && !item.Objekte && !Object.keys(item.Vorgaben ?? {}).length
+        && !Object.keys(item.Ziel).length && !Object.keys(item['Bisherige Werte']).length)) {
+        title.textContent = previews.length + ' Kategorien anlegen';
+        const list = element(summary, 'ol');
+        for (const item of previews) element(list, 'li', item.Eingaben.name);
+        return;
+    }
+    title.textContent = multiple ? previews.length + ' Änderungen prüfen' : previews[0].Aktion;
+    previews.forEach((preview, index) => {
+        if (multiple) element(summary, 'h2', (index + 1) + '. ' + preview.Aktion, 'change');
+        section('Ziel', preview.Ziel);
+        section('Änderungen', preview.Eingaben, preview['Bisherige Werte']);
+        for (const field of ['Objekte', 'Datei', 'Vorgaben']) section(field, preview[field]);
+    });
+}
 function message(text, kind = '') {
     status.dataset.kind = kind;
     status.textContent = text;
@@ -243,16 +273,16 @@ async function receive(result) {
         if (result.isError || !/^[0-9a-f]{32}$/.test(data.preview_id) || typeof data.confirmation !== 'string'
             || typeof data.test_only !== 'boolean' || !Number.isSafeInteger(data.expires_at)) throw new Error();
         const display = await loadDisplay(result.structuredContent, data.expires_at * 1000);
-        const preview = display.Vorschau;
+        const previews = Array.isArray(display.Vorschau) ? display.Vorschau : [display.Vorschau];
         if (display.Testlauf !== data.test_only || display['Noch nicht ausgeführt'] !== true
-            || !preview.Aktion || !preview.Ziel || !preview.Eingaben || !preview['Bisherige Werte']) throw new Error();
-        title.textContent = preview.Aktion;
-        section('Ziel', preview.Ziel);
-        section('Änderungen', preview.Eingaben, preview['Bisherige Werte']);
-        for (const field of ['Objekte', 'Datei', 'Vorgaben']) section(field, preview[field]);
-        message(data.test_only ? 'Testlauf · Es wird nichts gespeichert.' : 'Noch nicht ausgeführt. Bitte prüfe alle Angaben.',
-            data.test_only ? 'warning' : '');
-        confirm.textContent = data.test_only ? 'Freigabe testen' : 'Änderung ausführen';
+            || !previews.length || previews.length !== (data.count ?? 1)) throw new Error();
+        renderPreviews(previews);
+        const multiple = previews.length > 1;
+        const prompt = multiple ? 'Deine Entscheidung gilt für alle Änderungen zusammen.'
+            : 'Noch nicht ausgeführt. Bitte prüfe alle Angaben.';
+        message(data.test_only ? 'Testlauf · Es wird nichts gespeichert.' : prompt, data.test_only ? 'warning' : '');
+        confirm.textContent = data.test_only ? 'Freigabe testen'
+            : multiple ? 'Alle ' + previews.length + ' ausführen' : 'Änderung ausführen';
         control = data;
         footer.hidden = false;
         confirm.disabled = cancel.disabled = false;
@@ -265,7 +295,7 @@ async function receive(result) {
 async function decide(event, decision) {
     if (!event.isTrusted || !control) return;
     if (Date.now() >= control.expires_at * 1000) return tick();
-    const {preview_id, confirmation, test_only} = control;
+    const {preview_id, confirmation, test_only, count = 1} = control;
     closeCard('Entscheidung wird übermittelt …');
     try {
         const result = await call('inspection_decide', {approval: {preview_id, confirmation, test_only, decision}});
@@ -276,7 +306,9 @@ async function decide(event, decision) {
         } else if (!test_only && decision === 'confirm' && typeof result.Status === 'string') {
             const success = result.Status === 'Bestätigt' && result.Speicherung === true;
             const notes = Array.isArray(result.Meldungen) ? result.Meldungen : [];
-            message([success ? 'Änderung gespeichert.' : result.Status, ...notes].join('\n'), success ? 'success' : 'warning');
+            if (success && count > 1 && result.Anzahl !== count) throw new Error();
+            const saved = count > 1 ? 'Alle ' + count + ' Änderungen gespeichert.' : 'Änderung gespeichert.';
+            message([success ? saved : result.Status, ...notes].join('\n'), success ? 'success' : 'warning');
         } else throw new Error();
     } catch {
         message('Keine eindeutige Rückmeldung. Bitte in MachMa! prüfen. Nicht erneut ausführen.', 'warning');
@@ -306,7 +338,7 @@ function chatgptResult() {
 window.addEventListener('openai:set_globals', chatgptResult);
 if (window.parent !== window) {
     request('ui/initialize', {
-        appInfo: {name: 'MachMa!', version: '1.0.0'}, appCapabilities: {}, protocolVersion: '2026-01-26'
+        appInfo: {name: 'MachMa!', version: '2.0.0'}, appCapabilities: {}, protocolVersion: '2026-01-26'
     }, 6000).then(() => {
         connected = true;
         post({method: 'ui/notifications/initialized', params: {}});
