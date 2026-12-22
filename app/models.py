@@ -5435,7 +5435,13 @@ class PlaygroundEquipmentType(db.Model):
     name: Mapped[str] = mapped_column(db.String(255), unique=True, nullable=False)
     description: Mapped[str | None] = mapped_column(db.Text)
     active: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    requires_visual_inspection: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    requires_operational_inspection: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    requires_annual_inspection: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
     profiles: Mapped[list["PlaygroundEquipmentProfile"]] = relationship(back_populates="equipment_type")
+
+    def requires_inspection(self, kind):
+        return getattr(self, f"requires_{kind}_inspection") is not False
 
 
 class PlaygroundEquipmentProfile(db.Model):
@@ -5515,7 +5521,10 @@ class PlaygroundEquipment(db.Model):
     equipment_type: Mapped["PlaygroundEquipmentType"] = relationship()
 
     def requires_inspection(self, kind):
-        return getattr(self, f"requires_{kind}_inspection") is not False
+        return (
+            getattr(self, f"requires_{kind}_inspection") is not False
+            and self.equipment_type.requires_inspection(kind)
+        )
 
 
 class SafetyInspectionCategory(db.Model):

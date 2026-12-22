@@ -293,12 +293,18 @@ JOIN wattnu.safety_inspection_template p ON p.id = v.template_id""",
         "id playground_id equipment_type_id identifier name manufacturer model location status "
         "installed_on active_from inventory_recorded_on removed_on "
         "requires_visual_inspection requires_operational_inspection requires_annual_inspection",
+        {
+            f"effective_{kind}_inspection": f"r.requires_{kind}_inspection AND et.requires_{kind}_inspection"
+            for kind in ("visual", "operational", "annual")
+        },
+        "JOIN wattnu.playground_equipment_type et ON et.id = r.equipment_type_id",
+        guidance="Die Felder effective_* berücksichtigen die Vorgaben von Gerät und Gerätetyp.",
     ),
     "equipment_types": Dataset(
         "Spielgerätetypen",
         "manage",
         "playground_equipment_type",
-        "id name description active",
+        "id name description active requires_visual_inspection requires_operational_inspection requires_annual_inspection",
     ),
     "items": Dataset(
         "Lagerartikel",

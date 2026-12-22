@@ -5,7 +5,7 @@ Die Verwaltung befindet sich unter Verkehrssicherung → Spielplätze. Sie verwe
 ## Einrichtung
 
 1. Vollständige Detailpläne bleiben für die bisherigen Prüfgruppen verfügbar. Neue wiederverwendbare Prüfinhalte werden in der Detailplanverwaltung als Prüfbaustein angelegt und veröffentlicht.
-2. Gerätetypen erhalten je Prüfart einen oder mehrere veröffentlichte Bausteine. Mehrere Bausteine ermöglichen beispielsweise die Zusammensetzung eines Kombigeräts.
+2. Gerätetypen erhalten je aktivierter Prüfart einen oder mehrere veröffentlichte Bausteine. Mehrere Bausteine ermöglichen beispielsweise die Zusammensetzung eines Kombigeräts.
 3. Ein Spielplatz wird einer aktiven Wirtschaftseinheit und optional einem zugehörigen Gebäude zugeordnet. Mehrere Spielplätze am selben Gebäude sind möglich.
 4. Jedes reale Gerät erhält eine eigene Kennung. Gleiche Gerätetypen können beliebig oft vorkommen. Herstellerunterlagen und Standortfotos können über Dokumentverweise zugeordnet werden.
 5. Für die kurze regelmäßige Prüfung und die jährliche Hauptinspektion werden eigene Prüfpläne mit Platzbaustein, Zeitplan und Zuständigkeit eingerichtet. Ein kurzer Prüfplan kann die Sicht- und Funktionskontrolle über seine Bausteine zusammenfassen. Sichtkontrolle und operative Inspektion können bei Bedarf auch getrennt geplant werden. Prüfbausteine, Gerätetypen und Zeitpläne werden vollständig in der Verwaltung gepflegt. Es werden keine unternehmensbezogenen Bestände, Prüfkataloge oder Standardintervalle mitgeliefert.
@@ -65,6 +65,14 @@ Die Migration legt keine Gerätetypen, Vorlagen, Prüfpunkte oder Zuordnungen an
 | `PlaygroundInspectionLabel` | Optional einen eigenen Anzeigenamen als `label` je `inspection_kind` setzen |
 
 Die verwendeten Vorlagen müssen aktive, veröffentlichte Prüfbausteine mit `usage="component"` sein. Bei manuellen Änderungen an einer bestehenden Zuordnung die `revision` erhöhen, damit ein bereits geöffnetes Formular die Änderung erkennt.
+
+## Prüfarten für einen ganzen Gerätetyp festlegen
+
+Unter **Verkehrssicherung → Spielplätze → Gerätetypen und Prüfbausteine** den Typ auswählen. Unter **Erforderliche Prüfungen für diesen Gerätetyp** die gewünschten Prüfarten auswählen und speichern. Ohne Haken entfällt der gesamte Typ bei allen drei Prüfarten. Der Gerätetyp kann dabei aktiv bleiben.
+
+Die Einstellung gilt sofort für bestehende und neue Geräte auf allen Spielplätzen. Eine Prüfung ist nur erforderlich, wenn die Prüfart am Typ und am Gerät aktiviert ist. Die Bausteine und die individuellen Einstellungen bleiben gespeichert. Wer die Prüfart am Typ wieder aktiviert, übernimmt damit auch die bisherigen Ausnahmen einzelner Geräte. Der Platzbaustein bleibt erhalten.
+
+Die Migration `ab41d63e092c` aktiviert zunächst alle Prüfarten am Typ. Die bisherigen Geräteeinstellungen bleiben damit wirksam. In MachMa! unterstützen `type_create` und `type_edit` dieselben drei Schalter wie einzelne Geräte. In der Geräteabfrage zeigen `effective_visual_inspection`, `effective_operational_inspection` und `effective_annual_inspection` die kombinierte Vorgabe an.
 
 ## Gerätebestand und Freigabe
 

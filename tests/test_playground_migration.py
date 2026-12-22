@@ -50,6 +50,26 @@ class PlaygroundMigrationTests(unittest.TestCase):
                     "SELECT inspection_exempt FROM playground_equipment ORDER BY id"
                 ).scalars().all(), [False, True, False])
 
+    def test_type_settings_start_enabled_for_existing_and_new_types(self):
+        path = Path(__file__).parents[1] / "migrations/versions/ab41d63e092c_equipment_type_inspections.py"
+        spec = spec_from_file_location("type_inspections", path)
+        migration = module_from_spec(spec)
+        spec.loader.exec_module(migration)
+        with sa.create_engine("sqlite://").begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE playground_equipment_type (id INTEGER PRIMARY KEY)")
+            connection.exec_driver_sql("INSERT INTO playground_equipment_type (id) VALUES (1)")
+            with Operations.context(MigrationContext.configure(connection)):
+                migration.upgrade()
+                connection.exec_driver_sql("INSERT INTO playground_equipment_type (id) VALUES (2)")
+                self.assertEqual(connection.exec_driver_sql(
+                    "SELECT requires_visual_inspection, requires_operational_inspection, "
+                    "requires_annual_inspection FROM playground_equipment_type ORDER BY id"
+                ).all(), [(1, 1, 1), (1, 1, 1)])
+                migration.downgrade()
+                self.assertEqual(connection.exec_driver_sql(
+                    "SELECT * FROM playground_equipment_type ORDER BY id"
+                ).all(), [(1,), (2,)])
+
     def test_existing_schema_upgrades_and_empty_extension_can_be_rolled_back(self):
         engine = sa.create_engine("sqlite://")
         metadata = sa.MetaData()

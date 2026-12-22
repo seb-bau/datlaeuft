@@ -11,6 +11,7 @@ from .audit import audit
 from .extensions import db
 from .models import (
     Playground,
+    PlaygroundEquipment,
     PlaygroundEquipmentProfile,
     PlaygroundEquipmentType,
     PlaygroundInspectionBlock,
@@ -548,7 +549,7 @@ def due_playground_periods(group, on):
     raise ValueError("Der Prüfplan erzeugt zu viele Prüfperioden.")
 
 
-def generate_playground_inspections(on=None, group_id=None):
+def generate_playground_inspections(on=None, group_id=None, *, equipment_type_id=None, kinds=None):
     on = on or date.today()
     stats = {"groups": 0, "created": 0, "existing": 0, "unassigned": 0, "errors": 0}
     query = SafetyInspectionGroup.query.filter(
@@ -557,6 +558,14 @@ def generate_playground_inspections(on=None, group_id=None):
     )
     if group_id is not None:
         query = query.filter_by(id=group_id)
+    if kinds is not None:
+        query = query.filter(SafetyInspectionGroup.inspection_kind.in_(kinds))
+    if equipment_type_id is not None:
+        query = query.filter(SafetyInspectionGroup.playground_id.in_(
+            db.select(PlaygroundEquipment.playground_id).where(
+                PlaygroundEquipment.equipment_type_id == equipment_type_id
+            )
+        ))
     for group in query.order_by(SafetyInspectionGroup.id).all():
         stats["groups"] += 1
         try:

@@ -210,7 +210,7 @@ def state(command, lock=False):
             )
     if (
         key in {"block_create", "block_edit", "block_remove"}
-        or key == "type_edit" and any(name.startswith("profiles_") for name in values)
+        or key == "type_edit" and any(name.startswith(("profiles_", "requires_")) for name in values)
         or key == "play_plan_edit" and "template_id" in values
         or key == "template_publish" and objects["template_id"].usage == "component"
         or key in {"template_not_present", "template_edit", "template_bulk"} and "allow_not_present" in values
