@@ -227,6 +227,8 @@ GUIDE = {
     "Zuschläge": "target als Liste von z. B. building:42, minutes als gleich lange Liste.",
     "Beauftragung": "building_id ist die lokale Gebäude-ID. Für die Objektlisten der Prüfgruppen sind dagegen ERP-IDs erforderlich.",
     "Spielplatz": "inspection_kind visual/operational/annual. scope selected mit playground_ids oder all. "
+    "Beim Anlegen mit status active oder beim Wechsel zu active sind Datum, Nachweis und change_reason optional. "
+    "Für andere Geräteänderungen ist change_reason erforderlich. "
     "requires_visual_inspection, requires_operational_inspection und requires_annual_inspection gelten je "
     "Gerätetyp und Gerät. false am Typ schließt die Prüfart auf allen Spielplätzen aus. "
     "profiles_* und equipment_types sind ID-Listen. target all/selected, placement before/after.",

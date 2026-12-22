@@ -1,4 +1,10 @@
 const equipmentType = document.getElementById("type");
+const equipmentStatus = document.getElementById("status");
+const changeReason = document.getElementById("reason");
+
+function updateReasonRequirement() {
+  changeReason.required = equipmentStatus.value !== "active" || equipmentStatus.dataset.originalStatus === "active";
+}
 
 function updateInspectionSettings() {
   const option = equipmentType.selectedOptions[0];
@@ -18,4 +24,6 @@ function updateInspectionSettings() {
 }
 
 equipmentType.addEventListener("change", updateInspectionSettings);
+equipmentStatus.addEventListener("change", updateReasonRequirement);
 updateInspectionSettings();
+updateReasonRequirement();

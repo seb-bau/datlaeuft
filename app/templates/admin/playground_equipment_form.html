@@ -17,7 +17,15 @@
     {% endfor %}
   </select>
 </div>
-<div class="col-md-6"><label class="form-label" for="status">Status</label><select class="form-select" name="status" id="status">{% for key,label in states.items() %}<option value="{{ key }}" {% if request.form.get('status', item.status) == key %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></div>
+<div class="col-md-6">
+  <label class="form-label" for="status">Status</label>
+  <select class="form-select" name="status" id="status" data-original-status="{{ original_status or 'planned' }}" aria-describedby="status-help">
+    {% for key,label in states.items() %}
+      <option value="{{ key }}" {% if request.form.get('status', item.status) == key %}selected{% endif %}>{{ label }}</option>
+    {% endfor %}
+  </select>
+  <div class="form-text" id="status-help">Für den Wechsel zu „In Betrieb“ genügt die Statusauswahl. Datum, Abnahmenachweis und Änderungsgrund sind dabei optional.</div>
+</div>
 {% for field,label in [('installed_on','Eingebaut am'),('active_from','Freigegeben ab'),('inventory_recorded_on','Bestand erfasst am'),('removed_on','Abgebaut am')] %}<div class="col-md-4"><label class="form-label" for="{{ field }}">{{ label }} <span class="text-muted small" hidden>Am Gerätetyp deaktiviert</span></label><input class="form-control" type="date" name="{{ field }}" id="{{ field }}" value="{{ request.form.get(field, item|attr(field) or '') }}"></div>{% endfor %}
 <fieldset class="col-12">
   <legend class="form-label fs-6">Erforderliche Prüfungen</legend>
@@ -36,8 +44,14 @@
     Begonnene und mobil vorbereitete Prüfungen behalten ihren bisherigen Umfang.
   </div>
 </fieldset>
-<div class="col-12"><label class="form-label" for="reason">Grund / Beschreibung der Bestandsänderung</label><textarea class="form-control" id="reason" name="change_reason" required>{{ request.form.get('change_reason','') }}</textarea></div>
-</div><p class="text-muted mt-3">Für prüfpflichtige Geräte gilt Folgendes. Bestandsgeräte mit offenem Abnahmenachweis werden ab der Bestandserfassung geprüft. Die Bestandserfassung bestätigt keine Freigabe. Neue, geplante Geräte erscheinen erst ab ihrer Freigabe in Regelprüfungen. Gesperrte Geräte bleiben sichtbar. Abgebaute Geräte und bisherige Nachweise bleiben in der Historie erhalten.</p><div><button class="btn btn-primary">Speichern</button> <a class="btn btn-outline-secondary" href="{{ url_for('playgrounds.detail', playground_id=playground.id) }}">Zurück</a></div></form>
+<div class="col-12"><label class="form-label" for="reason">Grund / Beschreibung der Bestandsänderung</label><textarea class="form-control" id="reason" name="change_reason">{{ request.form.get('change_reason','') }}</textarea></div>
+</div>
+<p class="text-muted mt-3">
+  Geräte „In Betrieb“ werden ab dem Freigabedatum geprüft. Fehlt es, gilt das Einbaudatum. Ohne beide Daten beginnen die ausgewählten Prüfungen sofort.
+  Bestandsgeräte mit offenem Abnahmenachweis werden ab der Bestandserfassung geprüft. Die Bestandserfassung bestätigt keine Freigabe.
+  Gesperrte Geräte bleiben sichtbar. Abgebaute Geräte und bisherige Nachweise bleiben in der Historie erhalten.
+</p>
+<div><button class="btn btn-primary">Speichern</button> <a class="btn btn-outline-secondary" href="{{ url_for('playgrounds.detail', playground_id=playground.id) }}">Zurück</a></div></form>
 {% endblock %}
 {% block scripts %}
 <script src="{{ url_for('static', filename='js/playground_equipment.js') }}"></script>
