@@ -171,7 +171,7 @@ def validate_playground_plan(group):
     )
 
 
-def scope_equipment(playground, on):
+def inventory_equipment(playground, on):
     return sorted(
         (
             equipment
@@ -190,6 +190,10 @@ def scope_equipment(playground, on):
         ),
         key=lambda value: value.identifier,
     )
+
+
+def scope_equipment(playground, on, kind):
+    return [item for item in inventory_equipment(playground, on) if item.requires_inspection(kind)]
 
 
 def equipment_components(kind, equipment, *, report_type=False):
@@ -249,7 +253,7 @@ def compose_scope(group, on, base_version=None, equipment_ids=None):
     components = [(None, base_version, None)]
     equipment_data = []
     devices = [
-        item for item in scope_equipment(group.playground, on)
+        item for item in scope_equipment(group.playground, on, group.inspection_kind)
         if equipment_ids is None or item.id in equipment_ids
     ]
     by_type = equipment_components(group.inspection_kind, devices)
@@ -262,7 +266,7 @@ def compose_scope(group, on, base_version=None, equipment_ids=None):
                 "public_id": equipment.public_id,
                 "identifier": equipment.identifier,
                 "name": equipment.name,
-                "revision": equipment.revision,
+                "revision": equipment.inventory_revision,
                 "status": equipment.status,
                 "location": equipment.location,
                 "manufacturer": equipment.manufacturer,
@@ -285,7 +289,7 @@ def component_rows(job, equipment, version, placement, existing_keys, block_sect
         title = f"{title} – {version.template.name}"
     section = str(uuid5(
         NAMESPACE_URL,
-        f"{job.public_id}:{equipment.public_id if equipment else 'site'}:{equipment.revision if equipment else 0}:{version.id}",
+        f"{job.public_id}:{equipment.public_id if equipment else 'site'}:{equipment.inventory_revision if equipment else 0}:{version.id}",
     ))
     block_key = section
     heading = None
@@ -297,7 +301,7 @@ def component_rows(job, equipment, version, placement, existing_keys, block_sect
         key = str(
             uuid5(
                 NAMESPACE_URL,
-                f"{equipment.public_id if equipment else 'site'}:{equipment.revision if equipment else 0}:{version.id}:{item.stable_key}",
+                f"{equipment.public_id if equipment else 'site'}:{equipment.inventory_revision if equipment else 0}:{version.id}:{item.stable_key}",
             )
         )
         if key in existing_keys:
@@ -419,7 +423,8 @@ def create_playground_job(
 
 def reconcile_playground_job(job, on):
     playground = job.group.playground
-    current = {equipment.id: equipment for equipment in scope_equipment(playground, on)}
+    kind = job.group.inspection_kind
+    current = {equipment.id: equipment for equipment in scope_equipment(playground, on, kind)}
     known_site_revision = max(
         [(job.scope_data or {}).get("site_revision", 1)]
         + [
@@ -444,9 +449,10 @@ def reconcile_playground_job(job, on):
     changed = {
         key
         for key, equipment in current.items()
-        if key not in coverage or equipment.revision != coverage[key]["revision"]
+        if key not in coverage or equipment.inventory_revision != coverage[key]["revision"]
     }
-    removed = set(coverage) - set(current)
+    exempt = {item.id for item in playground.equipment if not item.requires_inspection(kind)}
+    removed = set(coverage) - set(current) - exempt
     processed = max(
         [(job.scope_data or {}).get("revision", 0)]
         + [(value.scope_data or {}).get("revision", 0) for value in job.supplements]
@@ -469,7 +475,7 @@ def reconcile_playground_job(job, on):
         for result in job.results:
             if result.equipment_id is not None and (
                 result.equipment_id not in current
-                or current[result.equipment_id].revision
+                or current[result.equipment_id].inventory_revision
                 != previous.get(result.equipment_id, {}).get("revision")
             ):
                 result.excluded_reason = "Gerätebestand vor Prüfungsbeginn geändert."
@@ -511,7 +517,7 @@ def reconcile_playground_job(job, on):
         return 0
     signature = json.dumps(
         {
-            "changed": sorted((key, current[key].revision) for key in changed),
+            "changed": sorted((key, current[key].inventory_revision) for key in changed),
             "removed": sorted(removed),
             "revision": playground.revision,
         },
@@ -636,13 +642,18 @@ def verify_playground_scope(job, expected_version):
         )
 
 
-def record_playground_change(playground, user, reason, equipment=None):
+def record_playground_change(playground, user, reason, equipment=None, *, changed_kinds=None):
     playground.revision += 1
     if equipment is not None:
         equipment.revision += 1
+        if changed_kinds is None:
+            equipment.inventory_revision = equipment.revision
     else:
         playground.site_revision += 1
     db.session.flush()
+    required = {
+        kind: equipment.requires_inspection(kind) for kind in INSPECTION_KINDS
+    } if equipment is not None else {}
     audit(
         "playground.inventory_changed",
         "playground",
@@ -652,10 +663,20 @@ def record_playground_change(playground, user, reason, equipment=None):
             "reason": reason,
             "equipment_id": equipment.id if equipment else None,
             "equipment_status": equipment.status if equipment else None,
+            "required_inspections": required,
         },
         actor_user_id=user.id,
     )
+    affected = changed_kinds if changed_kinds is not None else {
+        kind for kind, enabled in required.items() if not enabled
+    }
+    if affected:
+        from .playground_requirements import refresh_requirements
+
+        refresh_requirements(user, equipment=equipment, kinds=affected)
     for group in playground.plans:
+        if changed_kinds is not None and group.inspection_kind not in changed_kinds:
+            continue
         stats = generate_playground_inspections(group_id=group.id)
-        if stats["errors"]:
+        if stats["errors"] and required.get(group.inspection_kind, True):
             raise ValueError(group.last_generation_error)

@@ -46,6 +46,10 @@ def current_requirements(job, cache):
     entries = (job.scope_data or {}).get("equipment", [])
     if any(entry["id"] not in equipment for entry in entries):
         raise ValueError("Der gespeicherte Gerätebestand ist unvollständig.")
+    entries = [
+        entry for entry in entries
+        if equipment[entry["id"]].requires_inspection(job.group.inspection_kind)
+    ]
     devices = [equipment[entry["id"]] for entry in entries]
     key = job.group.inspection_kind, frozenset(device.equipment_type_id for device in devices)
     if key not in cache:
@@ -69,12 +73,16 @@ def matches(result, row):
     return all(getattr(result, name) == value for name, value in row.items())
 
 
-def replace_unchecked_rows(job, rows):
-    existing = {item.item_key: item for item in job.results if not item.excluded_reason}
-    excluded = [item for item in job.results if item.excluded_reason]
+def free_result_positions(job):
     for index, item in enumerate(job.results, 1):
         item.position_index = -index
     db.session.flush()
+
+
+def replace_unchecked_rows(job, rows):
+    existing = {item.item_key: item for item in job.results if not item.excluded_reason}
+    excluded = [item for item in job.results if item.excluded_reason]
+    free_result_positions(job)
     ordered = []
     for row in rows:
         result = existing.get(row["item_key"])
@@ -89,6 +97,47 @@ def replace_unchecked_rows(job, rows):
     for position, result in enumerate(ordered):
         result.position_index = position
     job.results[:] = ordered
+
+
+def can_update_scope(job):
+    photographed = {result.id for result in job.results if result.photos}
+    return (
+        unstarted_playground_job(job, job.results, photographed)
+        and not job.defects
+        and job.duration_minutes is None
+    )
+
+
+def remove_exempt_equipment(job, equipment_id, actor):
+    if not can_update_scope(job):
+        set_notice(job, PROTECTED_NOTICE, actor)
+        return
+    removed = [row for row in job.results if row.equipment_id == equipment_id and not row.excluded_reason]
+    removed_ids = {row.id for row in removed}
+    free_result_positions(job)
+    job.results[:] = [row for row in job.results if row.id not in removed_ids]
+    for position, row in enumerate(job.results):
+        row.position_index = position
+    data = dict(job.scope_data)
+    data["equipment"] = [entry for entry in data["equipment"] if entry["id"] != equipment_id]
+    sections = dict(data.pop("block_sections", {}))
+    for row in removed:
+        sections.pop(row.section_key, None)
+    if sections:
+        data["block_sections"] = sections
+    job.scope_data = data
+    job.scope_version += 1
+    job.updated_at = utc_now()
+    audit(
+        "playground.equipment_exempted",
+        "safety_inspection_job",
+        job.id,
+        {"equipment_id": equipment_id, "scope_version": job.scope_version,
+         "removed_items": [row.item_key for row in removed]},
+        actor_user_id=actor.id,
+    )
+    if job.playground_requirements_notice:
+        refresh_job(job, actor, {})
 
 
 def refresh_job(job, actor, cache):
@@ -108,12 +157,7 @@ def refresh_job(job, actor, cache):
     ):
         set_notice(job, None, actor)
         return
-    photographed = {result.id for result in job.results if result.photos}
-    if (
-        not unstarted_playground_job(job, job.results, photographed)
-        or job.defects
-        or job.duration_minutes is not None
-    ):
+    if not can_update_scope(job):
         set_notice(job, PROTECTED_NOTICE, actor)
         return
     previous = {
@@ -146,7 +190,9 @@ def refresh_job(job, actor, cache):
     )
 
 
-def refresh_requirements(actor, *, template_ids=None, group_id=None, kinds=None, type_ids=None):
+def refresh_requirements(
+    actor, *, template_ids=None, group_id=None, kinds=None, type_ids=None, equipment=None
+):
     db.session.flush()
     query = SafetyInspectionJob.query.filter(
         SafetyInspectionJob.playground_id.is_not(None),
@@ -175,7 +221,9 @@ def refresh_requirements(actor, *, template_ids=None, group_id=None, kinds=None,
     if kinds is not None:
         query = query.filter(SafetyInspectionJob.group.has(SafetyInspectionGroup.inspection_kind.in_(kinds)))
         relevant = SafetyInspectionResult.equipment_id.is_not(None)
-        if type_ids is not None:
+        if equipment is not None:
+            relevant = SafetyInspectionResult.equipment_id == equipment.id
+        elif type_ids is not None:
             relevant = SafetyInspectionResult.equipment.has(
                 PlaygroundEquipment.equipment_type_id.in_(type_ids)
             )
@@ -202,5 +250,8 @@ def refresh_requirements(actor, *, template_ids=None, group_id=None, kinds=None,
     )
     cache = {}
     for job in jobs:
-        refresh_job(job, actor, cache)
+        if equipment is not None and not equipment.requires_inspection(job.group.inspection_kind):
+            remove_exempt_equipment(job, equipment.id, actor)
+        else:
+            refresh_job(job, actor, cache)
     db.session.flush()

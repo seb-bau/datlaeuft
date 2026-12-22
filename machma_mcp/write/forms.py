@@ -21,6 +21,9 @@ CHECKS = {
     "due_at_period_start",
     "corrective_orders_enabled",
     "include_open_jobs",
+    "requires_visual_inspection",
+    "requires_operational_inspection",
+    "requires_annual_inspection",
     "remove_icon",
     "requires_duration",
 }
@@ -216,7 +219,7 @@ def form_data(command, data, actor_id, upload=None):
     form = MultiDict()
     for name, value in values.items():
         if type(value) is bool:
-            if key == "template_bulk":
+            if key in {"template_bulk", "equipment_create", "equipment_edit"}:
                 form.add(name, "yes" if value else "no")
             elif value:
                 form.add(name, "1" if name == "corrective_orders_enabled" else "yes")

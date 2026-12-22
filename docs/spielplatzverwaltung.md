@@ -10,7 +10,7 @@ Die Verwaltung befindet sich unter Verkehrssicherung → Spielplätze. Sie verwe
 4. Jedes reale Gerät erhält eine eigene Kennung. Gleiche Gerätetypen können beliebig oft vorkommen. Herstellerunterlagen und Standortfotos können über Dokumentverweise zugeordnet werden.
 5. Für die kurze regelmäßige Prüfung und die jährliche Hauptinspektion werden eigene Prüfpläne mit Platzbaustein, Zeitplan und Zuständigkeit eingerichtet. Ein kurzer Prüfplan kann die Sicht- und Funktionskontrolle über seine Bausteine zusammenfassen. Sichtkontrolle und operative Inspektion können bei Bedarf auch getrennt geplant werden. Prüfbausteine, Gerätetypen und Zeitpläne werden vollständig in der Verwaltung gepflegt. Es werden keine unternehmensbezogenen Bestände, Prüfkataloge oder Standardintervalle mitgeliefert.
 
-Ein Platz ohne Geräte erhält weiterhin die allgemeinen Prüfpunkte. Fehlt für ein vorhandenes Gerät ein veröffentlichter Baustein der benötigten Prüfart, wird ein Erzeugungsfehler angezeigt. Das Gerät wird nicht stillschweigend ausgelassen.
+Ein Platz ohne prüfpflichtige Geräte erhält weiterhin die allgemeinen Prüfpunkte. Fehlt für ein prüfpflichtiges Gerät ein veröffentlichter Baustein der benötigten Prüfart, wird ein Erzeugungsfehler angezeigt. Das Gerät wird nicht stillschweigend ausgelassen.
 
 Eigene Prüfplanhinweise werden neutral dargestellt. Die Datenmigration `df93c6b0a251` entfernt einmalig die importierten Textblöcke „INTERVALL PRÜFEN: Bestandsangabe …“ mit dem zugehörigen Konformitätshinweis sowie „Erste Prüfung ab Startdatum; frühere Prüfdaten unbekannt …“ aus Spielplatz-Prüfplänen. Andere Notizen und normale Prüfgruppen bleiben erhalten. Die ursprünglichen und bereinigten Texte werden im Änderungsprotokoll gespeichert. Zeitpläne, Prüffristen und bestehende Prüfaufträge werden durch diese Bereinigung nicht geändert. Ein Downgrade stellt nur seit der Bereinigung unveränderte Hinweise wieder her.
 
@@ -67,6 +67,14 @@ Die Migration legt keine Gerätetypen, Vorlagen, Prüfpunkte oder Zuordnungen an
 Die verwendeten Vorlagen müssen aktive, veröffentlichte Prüfbausteine mit `usage="component"` sein. Bei manuellen Änderungen an einer bestehenden Zuordnung die `revision` erhöhen, damit ein bereits geöffnetes Formular die Änderung erkennt.
 
 ## Gerätebestand und Freigabe
+
+Unter **Spielgeräte → Bearbeiten** oder **Gerät hinzufügen** legen Sie für jedes Gerät die **erforderlichen Prüfungen** fest. Bei neuen Geräten sind Sichtprüfung, Verschleißprüfung und Jahresprüfung vorausgewählt. Entfernen Sie den Haken bei jeder Prüfart, für die das Gerät entfallen soll. Dokumentieren Sie den Grund im Feld für die Bestandsänderung.
+
+Das Gerät bleibt im Bestand sichtbar. Bei abgewählten Prüfarten entfällt es vollständig, auch bei gemeinsamen Vorlagen und der Sammelanlage. Ein fehlender Baustein blockiert nur eine ausgewählte Prüfart. Ohne Haken entfällt das Gerät bei allen drei Prüfarten. Die Platzkontrolle bleibt erhalten.
+
+Die Änderung gilt für neue und noch unbearbeitete Aufträge der geänderten Prüfart. Begonnene, mobil vorbereitete und abgeschlossene Prüfungen behalten ihren Umfang. Beim erneuten Setzen eines Hakens gelten wieder die normalen Regeln für Geräte und Bausteine.
+
+In MachMa! unterstützen `equipment_create` und `equipment_edit` die Felder `requires_visual_inspection`, `requires_operational_inspection` und `requires_annual_inspection`. Mit `true` ist die Prüfung erforderlich, mit `false` entfällt sie. Beim Bearbeiten bleiben nicht angegebene Einstellungen erhalten. Die Migration `df7c91e24a63` übernimmt eine bisherige Ausnahme für alle drei Prüfarten. Alle übrigen Geräte behalten alle drei Prüfarten.
 
 Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
 

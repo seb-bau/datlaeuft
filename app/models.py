@@ -5502,6 +5502,10 @@ class PlaygroundEquipment(db.Model):
     status: Mapped[str] = mapped_column(db.String(30), default="planned", server_default="planned", nullable=False)
     installed_on: Mapped[date | None] = mapped_column(db.Date)
     active_from: Mapped[date | None] = mapped_column(db.Date)
+    requires_visual_inspection: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    requires_operational_inspection: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    requires_annual_inspection: Mapped[bool] = mapped_column(default=True, server_default=true(), nullable=False)
+    inventory_revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
     inventory_recorded_on: Mapped[date | None] = mapped_column(db.Date)
     removed_on: Mapped[date | None] = mapped_column(db.Date)
     revision: Mapped[int] = mapped_column(default=1, server_default="1", nullable=False)
@@ -5509,6 +5513,9 @@ class PlaygroundEquipment(db.Model):
     updated_at: Mapped[datetime] = mapped_column(db.DateTime(timezone=True), default=utc_now, onupdate=utc_now, nullable=False)
     playground: Mapped["Playground"] = relationship(back_populates="equipment")
     equipment_type: Mapped["PlaygroundEquipmentType"] = relationship()
+
+    def requires_inspection(self, kind):
+        return getattr(self, f"requires_{kind}_inspection") is not False
 
 
 class SafetyInspectionCategory(db.Model):

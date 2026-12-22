@@ -36,9 +36,9 @@ from .playground_service import (
     INSPECTION_KINDS,
     generate_playground_inspections,
     inspection_labels,
+    inventory_equipment,
     published_component,
     record_playground_change,
-    scope_equipment,
     validate_equipment,
     validate_playground,
     validate_playground_plan,
@@ -442,6 +442,18 @@ def equipment_edit(playground_id, equipment_id=None):
             ):
                 setattr(item, name, text_field(name, 10000))
             item.status = request.form.get("status", "planned")
+            changed_kinds = set()
+            for kind in INSPECTION_KINDS:
+                field = f"requires_{kind}_inspection"
+                if field not in request.form:
+                    continue
+                value = request.form[field]
+                if value not in {"yes", "no"}:
+                    raise ValueError("Bitte die erforderlichen Prüfarten auswählen.")
+                required = value == "yes"
+                if required != item.requires_inspection(kind):
+                    changed_kinds.add(kind)
+                setattr(item, field, required)
             for name in ("installed_on", "active_from", "inventory_recorded_on", "removed_on"):
                 setattr(item, name, date_field(name))
             validate_equipment(item)
@@ -458,6 +470,8 @@ def equipment_edit(playground_id, equipment_id=None):
                 item.model,
             ):
                 record_playground_change(playground, current_user, reason, item)
+            elif changed_kinds:
+                record_playground_change(playground, current_user, reason, item, changed_kinds=changed_kinds)
             else:
                 audit(
                     "playground.equipment_saved",
@@ -471,6 +485,7 @@ def equipment_edit(playground_id, equipment_id=None):
             save_error(exc)
     return render_template(
         "admin/playground_equipment_form.html",
+        kinds=inspection_labels(),
         item=item,
         playground=playground,
         types=PlaygroundEquipmentType.query.order_by(
@@ -665,7 +680,7 @@ def types(type_id=None):
         for playground in playgrounds:
             equipment_count = sum(
                 equipment.equipment_type_id == type_id
-                for equipment in scope_equipment(playground, on)
+                for equipment in inventory_equipment(playground, on)
             )
             if equipment_count:
                 playground_usage.append(
