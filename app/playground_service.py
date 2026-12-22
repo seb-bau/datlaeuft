@@ -645,11 +645,19 @@ def verify_playground_scope(job, expected_version):
         )
 
 
-def record_playground_change(playground, user, reason, equipment=None, *, changed_kinds=None):
+def record_playground_change(
+    playground,
+    user,
+    reason,
+    equipment=None,
+    *,
+    changed_kinds=None,
+    preserve_inventory_revision=False,
+):
     playground.revision += 1
     if equipment is not None:
         equipment.revision += 1
-        if changed_kinds is None:
+        if changed_kinds is None and not preserve_inventory_revision:
             equipment.inventory_revision = equipment.revision
     else:
         playground.site_revision += 1

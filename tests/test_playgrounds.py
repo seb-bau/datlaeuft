@@ -536,17 +536,95 @@ class PlaygroundTests(unittest.TestCase):
         generate_playground_inspections(self.today + timedelta(days=2))
         self.assertEqual(len(job.results), 2)
 
-    def test_existing_inventory_is_inspected_without_inventing_a_commissioning_date(self):
-        equipment = self.equipment("Bestand")
+    def existing_equipment(self, identifier):
+        equipment = self.equipment(identifier)
         equipment.status = "existing"
         equipment.installed_on = None
         equipment.active_from = None
         equipment.commissioning_reference = None
         equipment.inventory_recorded_on = self.today
+        return equipment
+
+    def activate_equipment(self, equipment, **fields):
+        response = self.web().post(
+            f"/admin/safety-inspections/playgrounds/{self.playground.id}/equipment/{equipment.id}",
+            data={"revision": str(equipment.revision), "status": "active", **fields},
+        )
+        self.assertEqual(response.status_code, 302, response.data)
+        self.assertEqual(equipment.status, "active")
+
+    def test_existing_inventory_is_inspected_without_inventing_a_commissioning_date(self):
+        equipment = self.existing_equipment("Bestand")
         job = self.generate()
         self.assertEqual(len(job.results), 2)
         self.assertEqual(job.results[1].equipment_id, equipment.id)
         self.assertIsNone(equipment.commissioning_reference)
+
+    def test_activating_existing_devices_after_completion_keeps_one_job(self):
+        self.device.versions[0].items[0].photo_required_defect_urgent = False
+        devices = [self.existing_equipment(str(index)) for index in range(5)]
+        job = self.generate()
+        for result in job.results:
+            result.state = "no_defect"
+            if result.equipment_id in {devices[0].id, devices[1].id}:
+                result.state = "defect_info"
+                result.note = "Beschichtung beschädigt"
+        db.session.commit()
+        response = self.client.post(
+            f"/api/safety-inspections/{job.id}/complete",
+            json={"scope_version": job.scope_version},
+            headers=self.auth(),
+        )
+        self.assertEqual(response.status_code, 200, response.json)
+        original = deepcopy(job.scope_data)
+        digest = job.protocols[0].document_sha256
+        defect_ids = {defect.id for defect in job.defects}
+        self.assertEqual(len(defect_ids), 2)
+        for device in devices:
+            self.activate_equipment(device)
+        self.generate()
+        self.assertEqual(SafetyInspectionJob.query.count(), 1)
+        self.assertEqual(job.status, "completed_with_defects")
+        self.assertEqual(
+            {defect.id for defect in job.defects if defect.status == "open"}, defect_ids
+        )
+        self.assertEqual(job.scope_data, original)
+        self.assertEqual(job.protocols[0].document_sha256, digest)
+
+    def test_activating_existing_device_keeps_unstarted_results(self):
+        device = self.existing_equipment("A")
+        job = self.generate()
+        db.session.commit()
+        result_ids = [result.id for result in job.results]
+        self.activate_equipment(device)
+        self.generate()
+        self.assertEqual([result.id for result in job.results], result_ids)
+        self.assertFalse(any(result.excluded_reason for result in job.results))
+
+    def test_activation_only_supplements_moved_or_newly_included_devices(self):
+        unchanged = self.existing_equipment("A")
+        moved = self.existing_equipment("B")
+        added = self.existing_equipment("C")
+        added.inventory_recorded_on = self.today + timedelta(days=1)
+        job = self.generate()
+        lock_playground_scope(job)
+        db.session.commit()
+        original = deepcopy(job.scope_data)
+        self.activate_equipment(unchanged)
+        self.assertEqual(len(job.supplements), 0)
+        self.activate_equipment(moved, location="Am Eingang")
+        self.activate_equipment(added)
+        self.generate()
+        self.assertEqual(job.scope_data, original)
+        self.assertCountEqual(
+            [
+                result.equipment_id
+                for extra in job.supplements
+                for result in extra.results
+                if result.equipment_id is not None
+            ],
+            [moved.id, added.id],
+        )
 
     def test_period_start_deadline_is_not_shifted_to_the_end_of_the_year(self):
         self.group.due_at_period_start = True

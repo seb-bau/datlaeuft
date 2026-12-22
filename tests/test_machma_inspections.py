@@ -172,6 +172,8 @@ class InspectionTests(TestCase):
             device = PlaygroundEquipment.query.one()
             device_id = device.id
             recorded_on = device.inventory_recorded_on
+            revision = device.revision
+            inventory_revision = device.inventory_revision
         preview = self.preview(
             "equipment_edit", {"status": "active"}, equipment_id=device_id, **command["ids"]
         )
@@ -181,6 +183,8 @@ class InspectionTests(TestCase):
             device = PlaygroundEquipment.query.one()
             self.assertEqual(device.status, "active")
             self.assertEqual(device.inventory_recorded_on, recorded_on)
+            self.assertEqual(device.revision, revision + 1)
+            self.assertEqual(device.inventory_revision, inventory_revision)
             self.assertFalse(device.requires_operational_inspection)
             self.assertIsNone(device.installed_on)
             self.assertIsNone(device.active_from)
