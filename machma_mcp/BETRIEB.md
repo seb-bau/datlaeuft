@@ -6,20 +6,22 @@ Diese Anleitung gilt für eine vorhandene Installation mit Microsoft Entra ID un
 
 Die folgenden Befehle setzen den bisherigen Lesedienst `machma-mcp.service` in `/var/projects/machma-mcp` und den Schreibdienst im aktualisierten Checkout der Webanwendung voraus. Bei der Grundinstallation heißen die Entsprechungen `datlaeuft-mcp.service` und `/opt/datlaeuft-mcp`. Die Namen und Pfade vorab mit der lokalen Installation abgleichen. Nur bei bereits aktivierter Verkehrssicherung den Schreibdienst und seinen Socket einbeziehen.
 
-Offene Karten vorher abschließen oder verwerfen. Ein Neustart löscht Entwürfe. Im Installationsverzeichnis des Schreibdienstes den freigegebenen Stand einschließlich `app`, `machma_mcp` und `reporting_mcp` gemeinsam einspielen. Bei getrennt installiertem Lesedienst aus diesem Stand auch die gemeinsamen Module und die Karte kopieren. Die bestehenden Umgebungsdateien, Datenbankrechte und Schalter für den Schreibbetrieb bleiben erhalten.
+Offene Karten vorher abschließen oder verwerfen. Ein Neustart löscht Entwürfe. Im Installationsverzeichnis des Schreibdienstes den freigegebenen Stand einschließlich `app`, `machma_mcp` und `reporting_mcp` gemeinsam einspielen. Bei getrennt installiertem Lesedienst aus diesem Stand auch die gemeinsamen Module und die Karte kopieren. Die bestehenden Umgebungsdateien und Schalter für den Schreibbetrieb bleiben erhalten.
+
+**Bei aktiviertem Detailmodus** vor dem Wechsel auf den Katalog mit Prüfarten die [bestehenden Gerätesichten aktualisieren](../reporting_mcp/DETAILS.md#bestehende-gerätesichten-aktualisieren). Der Schritt gleicht die Spaltenrechte und beide Sichten mit dem neuen Katalog ab. Bei versionierten Installationen die Module in das neue Release kopieren und das wirksame `WorkingDirectory` des Lesedienstes prüfen.
 
 ```bash
 reader=machma-mcp.service
 directory=/var/projects/machma-mcp
 sudo systemctl stop machma-mcp-write.socket machma-mcp-write.service "$reader"
-sudo install -m 0644 reporting_mcp/{identity,server}.py "$directory/reporting_mcp/"
+sudo install -m 0644 reporting_mcp/{identity,server,catalog}.py "$directory/reporting_mcp/"
 sudo install -d -m 0755 "$directory/machma_mcp/core"
 sudo install -m 0644 machma_mcp/core/{contract.py,gateway.py,approval.html} "$directory/machma_mcp/core/"
 sudo systemctl enable --now "$reader" machma-mcp-write.socket
 curl --noproxy '*' --retry 8 --retry-connrefused --retry-delay 3 -fsS http://127.0.0.1:8765/.well-known/oauth-protected-resource/mcp
 ```
 
-Der Socket startet den Schreibdienst beim ersten Zugriff. Für den reinen Lesebetrieb genügen die beiden Python-Module des Lesedienstes und dessen Neustart. Die Metadaten müssen die kanonische HTTPS-Adresse, den richtigen Entra-Mandanten, die freigegebenen API-Bereiche und `offline_access` enthalten. Ein anonymer POST an `/mcp` muss weiterhin HTTP 401 liefern.
+Der Socket startet den Schreibdienst beim ersten Zugriff. Für den reinen Lesebetrieb genügen die Module des Lesedienstes, bei Bedarf die aktualisierten Sichten und der Neustart des Lesedienstes. Die Metadaten müssen die kanonische HTTPS-Adresse, den richtigen Entra-Mandanten, die freigegebenen API-Bereiche und `offline_access` enthalten. Ein anonymer POST an `/mcp` muss weiterhin HTTP 401 liefern.
 
 ## 2. Den Tunnel beim Systemstart aktivieren
 
