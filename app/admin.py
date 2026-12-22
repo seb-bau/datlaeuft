@@ -883,6 +883,24 @@ def mobile_sync_report_groups():
     return groups.values()
 
 
+def inspection_sync_conflicts():
+    rows = db.session.execute(
+        db.select(AuditLog, User.display_name)
+        .join(User, User.id == AuditLog.actor_user_id)
+        .where(AuditLog.action == "safety_inspection.offline_details_conflict")
+        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
+        .limit(20)
+    )
+    return [
+        {
+            "name": display_name,
+            "time_label": format_local_datetime(event.created_at, "%d.%m.%Y %H:%M:%S"),
+            **event.metadata_json,
+        }
+        for event, display_name in rows
+    ]
+
+
 @admin_bp.get("/admin/sync-health")
 @admin_required
 def sync_health() -> Any:
@@ -953,6 +971,7 @@ def sync_health() -> Any:
         tenant_sync=tenant_notification_sync_context(),
         ticket_ai_sync=ticket_ai_sync_context(),
         mobile_sync_users=mobile_sync_report_groups(),
+        inspection_sync_conflicts=inspection_sync_conflicts(),
         mobile_sync_conflicts=mobile_sync_conflict_context(),
         health=full_snapshot(),
     )

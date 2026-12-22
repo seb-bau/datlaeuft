@@ -58,7 +58,37 @@
       {% endfor %}
     </div>
     {% else %}
-    <div class="text-muted">Keine Synchronisierungsprobleme gemeldet.</div>
+    <div class="text-muted">Keine aktuellen Synchronisierungsprobleme von Geräten gemeldet.</div>
     {% endfor %}
+    {% if inspection_sync_conflicts %}
+    <h3 class="h6 mt-4 pt-3 border-top">Verkehrssicherung · Konflikte beim Abruf der Offline-Details</h3>
+    <p class="small text-muted">Die letzten 20 Abrufe mit Datenbankkonflikt 1020. Diese Übersicht zeigt, wie das Backend die Prüfaufträge geladen hat. Offene Übertragungen meldet die App separat.</p>
+    <div class="table-responsive">
+      <table class="table table-sm table-striped align-middle mb-0">
+        <thead>
+          <tr><th>Zeitpunkt</th><th>Benutzer</th><th>Prüfauftrags-IDs</th><th>Konflikte</th><th>Ergebnis</th></tr>
+        </thead>
+        <tbody>
+          {% for event in inspection_sync_conflicts %}
+          <tr>
+            <td>{{ event.time_label }}</td>
+            <td>{{ event.name }}</td>
+            <td class="text-break">{{ event.job_ids|join(', ') or '–' }}</td>
+            <td>{{ event.conflicts }}</td>
+            <td>
+              {% if event.read_only_ids %}
+              <span class="badge text-bg-warning">Nur lesbar</span> {{ event.read_only_ids|join(', ') }}
+              {% elif event.fallback %}
+              Ohne Sperre geladen
+              {% else %}
+              Nach Wiederholung geladen
+              {% endif %}
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    {% endif %}
   </div>
 </section>

@@ -4,7 +4,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
-from time import perf_counter
+from time import perf_counter, sleep
 
 from sqlalchemy import case, func
 from sqlalchemy.orm import raiseload, selectinload
@@ -65,7 +65,7 @@ import json
 
 from uuid import UUID
 
-from sqlalchemy.exc import IntegrityError
+from sqlalchemy.exc import IntegrityError, OperationalError, SQLAlchemyError
 from werkzeug.exceptions import HTTPException
 
 from .models import SafetyInspectionMobileOperation
@@ -1514,6 +1514,58 @@ def safety_inspection_offline_details() -> Any:
         return jsonify({"message": "Bitte 1 bis 50 gültige Prüfaufträge angeben."}), 400
 
     ids = list(dict.fromkeys(ids))
+    max_attempts = 3
+    conflicts = 0
+    for attempt in range(1, max_attempts + 1):
+        try:
+            items = _offline_inspection_jobs(ids, user, lock=True)
+            for item in items:
+                if can_edit_safety_inspection_job(item, user):
+                    lock_playground_scope(item)
+            db.session.commit()
+            break
+        except OperationalError as exc:
+            db.session.rollback()
+            if not exc.orig.args or exc.orig.args[0] != 1020:
+                raise
+            conflicts = attempt
+            current_app.logger.warning(
+                "safety_inspection_offline_details_conflict db_error=1020 attempt=%s job_count=%s",
+                attempt, len(ids),
+            )
+            if attempt < max_attempts:
+                sleep(0.05 * attempt)
+            user = current_api_user()
+    else:
+        items = _offline_inspection_jobs(ids, user, lock=False)
+
+    fallback = conflicts == max_attempts
+    by_id = {item.id: item for item in items}
+    allowances = inspection_time_allowances(items)
+    details = []
+    read_only_ids = []
+    for job_id in ids:
+        if job_id not in by_id:
+            continue
+        job = by_id[job_id]
+        detail = serialize_safety_inspection_job(job, user, include_details=True, allowances=allowances)
+        if (
+            fallback and detail["can_edit"]
+            and job.playground_id is not None and job.scope_locked_at is None
+        ):
+            detail["can_edit"] = False
+            read_only_ids.append(job_id)
+        details.append(detail)
+
+    if conflicts:
+        _record_offline_details_conflict(user, list(by_id), conflicts, fallback, read_only_ids)
+    return jsonify({
+        "items": details,
+        "unavailable_ids": [job_id for job_id in ids if job_id not in by_id],
+    })
+
+
+def _offline_inspection_jobs(ids: list[int], user: User, *, lock: bool) -> list[SafetyInspectionJob]:
     query = SafetyInspectionJob.query.filter(SafetyInspectionJob.id.in_(ids))
     if request.headers.get("X-WattNu-Playgrounds") != "1":
         query = query.filter(SafetyInspectionJob.playground_id.is_(None))
@@ -1522,7 +1574,9 @@ def safety_inspection_offline_details() -> Any:
     if allowed_ids is not None:
         query = query.filter(SafetyInspectionJob.assigned_user_id.in_(allowed_ids))
 
-    items = query.with_for_update().options(
+    if lock:
+        query = query.with_for_update()
+    return query.options(
         selectinload(SafetyInspectionJob.playground),
         selectinload(SafetyInspectionJob.group),
         selectinload(SafetyInspectionJob.template_version).selectinload(
@@ -1544,20 +1598,27 @@ def safety_inspection_offline_details() -> Any:
         ).selectinload(SafetyInspectionDefect.commission_links),
     ).all()
 
-    for item in items:
-        if can_edit_safety_inspection_job(item, user):
-            lock_playground_scope(item)
-    db.session.commit()
-    by_id = {item.id: item for item in items}
-    allowances = inspection_time_allowances(items)
-    return jsonify({
-        "items": [
-            serialize_safety_inspection_job(by_id[job_id], user, include_details=True, allowances=allowances)
-            for job_id in ids
-            if job_id in by_id
-        ],
-        "unavailable_ids": [job_id for job_id in ids if job_id not in by_id],
-    })
+
+def _record_offline_details_conflict(
+    user: User, job_ids: list[int], conflicts: int, fallback: bool, read_only_ids: list[int],
+) -> None:
+    try:
+        audit(
+            "safety_inspection.offline_details_conflict",
+            "safety_inspection_job",
+            job_ids[0] if len(job_ids) == 1 else None,
+            {
+                "job_ids": job_ids,
+                "conflicts": conflicts,
+                "fallback": fallback,
+                "read_only_ids": read_only_ids,
+            },
+            actor_user_id=user.id,
+        )
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("safety_inspection_offline_details_audit_failed")
 
 
 def _apply_inspection_visit(

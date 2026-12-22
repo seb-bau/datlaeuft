@@ -82,3 +82,23 @@ class PlaygroundRebuildMariaDBTests(unittest.TestCase):
 
     def test_parallel_independent_confirmations_reject_the_stale_preview(self):
         self.concurrent_rebuilds(same_operation=False)
+
+    def test_offline_details_retry_reads_the_concurrently_updated_job(self):
+        job = self.generate()
+        db.session.commit()
+        self.assertIsNone(job.overall_note)
+        with db.engine.begin() as writer:
+            writer.execute(
+                text("UPDATE safety_inspection_job SET overall_note = :note WHERE id = :id"),
+                {"note": "Parallel gespeichert", "id": job.id},
+            )
+
+        with self.assertLogs(self.app.logger, level="WARNING") as logs:
+            response = self.client.post(
+                "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+            )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["items"][0]["overall_note"], "Parallel gespeichert")
+        self.assertIsNotNone(job.scope_locked_at)
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
+        self.assertIn("1020", logs.output[0])
