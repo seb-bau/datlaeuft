@@ -125,6 +125,103 @@ class InspectionTests(TestCase):
             self.assertEqual({row.entity_id for row in logs}, {preview["control"]["preview_id"]})
             self.assertEqual({row.actor_user_id for row in logs}, {self.manager_id})
 
+    def equipment_commands(self, count=2):
+        with self.app.app_context():
+            site = Playground(name="Zielplatz", economic_unit_erp_id=7, created_by_user_id=self.manager_id)
+            kind = PlaygroundEquipmentType(name="Wippe")
+            db.session.add_all([site, kind])
+            db.session.commit()
+            return [
+                {
+                    "action": "equipment_create",
+                    "ids": {"playground_id": site.id},
+                    "fields": {
+                        "identifier": f"W{i}",
+                        "name": f"Wippe {i}",
+                        "equipment_type_id": kind.id,
+                        "status": "existing",
+                        "inventory_recorded_on": "2026-01-01",
+                        "requires_operational_inspection": False,
+                        "change_reason": "Kopie",
+                    },
+                }
+                for i in range(1, count + 1)
+            ]
+
+    def test_batch_copies_equipment_to_one_playground(self):
+        commands = self.equipment_commands(8)
+        preview = self.batch(*commands)
+        result = self.apply(preview)
+        self.assertTrue(result["Speicherung"], result)
+        self.assertEqual(result["Anzahl"], 8)
+        with self.app.app_context():
+            site = Playground.query.one()
+            self.assertEqual((site.revision, site.site_revision), (9, 1))
+            expected = [cmd["fields"]["identifier"] for cmd in commands]
+            self.assertCountEqual([row.identifier for row in site.equipment], expected)
+            self.assertTrue(all(not row.requires_operational_inspection for row in site.equipment))
+            logs = AuditLog.query.filter_by(
+                action="machma_mcp.inspection", entity_id=preview["control"]["preview_id"]
+            )
+            self.assertEqual(logs.count(), 8)
+
+    def test_batch_rejects_inventory_change_since_preview(self):
+        first, second, other = self.equipment_commands(3)
+        preview = self.batch(first, second)
+        self.apply(self.preview(other["action"], other["fields"], **other["ids"]))
+        with patch("machma_mcp.write.service.dispatch") as dispatch:
+            result = self.apply(preview)
+            self.assertFalse(result["Speicherung"])
+            self.assertIn("Zwischenzeitliche Änderung", result["Meldungen"][0])
+            dispatch.assert_not_called()
+        with self.app.app_context():
+            self.assertEqual(PlaygroundEquipment.query.one().identifier, "W3")
+
+    def test_batch_duplicate_equipment_identifier_rolls_back_inventory(self):
+        first, second, third = self.equipment_commands(3)
+        third["fields"]["identifier"] = first["fields"]["identifier"]
+        result = self.apply(self.batch(first, second, third))
+        self.assertFalse(result["Speicherung"])
+        self.assertIn("Änderung 3 von 3", result["Meldungen"][0])
+        with self.app.app_context():
+            self.assertEqual(PlaygroundEquipment.query.count(), 0)
+            self.assertEqual(Playground.query.one().revision, 1)
+            self.assertEqual(AuditLog.query.count(), 0)
+
+    def test_batch_equipment_does_not_refresh_a_playground_edit(self):
+        first, second = self.equipment_commands()
+        edit = {"action": "playground_edit", "ids": first["ids"], "fields": {"name": "Anderer Name"}}
+        result = self.apply(self.batch(first, edit, second))
+        self.assertFalse(result["Speicherung"])
+        self.assertIn("Änderung 2 von 3", result["Meldungen"][0])
+        self.assertIn("Zwischenzeitliche Änderung", result["Meldungen"][0])
+        with self.app.app_context():
+            self.assertEqual(Playground.query.one().name, "Zielplatz")
+            self.assertEqual(PlaygroundEquipment.query.count(), 0)
+
+    def test_batch_equipment_edits_still_check_each_device(self):
+        self.assertTrue(self.apply(self.batch(*self.equipment_commands()))["Speicherung"])
+        with self.app.app_context():
+            first, second = PlaygroundEquipment.query.order_by(PlaygroundEquipment.id).all()
+            first_id, second_id, site_id = first.id, second.id, first.playground_id
+
+        def edit(device_id, location):
+            return {
+                "action": "equipment_edit",
+                "ids": {"playground_id": site_id, "equipment_id": device_id},
+                "fields": {"location": location, "change_reason": "Standort"},
+            }
+
+        result = self.apply(self.batch(edit(first_id, "Links"), edit(second_id, "Rechts")))
+        self.assertTrue(result["Speicherung"], result)
+        result = self.apply(self.batch(edit(first_id, "Vorne"), edit(first_id, "Hinten")))
+        self.assertFalse(result["Speicherung"])
+        self.assertIn("Zwischenzeitliche Änderung", result["Meldungen"][0])
+        with self.app.app_context():
+            self.assertEqual(db.session.get(PlaygroundEquipment, first_id).location, "Links")
+            self.assertEqual(db.session.get(PlaygroundEquipment, second_id).location, "Rechts")
+            self.assertEqual(Playground.query.one().revision, 5)
+
     def test_mixed_batch_with_web_validation_failure_rolls_back_every_action(self):
         schedule = {"action": "schedule_edit", "ids": {"schedule_id": self.schedule_id}, "fields": {"name": "Neu"}}
         preview = self.batch(schedule, self.category("Haus"), self.category(" HAUS "))
