@@ -1,5 +1,6 @@
 import hashlib
 import json
+from dataclasses import dataclass
 from datetime import date
 
 from app import models
@@ -16,6 +17,25 @@ from .actions import ACTIONS
 
 class Rejected(ValueError):
     pass
+
+
+@dataclass(frozen=True)
+class InventoryUpdate:
+    original: dict
+    expected: dict
+
+    @classmethod
+    def after_write(cls, before, previous):
+        site = models.Playground
+        revision, updated_at = db.session.execute(
+            db.select(site.revision, site.updated_at).where(site.id == before["id"]).with_for_update()
+        ).one()
+        if revision == before["revision"] and updated_at == before["updated_at"]:
+            return previous
+        if revision != before["revision"] + 1:
+            raise Rejected("Unerwartete Änderung am Spielplatz. Bitte eine neue Vorschau erstellen.")
+        expected = {**before, "revision": revision, "updated_at": updated_at}
+        return cls(previous.original if previous else before, expected)
 
 
 MODELS = {
@@ -90,7 +110,7 @@ def commission_context(defect, values, lock):
     return result
 
 
-def state(command, lock=False):
+def state(command, lock=False, *, inventory_update=None):
     key = command.action
     spec = ACTIONS[key]
     values = command.fields
@@ -318,7 +338,12 @@ def state(command, lock=False):
                 except ValueError as exc:
                     raise Rejected(str(exc)) from exc
                 info["Prüfer"] = user.display_name
-    stamp = digest([snapshot, defaults, info])
+    compared = snapshot
+    if inventory_update is not None:
+        if snapshot["playground_id"] != inventory_update.expected:
+            raise Rejected("Zwischenzeitliche Änderung erkannt. Bitte eine neue Vorschau erstellen.")
+        compared = {**snapshot, "playground_id": inventory_update.original}
+    stamp = digest([compared, defaults, info])
     return info, defaults, stamp, item, snapshot
 
 

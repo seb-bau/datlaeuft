@@ -15,7 +15,7 @@ from ..core.contract import Approval, Batch, Command, Page, Upload
 from .actions import ACTIONS, GUIDE
 from .forms import REQUIRED, check_fields, require_fields, target_changes
 from .session import CAPACITY, TTL, Session
-from .state import Rejected, choices, digest, state
+from .state import InventoryUpdate, Rejected, choices, digest, state
 from .web import batch_transaction, dispatch
 
 
@@ -24,6 +24,12 @@ class Change:
     command: Command
     upload: tuple | None
     stamp: str
+
+    @property
+    def equipment_site_id(self):
+        if self.command.action in {"equipment_create", "equipment_edit"}:
+            return self.command.ids["playground_id"]
+        return None
 
 
 @dataclass(frozen=True)
@@ -227,9 +233,9 @@ class Inspections:
             },
         }
 
-    def recheck(self, actor, change):
+    def recheck(self, actor, change, *, inventory_update=None):
         authorize(actor, change.command.action)
-        data = state(change.command, lock=self.allow_apply)
+        data = state(change.command, lock=self.allow_apply, inventory_update=inventory_update)
         _, stamp = proposal(change.command, data, change.upload)
         if stamp != change.stamp:
             raise Rejected("Zwischenzeitliche Änderung erkannt. Bitte eine neue Vorschau erstellen.")
@@ -263,15 +269,23 @@ class Inspections:
             actor = account(self.identity)
             if self.owner(actor) != owner:
                 raise Rejected("Die Berechtigung hat sich geändert.")
+            last_equipment_change = {}
             for change in changes:
                 self.recheck(actor, change)
+                if change.equipment_site_id is not None:
+                    last_equipment_change[change.equipment_site_id] = change
+            inventory = {}
             for index, change in enumerate(changes, 1):
                 db.session.expire_all()
-                data = self.recheck(actor, change)
+                site_id = change.equipment_site_id
+                previous = inventory.get(site_id)
                 try:
+                    data = self.recheck(actor, change, inventory_update=previous)
                     result = dispatch(change.command, actor, data, change.upload, operation)
+                    if result["Status"] != "Bestätigt" or not result["Speicherung"]:
+                        raise Rejected("Die Änderung wurde nicht bestätigt.")
+                    if site_id is not None and last_equipment_change[site_id] is not change:
+                        inventory[site_id] = InventoryUpdate.after_write(data[4]["playground_id"], previous)
                 except Rejected as exc:
                     raise Rejected(f"Änderung {index} von {len(changes)}. {exc}") from exc
-                if result["Status"] != "Bestätigt" or not result["Speicherung"]:
-                    raise Rejected(f"Änderung {index} wurde nicht bestätigt.")
         return {"Status": "Bestätigt", "Speicherung": True, "Anzahl": len(changes), "Vorgang": operation}
