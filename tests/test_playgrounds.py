@@ -1,5 +1,5 @@
 from copy import deepcopy
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 import re
 from tempfile import TemporaryDirectory
@@ -9,6 +9,7 @@ from uuid import uuid4
 
 from flask import Flask, g
 from flask_jwt_extended import create_access_token
+from pypdf import PdfReader
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
 
@@ -32,6 +33,7 @@ from app.playground_service import (
     generate_playground_inspections,
     record_playground_change,
 )
+from app.safety_inspection_document import create_safety_inspection_protocol
 from app.safety_inspection_service import create_safety_inspection_template
 
 
@@ -278,6 +280,20 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.json)
         self.assertEqual(supplement.time_entry.minutes, 8)
         self.assertIsNone(job.time_entry)
+
+    def test_protocol_shows_berlin_time_across_midnight_and_dst_change(self):
+        job = self.generate()
+        job.results[0].state = "no_defect"
+        job.results[0].checked_at = datetime(2026, 3, 28, 23, 55)
+        job.status = "completed"
+        job.completed_at = datetime(2026, 3, 29, 1, 5, tzinfo=timezone.utc)
+        job.completed_by = self.manager
+
+        protocol = create_safety_inspection_protocol(job, self.manager)
+        pdf = PdfReader(Path(self.app.instance_path, protocol.document_filename))
+        text = " ".join(page.extract_text() for page in pdf.pages)
+        self.assertIn("29.03.2026 00:55", text)
+        self.assertIn("29.03.2026 03:05", text)
 
     def test_closed_job_and_protocol_survive_inventory_change(self):
         self.equipment("A")

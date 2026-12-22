@@ -21,9 +21,10 @@ from .models import (
     SafetyInspectionResultState,
     User,
     WowiCompanyCode,
+    utc_now,
 )
 from .photo_service import commission_photo_path
-from .utils import ensure_utc
+from .utils import ensure_utc, format_local_datetime
 
 
 class SafetyInspectionDocumentError(
@@ -87,9 +88,7 @@ def format_datetime(
     if value is None:
         return ""
 
-    return value.strftime(
-        "%d.%m.%Y %H:%M"
-    )
+    return format_local_datetime(value)
 
 
 def safe_filename(value: str) -> str:
@@ -326,9 +325,7 @@ def document_context(
                 0,
             ),
         },
-        "created_at": format_datetime(
-            datetime.now().astimezone()
-        ),
+        "created_at": format_datetime(utc_now()),
     }
 
 
