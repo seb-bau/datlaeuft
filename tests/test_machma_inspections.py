@@ -148,6 +148,51 @@ class InspectionTests(TestCase):
                 for i in range(1, count + 1)
             ]
 
+    def test_equipment_create_without_reason_requires_active_status(self):
+        command = self.equipment_commands(1)[0]
+        fields = command["fields"]
+        del fields["change_reason"]
+        with self.assertRaisesRegex(Rejected, "Grund"):
+            self.batch(command)
+        fields["status"] = "active"
+        del fields["inventory_recorded_on"]
+        result = self.apply(self.batch(command))
+        self.assertTrue(result["Speicherung"], result)
+        with self.app.app_context():
+            device = PlaygroundEquipment.query.one()
+            self.assertEqual(device.status, "active")
+            self.assertIsNone(device.inventory_recorded_on)
+            self.assertIsNone(device.active_from)
+            self.assertIsNone(device.commissioning_reference)
+
+    def test_equipment_activation_requires_only_status(self):
+        command = self.equipment_commands(1)[0]
+        self.apply(self.preview(command["action"], command["fields"], **command["ids"]))
+        with self.app.app_context():
+            device = PlaygroundEquipment.query.one()
+            device_id = device.id
+            recorded_on = device.inventory_recorded_on
+        preview = self.preview(
+            "equipment_edit", {"status": "active"}, equipment_id=device_id, **command["ids"]
+        )
+        result = self.apply(preview)
+        self.assertTrue(result["Speicherung"], result)
+        with self.app.app_context():
+            device = PlaygroundEquipment.query.one()
+            self.assertEqual(device.status, "active")
+            self.assertEqual(device.inventory_recorded_on, recorded_on)
+            self.assertFalse(device.requires_operational_inspection)
+            self.assertIsNone(device.installed_on)
+            self.assertIsNone(device.active_from)
+            self.assertIsNone(device.commissioning_reference)
+        with self.assertRaisesRegex(Rejected, "Grund"):
+            self.preview(
+                "equipment_edit",
+                {"status": "active", "name": "Umbenannt"},
+                equipment_id=device_id,
+                **command["ids"],
+            )
+
     def test_batch_copies_equipment_to_one_playground(self):
         commands = self.equipment_commands(8)
         preview = self.batch(*commands)

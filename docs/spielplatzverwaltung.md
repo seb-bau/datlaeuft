@@ -84,9 +84,11 @@ Die Änderung gilt für neue und noch unbearbeitete Aufträge der geänderten Pr
 
 In MachMa! unterstützen `equipment_create` und `equipment_edit` die Felder `requires_visual_inspection`, `requires_operational_inspection` und `requires_annual_inspection`. Mit `true` ist die Prüfung erforderlich, mit `false` entfällt sie. Beim Bearbeiten bleiben nicht angegebene Einstellungen erhalten. Die Migration `df7c91e24a63` übernimmt eine bisherige Ausnahme für alle drei Prüfarten. Alle übrigen Geräte behalten alle drei Prüfarten.
 
-Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Die Freigabe erfordert Einbaudatum, Freigabedatum und einen Verweis auf die dokumentierte Abnahme. Dieser Verweis dokumentiert eine außerhalb des Regelprüfauftrags erfolgte Abnahme; er ersetzt keine fachliche Prüfung. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Es werden keine Geräte mit Nachweisen gelöscht.
+Für den Wechsel zu **In Betrieb** wählen Sie den Status und speichern. Einbaudatum, Freigabedatum, Abnahmenachweis und Änderungsgrund sind dafür optional. Beim Anlegen eines Geräts mit diesem Status genügen Gerätekennung, Bezeichnung und Gerätetyp. In MachMa! reicht für den Wechsel bei einem vorhandenen Gerät das Feld `status` mit dem Wert `active`. Ohne eigenen Änderungsgrund protokolliert MachMa! den Statuswechsel.
 
-Bereits vorhandene Geräte ohne übernommene Abnahmeunterlagen können ausdrücklich als „Bestandsgerät – Abnahmenachweis offen“ erfasst werden. Sie gehören ab dem Datum der Bestandserfassung zum Prüfumfang. Die Bestandserfassung bestätigt weder einen früheren Einbau noch eine Abnahme oder Freigabe. Der Wechsel zu „In Betrieb“ erfordert weiterhin die tatsächlichen Freigabeangaben. Auch ein gesperrtes oder inzwischen abgebautes Bestandsgerät bleibt zeitlich nachvollziehbar.
+Die ausgewählten Regelprüfungen berücksichtigen ein Gerät ohne Datumsangaben sofort. Ist ein Freigabedatum angegeben, gilt es ab diesem Tag. Ohne Freigabedatum wird ein eingetragenes Einbaudatum berücksichtigt. Leere Felder bleiben leer. Der Status allein dokumentiert keine Abnahme.
+
+Geplante oder noch nicht freigegebene Geräte gehören nicht zu regulären Prüfungen. Geräte mit dem Status „Bestandsgerät – Abnahmenachweis offen“ gehören ab dem Datum der Bestandserfassung zum Prüfumfang. Die Bestandserfassung bestätigt weder einen früheren Einbau noch eine Abnahme oder Freigabe. Gesperrte Geräte bleiben in Regelprüfungen sichtbar. Ein Abbaudatum wirkt ab dem angegebenen Tag. Die Historie mit den bisherigen Nachweisen bleibt erhalten.
 
 ## Geänderte Prüfvorgaben
 

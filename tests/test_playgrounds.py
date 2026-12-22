@@ -454,6 +454,80 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(job.protocols[0].document_sha256, digest)
         self.assertEqual(len(job.supplements), 1)
 
+    def test_status_alone_activates_a_planned_device_for_inspection(self):
+        from app.models import AuditLog
+
+        device = PlaygroundEquipment(
+            playground=self.playground,
+            equipment_type=self.equipment_type,
+            identifier="A",
+            name="Wippe",
+            status="planned",
+            location="Am Eingang",
+            requires_annual_inspection=False,
+        )
+        db.session.add(device)
+        job = self.generate()
+        db.session.commit()
+        self.assertEqual(len(job.results), 1)
+        response = self.web().post(
+            f"/admin/safety-inspections/playgrounds/{self.playground.id}/equipment/{device.id}",
+            data={"revision": str(device.revision), "status": "active"},
+        )
+        self.assertEqual(response.status_code, 302, response.data)
+        self.assertEqual(device.status, "active")
+        self.assertEqual(device.location, "Am Eingang")
+        self.assertFalse(device.requires_annual_inspection)
+        self.assertIsNone(device.installed_on)
+        self.assertIsNone(device.active_from)
+        self.assertIsNone(device.inventory_recorded_on)
+        self.assertIsNone(device.commissioning_reference)
+        self.assertEqual(job.results[1].equipment_id, device.id)
+        entry = AuditLog.query.filter_by(action="playground.inventory_changed").one()
+        self.assertEqual(entry.metadata_json["reason"], "Status auf „In Betrieb“ gesetzt.")
+
+    def test_active_device_can_be_created_with_only_its_basic_details(self):
+        response = self.web().post(
+            f"/admin/safety-inspections/playgrounds/{self.playground.id}/equipment/new",
+            data={
+                "identifier": "A",
+                "name": "Wippe",
+                "equipment_type_id": str(self.equipment_type.id),
+                "status": "active",
+            },
+        )
+        self.assertEqual(response.status_code, 302, response.data)
+        device = PlaygroundEquipment.query.one()
+        self.assertEqual(device.status, "active")
+        self.assertIsNone(device.active_from)
+        self.assertIsNone(device.installed_on)
+        self.assertIsNone(device.commissioning_reference)
+        self.assertEqual(SafetyInspectionJob.query.one().results[1].equipment_id, device.id)
+
+    def test_activation_respects_optional_dates(self):
+        manager = self.web()
+        url = f"/admin/safety-inspections/playgrounds/{self.playground.id}/equipment/new"
+        tomorrow = self.today + timedelta(days=1)
+        fields = {
+            "identifier": "A",
+            "name": "Wippe",
+            "equipment_type_id": str(self.equipment_type.id),
+            "status": "active",
+            "installed_on": tomorrow.isoformat(),
+            "active_from": self.today.isoformat(),
+        }
+        response = manager.post(url, data=fields)
+        self.assertIn("Das Freigabedatum darf nicht vor dem Einbau liegen.".encode(), response.data)
+        self.assertIn(b'data-original-status="planned"', response.data)
+        self.assertEqual(PlaygroundEquipment.query.count(), 0)
+        fields["active_from"] = ""
+        response = manager.post(url, data=fields)
+        self.assertEqual(response.status_code, 302, response.data)
+        job = SafetyInspectionJob.query.one()
+        self.assertEqual(len(job.results), 1)
+        generate_playground_inspections(tomorrow)
+        self.assertEqual(len(job.results), 2)
+
     def test_future_release_is_included_only_when_effective(self):
         equipment = self.equipment("A")
         equipment.active_from = self.today + timedelta(days=2)

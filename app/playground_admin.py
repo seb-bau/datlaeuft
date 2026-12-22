@@ -431,6 +431,7 @@ def equipment_edit(playground_id, equipment_id=None):
         item.playground_id is not None and item.playground_id != playground.id
     ):
         abort(404)
+    original_status = item.status
     if request.method == "POST":
         try:
             if equipment_id:
@@ -438,36 +439,53 @@ def equipment_edit(playground_id, equipment_id=None):
             previous = (
                 item.equipment_type_id,
                 item.status,
+                item.installed_on,
                 item.active_from,
                 item.inventory_recorded_on,
                 item.removed_on,
                 item.location,
                 item.model,
             )
-            item.identifier = text_field("identifier", 100, True)
-            item.name = text_field("name", required=True)
-            item.equipment_type = db.session.get(
-                PlaygroundEquipmentType, integer_field("equipment_type_id", True)
-            )
+            status = request.form.get("status", "planned")
+            activating = status == "active" and original_status != "active"
+
+            def should_update(field):
+                return not activating or equipment_id is None or field in request.form
+
+            if should_update("identifier"):
+                item.identifier = text_field("identifier", 100, True)
+            if should_update("name"):
+                item.name = text_field("name", required=True)
+            if should_update("equipment_type_id"):
+                item.equipment_type = db.session.get(
+                    PlaygroundEquipmentType, integer_field("equipment_type_id", True)
+                )
             for name in ("manufacturer", "model", "serial_number"):
-                setattr(item, name, text_field(name))
+                if should_update(name):
+                    setattr(item, name, text_field(name))
             for name in (
                 "location",
                 "documentation_reference",
                 "commissioning_reference",
             ):
-                setattr(item, name, text_field(name, 10000))
-            item.status = request.form.get("status", "planned")
+                if should_update(name):
+                    setattr(item, name, text_field(name, 10000))
+            item.status = status
             changed_kinds = read_inspection_settings(item)
             for name in ("installed_on", "active_from", "inventory_recorded_on", "removed_on"):
-                setattr(item, name, date_field(name))
+                if should_update(name):
+                    setattr(item, name, date_field(name))
             validate_equipment(item)
-            reason = text_field("change_reason", 2000, True)
+            reason = (
+                text_field("change_reason", 2000, required=not activating)
+                or "Status auf „In Betrieb“ gesetzt."
+            )
             db.session.add(item)
             db.session.flush()
             if not equipment_id or previous != (
                 item.equipment_type_id,
                 item.status,
+                item.installed_on,
                 item.active_from,
                 item.inventory_recorded_on,
                 item.removed_on,
@@ -492,6 +510,7 @@ def equipment_edit(playground_id, equipment_id=None):
         "admin/playground_equipment_form.html",
         kinds=inspection_labels(),
         item=item,
+        original_status=original_status,
         playground=playground,
         types=PlaygroundEquipmentType.query.order_by(
             PlaygroundEquipmentType.name

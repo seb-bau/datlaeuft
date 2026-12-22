@@ -92,18 +92,18 @@ def validate_equipment(equipment):
         raise ValueError("Bitte einen aktiven Gerätetyp auswählen.")
     if equipment.status == "existing" and equipment.inventory_recorded_on is None:
         raise ValueError("Bitte das Datum der Bestandserfassung angeben.")
-    if equipment.status == "active" or (
-        equipment.status == "blocked" and equipment.inventory_recorded_on is None
+    blocked_without_inventory = equipment.status == "blocked" and equipment.inventory_recorded_on is None
+    if blocked_without_inventory and not (
+        equipment.installed_on and equipment.active_from and equipment.commissioning_reference
     ):
-        if equipment.active_from is None or not equipment.commissioning_reference:
-            raise ValueError(
-                "Für die Inbetriebnahme sind Freigabedatum und Abnahmenachweis erforderlich."
-            )
-        if (
-            equipment.installed_on is None
-            or equipment.active_from < equipment.installed_on
-        ):
-            raise ValueError("Das Freigabedatum darf nicht vor dem Einbau liegen.")
+        raise ValueError("Bitte die Bestandserfassung oder Einbau, Freigabe und Abnahmenachweis angeben.")
+    if (
+        (equipment.status == "active" or blocked_without_inventory)
+        and equipment.installed_on
+        and equipment.active_from
+        and equipment.active_from < equipment.installed_on
+    ):
+        raise ValueError("Das Freigabedatum darf nicht vor dem Einbau liegen.")
     if equipment.status == "removed" and equipment.removed_on is None:
         raise ValueError("Bitte das Datum des Abbaus angeben.")
     if (
@@ -170,22 +170,19 @@ def validate_playground_plan(group):
 
 
 def inventory_equipment(playground, on):
+    today = date.today()
+
+    def included(equipment):
+        if equipment.removed_on and equipment.removed_on <= on:
+            return False
+        if equipment.status == "active":
+            return (equipment.active_from or equipment.installed_on or today) <= on
+        if equipment.status in {"existing", "blocked", "removed"}:
+            return (equipment.active_from or equipment.inventory_recorded_on or date.max) <= on
+        return False
+
     return sorted(
-        (
-            equipment
-            for equipment in playground.equipment
-            if (
-                equipment.active_from
-                or (
-                    equipment.inventory_recorded_on
-                    if equipment.status in {"existing", "blocked", "removed"}
-                    else None
-                )
-                or date.max
-            ) <= on
-            and (equipment.removed_on is None or equipment.removed_on > on)
-            and equipment.status in {"existing", "active", "blocked", "removed"}
-        ),
+        (equipment for equipment in playground.equipment if included(equipment)),
         key=lambda value: value.identifier,
     )
 

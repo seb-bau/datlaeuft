@@ -86,6 +86,10 @@ def group_delta(command, defaults):
 
 def proposal(command, data, upload):
     info, defaults, stamp = data[:3]
+    if command.action in {"equipment_create", "equipment_edit"}:
+        activating = command.fields.get("status") == "active" and defaults.get("status") != "active"
+        if not activating and not str(command.fields.get("change_reason", "")).strip():
+            raise Rejected("Bitte einen Grund für die Bestandsänderung angeben.")
     if "Beauftragung" in info:
         if not info["Beauftragung"]["Aufträge aktiviert"]:
             raise Rejected("Für diese Prüfgruppe sind Mängelaufträge deaktiviert.")
