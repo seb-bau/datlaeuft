@@ -856,6 +856,7 @@ def ticket_ai_sync_context():
 
 
 def mobile_sync_report_groups():
+    from .mobile_sync_reports import INSPECTION_DETAILS_PREFIX
     from .models import MobileSyncReport
 
     rows = db.session.execute(
@@ -868,6 +869,7 @@ def mobile_sync_report_groups():
         group = groups.setdefault(report.user_id, {"name": display_name, "devices": []})
         group["devices"].append({
             "id": report.device_id[:8],
+            "server_side": report.device_id.startswith(INSPECTION_DETAILS_PREFIX),
             "app_version": report.app_version,
             "app_build": report.app_build,
             "reported_at": format_local_datetime(report.reported_at),

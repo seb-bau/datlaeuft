@@ -7,6 +7,49 @@ from sqlalchemy import select
 from .extensions import db
 from .models import MobileSyncReport, User, utc_now
 
+INSPECTION_DETAILS_PREFIX = "offline-details:"
+
+
+def update_inspection_detail_issues(user_id: int, job_ids: list[int], read_only_ids: set[int]) -> None:
+    keys = {f"{INSPECTION_DETAILS_PREFIX}{job_id}": job_id for job_id in job_ids}
+    if not keys:
+        return
+    reports = {
+        report.device_id: report
+        for report in db.session.scalars(
+            select(MobileSyncReport).where(
+                MobileSyncReport.user_id == user_id,
+                MobileSyncReport.device_id.in_(list(keys)),
+            )
+        )
+    }
+    if not reports and not read_only_ids:
+        return
+
+    now = utc_now()
+    for key, job_id in keys.items():
+        report = reports.get(key)
+        if job_id not in read_only_ids:
+            if report is not None:
+                db.session.delete(report)
+            continue
+
+        if report is None:
+            report = MobileSyncReport(
+                user_id=user_id, device_id=key, app_version="", app_build="", total_entries=1,
+            )
+            db.session.add(report)
+        report.reported_at = now
+        report.entries = [{
+            "module": "inspections",
+            "entity_id": job_id,
+            "title": "Offline-Details der Spielplatzprüfung",
+            "created_at": now.isoformat(),
+            "error": "Der Prüfumfang konnte nach drei Versuchen nicht festgeschrieben werden. Der Auftrag ist vorübergehend nur lesbar.",
+            "error_code": "Datenbankkonflikt 1020",
+        }]
+    db.session.commit()
+
 
 def report_text(value, limit):
     if not isinstance(value, str):

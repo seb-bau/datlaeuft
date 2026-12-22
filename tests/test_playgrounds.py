@@ -12,11 +12,14 @@ from flask_jwt_extended import create_access_token
 from pypdf import PdfReader
 from sqlalchemy import text
 from sqlalchemy.engine import make_url
+from sqlalchemy.exc import OperationalError
 
 from app import create_app
 from app.extensions import db
 from app.models import (
+    AuditLog,
     BlacklistEntry,
+    MobileSyncReport,
     Playground,
     PlaygroundEquipment,
     PlaygroundEquipmentProfile,
@@ -31,6 +34,7 @@ from app.models import (
 )
 from app.playground_service import (
     generate_playground_inspections,
+    lock_playground_scope,
     record_playground_change,
 )
 from app.safety_inspection_document import create_safety_inspection_protocol
@@ -253,6 +257,137 @@ class PlaygroundTests(unittest.TestCase):
             f"/api/safety-inspections/{job.id}", headers=self.auth()
         ).json["item"]
         self.assertTrue(payload["playground"]["has_pending_supplements"])
+
+    def test_offline_details_roll_back_and_retry_a_record_change(self):
+        job = self.generate()
+        db.session.commit()
+        job_id = job.id
+        attempts = 0
+
+        def prepare(item):
+            nonlocal attempts
+            attempts += 1
+            self.assertIsNone(item.scope_locked_at)
+            lock_playground_scope(item)
+            if attempts == 1:
+                db.session.flush()
+                raise OperationalError("UPDATE", {}, Exception(1020, "Testkonflikt"))
+
+        with (
+            patch("app.safety_inspection_api.lock_playground_scope", side_effect=prepare),
+            self.assertLogs(self.app.logger, level="WARNING") as logs,
+        ):
+            response = self.client.post(
+                "/api/safety-inspections/offline-details",
+                json={"ids": [job_id, job_id, job_id + 1]}, headers=self.auth(),
+            )
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(attempts, 2)
+        self.assertEqual([item["id"] for item in response.json["items"]], [job_id])
+        self.assertEqual(response.json["unavailable_ids"], [job_id + 1])
+        self.assertIsNotNone(job.scope_locked_at)
+        self.assertEqual(AuditLog.query.filter_by(action="playground.inspection_scope_prepared").count(), 1)
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"])
+        self.assertIn("1020", logs.output[0])
+        self.assertIsNone(logs.records[0].exc_info)
+        self.assertNotIn("message", response.json)
+        self.assertEqual(MobileSyncReport.query.count(), 0)
+        self.assertNotIn("Datenbankkonflikt 1020", self.web().get("/admin/sync-health").get_data(as_text=True))
+
+    def test_offline_details_return_completed_job_silently_after_three_conflicts(self):
+        job = self.generate()
+        job.results[0].state = "no_defect"
+        job.status = "completed"
+        db.session.commit()
+        error = OperationalError("SELECT ... FOR UPDATE", {}, Exception(1020, "Testkonflikt"))
+        with (
+            patch.object(db.Query, "with_for_update", side_effect=error) as query,
+            self.assertLogs(self.app.logger, level="WARNING") as logs,
+        ):
+            response = self.client.post(
+                "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+            )
+        self.assertEqual(query.call_count, 3)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(set(response.json), {"items", "unavailable_ids"})
+        self.assertEqual(response.json["unavailable_ids"], [])
+        self.assertEqual(response.json["items"][0]["status"], "completed")
+        self.assertEqual(response.json["items"][0]["results"][0]["state"], "no_defect")
+        self.assertIsNone(job.scope_locked_at)
+        self.assertEqual([record.levelname for record in logs.records], ["WARNING"] * 3)
+        self.assertEqual(MobileSyncReport.query.count(), 0)
+
+    def test_offline_details_fallback_protects_unprepared_playground_scope(self):
+        job = self.generate()
+        db.session.commit()
+        error = OperationalError("SELECT ... FOR UPDATE", {}, Exception(1020, "Testkonflikt"))
+        with (
+            patch.object(db.Query, "with_for_update", side_effect=error),
+            self.assertLogs(self.app.logger, level="WARNING"),
+        ):
+            response = self.client.post(
+                "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json["items"][0]["can_edit"])
+        self.assertIsNone(job.scope_locked_at)
+        report = MobileSyncReport.query.one()
+        self.assertEqual(report.user_id, self.manager.id)
+        self.assertEqual(report.entries[0]["entity_id"], job.id)
+        page = self.web().get("/admin/sync-health")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Datenbankkonflikt 1020", page.get_data(as_text=True))
+        self.assertIn("Backend · Stand", page.get_data(as_text=True))
+        self.assertEqual(self.web(self.reader).get("/admin/sync-health").status_code, 403)
+        response = self.client.post(
+            "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+        )
+        self.assertTrue(response.json["items"][0]["can_edit"])
+        self.assertIsNotNone(job.scope_locked_at)
+        self.assertEqual(MobileSyncReport.query.count(), 0)
+        self.assertNotIn("Datenbankkonflikt 1020", self.web().get("/admin/sync-health").get_data(as_text=True))
+        with (
+            patch.object(db.Query, "with_for_update", side_effect=error),
+            self.assertLogs(self.app.logger, level="WARNING"),
+        ):
+            response = self.client.post(
+                "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+            )
+        self.assertTrue(response.json["items"][0]["can_edit"])
+        self.assertEqual(AuditLog.query.filter_by(action="playground.inspection_scope_prepared").count(), 1)
+        self.assertEqual(MobileSyncReport.query.count(), 0)
+
+    def test_offline_details_recheck_visibility_after_conflict(self):
+        job = self.generate()
+        db.session.commit()
+        error = OperationalError("SELECT ... FOR UPDATE", {}, Exception(1020, "Testkonflikt"))
+        with (
+            patch(
+                "app.safety_inspection_api.viewable_safety_inspection_user_ids",
+                side_effect=[None, set(), set(), set()],
+            ),
+            patch.object(db.Query, "with_for_update", side_effect=error),
+            self.assertLogs(self.app.logger, level="WARNING"),
+        ):
+            response = self.client.post(
+                "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+            )
+        self.assertEqual(response.json, {"items": [], "unavailable_ids": [job.id]})
+        self.assertIsNone(job.scope_locked_at)
+
+    def test_offline_details_do_not_retry_other_database_errors(self):
+        job = self.generate()
+        db.session.commit()
+        error = OperationalError("SELECT ... FOR UPDATE", {}, Exception(1054, "Unbekannte Spalte"))
+        with (
+            patch.object(db.Query, "all", side_effect=error) as query,
+            self.assertRaises(OperationalError) as caught,
+        ):
+            self.client.post(
+                "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+            )
+        self.assertIs(caught.exception, error)
+        self.assertEqual(query.call_count, 1)
 
     def test_supplement_accepts_its_own_time_without_suggesting_the_main_allowance_twice(self):
         self.base.time_allowance_minutes = 35

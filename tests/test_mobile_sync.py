@@ -241,6 +241,27 @@ class MobileSynchronizationTests(unittest.TestCase):
         self.assertIsNotNone(self.db.session.get(model, (2, device)))
         self.assertIsNotNone(self.db.session.get(model, (1, second_device)))
 
+    def test_inspection_detail_issues_are_cleared_per_user_and_job_without_touching_device_reports(self):
+        reports = importlib.import_module(self.package_name + ".mobile_sync_reports")
+        model = self.models.MobileSyncReport
+        device = str(uuid4())
+        reports.store_mobile_sync_report(1, {
+            "device_id": device, "app_version": "2.1.0", "app_build": "57",
+            "total_entries": 1, "entries": [{"module": "inspections", "title": "Prüfergebnis", "entity_id": 10}],
+        })
+        reports.update_inspection_detail_issues(1, [10, 11], {10, 11})
+        reports.update_inspection_detail_issues(1, [10], {10})
+        reports.update_inspection_detail_issues(2, [10], {10})
+        self.assertEqual(model.query.count(), 4)
+        reports.update_inspection_detail_issues(1, [10], set())
+        self.assertEqual(model.query.count(), 3)
+        self.assertEqual(self.db.session.get(model, (1, device)).entries[0]["title"], "Prüfergebnis")
+        outstanding = {
+            (row.user_id, row.entries[0]["entity_id"])
+            for row in model.query.all() if row.device_id != device
+        }
+        self.assertEqual(outstanding, {(1, 11), (2, 10)})
+
     def test_report_request_details_keep_statuses_but_exclude_queries_and_other_payload(self):
         device = str(uuid4())
         url = "/api/mobile/synchronization-report"
