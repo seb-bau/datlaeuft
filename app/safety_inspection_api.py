@@ -29,6 +29,7 @@ from .api import (
 from .audit import audit
 from .extensions import db
 from .inspection_category_icons import category_icon_response
+from .mobile_sync_reports import update_inspection_detail_issues
 from .models import (
     Playground,
     SafetyInspectionDefect,
@@ -1515,7 +1516,7 @@ def safety_inspection_offline_details() -> Any:
 
     ids = list(dict.fromkeys(ids))
     max_attempts = 3
-    conflicts = 0
+    fallback = False
     for attempt in range(1, max_attempts + 1):
         try:
             items = _offline_inspection_jobs(ids, user, lock=True)
@@ -1528,7 +1529,6 @@ def safety_inspection_offline_details() -> Any:
             db.session.rollback()
             if not exc.orig.args or exc.orig.args[0] != 1020:
                 raise
-            conflicts = attempt
             current_app.logger.warning(
                 "safety_inspection_offline_details_conflict db_error=1020 attempt=%s job_count=%s",
                 attempt, len(ids),
@@ -1538,12 +1538,12 @@ def safety_inspection_offline_details() -> Any:
             user = current_api_user()
     else:
         items = _offline_inspection_jobs(ids, user, lock=False)
+        fallback = True
 
-    fallback = conflicts == max_attempts
     by_id = {item.id: item for item in items}
     allowances = inspection_time_allowances(items)
     details = []
-    read_only_ids = []
+    read_only_ids = set()
     for job_id in ids:
         if job_id not in by_id:
             continue
@@ -1554,11 +1554,14 @@ def safety_inspection_offline_details() -> Any:
             and job.playground_id is not None and job.scope_locked_at is None
         ):
             detail["can_edit"] = False
-            read_only_ids.append(job_id)
+            read_only_ids.add(job_id)
         details.append(detail)
 
-    if conflicts:
-        _record_offline_details_conflict(user, list(by_id), conflicts, fallback, read_only_ids)
+    try:
+        update_inspection_detail_issues(user.id, list(by_id), read_only_ids)
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("safety_inspection_offline_details_report_failed")
     return jsonify({
         "items": details,
         "unavailable_ids": [job_id for job_id in ids if job_id not in by_id],
@@ -1597,28 +1600,6 @@ def _offline_inspection_jobs(ids: list[int], user: User, *, lock: bool) -> list[
             SafetyInspectionResult.defect
         ).selectinload(SafetyInspectionDefect.commission_links),
     ).all()
-
-
-def _record_offline_details_conflict(
-    user: User, job_ids: list[int], conflicts: int, fallback: bool, read_only_ids: list[int],
-) -> None:
-    try:
-        audit(
-            "safety_inspection.offline_details_conflict",
-            "safety_inspection_job",
-            job_ids[0] if len(job_ids) == 1 else None,
-            {
-                "job_ids": job_ids,
-                "conflicts": conflicts,
-                "fallback": fallback,
-                "read_only_ids": read_only_ids,
-            },
-            actor_user_id=user.id,
-        )
-        db.session.commit()
-    except SQLAlchemyError:
-        db.session.rollback()
-        current_app.logger.exception("safety_inspection_offline_details_audit_failed")
 
 
 def _apply_inspection_visit(

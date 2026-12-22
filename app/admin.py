@@ -856,6 +856,7 @@ def ticket_ai_sync_context():
 
 
 def mobile_sync_report_groups():
+    from .mobile_sync_reports import INSPECTION_DETAILS_PREFIX
     from .models import MobileSyncReport
 
     rows = db.session.execute(
@@ -868,6 +869,7 @@ def mobile_sync_report_groups():
         group = groups.setdefault(report.user_id, {"name": display_name, "devices": []})
         group["devices"].append({
             "id": report.device_id[:8],
+            "server_side": report.device_id.startswith(INSPECTION_DETAILS_PREFIX),
             "app_version": report.app_version,
             "app_build": report.app_build,
             "reported_at": format_local_datetime(report.reported_at),
@@ -881,24 +883,6 @@ def mobile_sync_report_groups():
             ],
         })
     return groups.values()
-
-
-def inspection_sync_conflicts():
-    rows = db.session.execute(
-        db.select(AuditLog, User.display_name)
-        .join(User, User.id == AuditLog.actor_user_id)
-        .where(AuditLog.action == "safety_inspection.offline_details_conflict")
-        .order_by(AuditLog.created_at.desc(), AuditLog.id.desc())
-        .limit(20)
-    )
-    return [
-        {
-            "name": display_name,
-            "time_label": format_local_datetime(event.created_at, "%d.%m.%Y %H:%M:%S"),
-            **event.metadata_json,
-        }
-        for event, display_name in rows
-    ]
 
 
 @admin_bp.get("/admin/sync-health")
@@ -971,7 +955,6 @@ def sync_health() -> Any:
         tenant_sync=tenant_notification_sync_context(),
         ticket_ai_sync=ticket_ai_sync_context(),
         mobile_sync_users=mobile_sync_report_groups(),
-        inspection_sync_conflicts=inspection_sync_conflicts(),
         mobile_sync_conflicts=mobile_sync_conflict_context(),
         health=full_snapshot(),
     )

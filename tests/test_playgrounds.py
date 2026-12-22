@@ -289,16 +289,8 @@ class PlaygroundTests(unittest.TestCase):
         self.assertIn("1020", logs.output[0])
         self.assertIsNone(logs.records[0].exc_info)
         self.assertNotIn("message", response.json)
-        entry = AuditLog.query.filter_by(action="safety_inspection.offline_details_conflict").one()
-        self.assertEqual(entry.actor_user_id, self.manager.id)
-        self.assertEqual(entry.metadata_json["job_ids"], [job_id])
-        self.assertEqual(entry.metadata_json["conflicts"], 1)
         self.assertEqual(MobileSyncReport.query.count(), 0)
-        page = self.web().get("/admin/sync-health")
-        self.assertEqual(page.status_code, 200)
-        self.assertIn("Nach Wiederholung geladen", page.get_data(as_text=True))
-        self.assertIn("Datenbankkonflikt 1020", page.get_data(as_text=True))
-        self.assertEqual(self.web(self.reader).get("/admin/sync-health").status_code, 403)
+        self.assertNotIn("Datenbankkonflikt 1020", self.web().get("/admin/sync-health").get_data(as_text=True))
 
     def test_offline_details_return_completed_job_silently_after_three_conflicts(self):
         job = self.generate()
@@ -321,10 +313,7 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(response.json["items"][0]["results"][0]["state"], "no_defect")
         self.assertIsNone(job.scope_locked_at)
         self.assertEqual([record.levelname for record in logs.records], ["WARNING"] * 3)
-        entry = AuditLog.query.filter_by(action="safety_inspection.offline_details_conflict").one()
-        self.assertTrue(entry.metadata_json["fallback"])
-        self.assertEqual(entry.metadata_json["conflicts"], 3)
-        self.assertEqual(entry.metadata_json["read_only_ids"], [])
+        self.assertEqual(MobileSyncReport.query.count(), 0)
 
     def test_offline_details_fallback_protects_unprepared_playground_scope(self):
         job = self.generate()
@@ -340,14 +329,21 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertFalse(response.json["items"][0]["can_edit"])
         self.assertIsNone(job.scope_locked_at)
-        entry = AuditLog.query.filter_by(action="safety_inspection.offline_details_conflict").one()
-        self.assertEqual(entry.metadata_json["read_only_ids"], [job.id])
+        report = MobileSyncReport.query.one()
+        self.assertEqual(report.user_id, self.manager.id)
+        self.assertEqual(report.entries[0]["entity_id"], job.id)
+        page = self.web().get("/admin/sync-health")
+        self.assertEqual(page.status_code, 200)
+        self.assertIn("Datenbankkonflikt 1020", page.get_data(as_text=True))
+        self.assertIn("Backend · Stand", page.get_data(as_text=True))
+        self.assertEqual(self.web(self.reader).get("/admin/sync-health").status_code, 403)
         response = self.client.post(
             "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
         )
         self.assertTrue(response.json["items"][0]["can_edit"])
         self.assertIsNotNone(job.scope_locked_at)
-        self.assertEqual(AuditLog.query.filter_by(action="safety_inspection.offline_details_conflict").count(), 1)
+        self.assertEqual(MobileSyncReport.query.count(), 0)
+        self.assertNotIn("Datenbankkonflikt 1020", self.web().get("/admin/sync-health").get_data(as_text=True))
         with (
             patch.object(db.Query, "with_for_update", side_effect=error),
             self.assertLogs(self.app.logger, level="WARNING"),
@@ -357,6 +353,7 @@ class PlaygroundTests(unittest.TestCase):
             )
         self.assertTrue(response.json["items"][0]["can_edit"])
         self.assertEqual(AuditLog.query.filter_by(action="playground.inspection_scope_prepared").count(), 1)
+        self.assertEqual(MobileSyncReport.query.count(), 0)
 
     def test_offline_details_recheck_visibility_after_conflict(self):
         job = self.generate()
