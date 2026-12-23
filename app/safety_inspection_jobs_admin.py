@@ -44,6 +44,7 @@ from .safety_inspection_service import (
     create_commission_from_safety_defect,
     require_safety_inspector,
 )
+from .utils import format_local_datetime
 
 
 safety_inspection_jobs_admin_bp = Blueprint(
@@ -143,6 +144,7 @@ def jobs() -> Any:
 
     return render_template(
         "admin/safety_inspection_jobs.html",
+        format_local_datetime=format_local_datetime,
         items=items,
         view_mode=view_mode,
         overdue_only=overdue_only,
@@ -198,6 +200,7 @@ def job_detail(job_id: int) -> Any:
 
     return render_template(
         "admin/safety_inspection_job_detail.html",
+        format_local_datetime=format_local_datetime,
         item=item,
         job=item,
         can_review_inspections=can_review_inspections,

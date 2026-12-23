@@ -6277,6 +6277,7 @@ class SafetyInspectionJob(db.Model):
                 "uq_safety_inspection_job_period"
             ),
         ),
+        {"sqlite_autoincrement": True},
     )
 
     playground_id: Mapped[int | None] = mapped_column(db.ForeignKey("playground.id"), index=True)

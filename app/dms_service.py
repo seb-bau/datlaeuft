@@ -425,12 +425,19 @@ def remove_rolled_back_files(session, transaction):
                 pass
 
 
-def document_path(document):
+def document_storage_path(document):
     from flask import current_app
 
     root = (Path(current_app.instance_path) / "dms_documents").resolve()
     path = (Path(current_app.instance_path) / document.storage_name).resolve()
-    if root not in path.parents or not path.is_file():
+    if root not in path.parents:
+        raise DmsError("Der Pfad der gespeicherten PDF-Datei ist ungültig.")
+    return path
+
+
+def document_path(document):
+    path = document_storage_path(document)
+    if not path.is_file():
         raise DmsError("Die gespeicherte PDF-Datei wurde nicht gefunden.")
     if sha256(path.read_bytes()).hexdigest() != document.sha256:
         raise DmsError(
