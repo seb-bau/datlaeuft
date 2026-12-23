@@ -25,7 +25,9 @@ from .models import (
     CommissionSource,
     CommissionSyncState,
     User,
+    WowiBuilding,
     WowiCommissionType,
+    WowiUseUnit,
     utc_now,
     WowiCompanyCode,
     CommissionPhoto,
@@ -2270,6 +2272,7 @@ class WowiportService:
         )
 
         return {
+            "building_erp_id": _commission_building_id(commission_object),
             "use_unit_id": use_unit_id,
             "license_agreement_id": license_agreement_id,
             "apartment_address": _format_use_unit_address(use_unit),
@@ -3031,6 +3034,8 @@ def refresh_commission_context_safely(
 ) -> bool:
     previous_context = (
         commission.building_erp_id,
+        commission.latitude,
+        commission.longitude,
         commission.use_unit_id,
         commission.license_agreement_id,
         commission.apartment_address,
@@ -3062,6 +3067,8 @@ def refresh_commission_context_safely(
 
     current_context = (
         commission.building_erp_id,
+        commission.latitude,
+        commission.longitude,
         commission.use_unit_id,
         commission.license_agreement_id,
         commission.apartment_address,
@@ -3313,6 +3320,7 @@ def sync_commission_from_erp(
             sync_signature,
     ):
         if existing is not None:
+            _fill_missing_commission_location(existing, _commission_building_id(payload))
             if existing.status_changed_at is None:
                 existing.status_changed_at = _commission_status_date(payload)
             sync_commission_documents_safely(
@@ -3740,6 +3748,7 @@ def sync_commission_payload_from_erp(
             sync_signature,
     ):
         if existing is not None:
+            _fill_missing_commission_location(existing, _commission_building_id(payload))
             if existing.status_changed_at is None:
                 existing.status_changed_at = _commission_status_date(payload)
             sync_commission_priority(existing, service)
@@ -4277,18 +4286,24 @@ def replace_commission_positions(
         )
 
 
-def _commission_contact_reference_ids(payload: Any) -> tuple[int | None, int | None]:
-    def reference_id(*names):
-        for name in names:
-            value = _read_first(payload, name)
-            identifier = _as_int(value) or _as_int(_read_first(value, "id_", "id", "Id"))
-            if identifier is not None:
-                return identifier
-        return None
+def _commission_reference_id(payload: Any, *names: str) -> int | None:
+    for name in names:
+        value = _read_first(payload, name)
+        identifier = _as_int(value) or _as_int(_read_first(value, "id_", "id", "Id"))
+        if identifier is not None:
+            return identifier
+    return None
 
+
+def _commission_building_id(payload: Any) -> int | None:
+    return _commission_reference_id(payload, "building_id", "BuildingId", "buildingId", "building", "Building")
+
+
+def _commission_contact_reference_ids(payload: Any) -> tuple[int | None, int | None]:
     return (
-        reference_id("use_unit_id", "UseUnitId", "useUnitId", "use_unit", "UseUnit", "useUnit"),
-        reference_id(
+        _commission_reference_id(payload, "use_unit_id", "UseUnitId", "useUnitId", "use_unit", "UseUnit", "useUnit"),
+        _commission_reference_id(
+            payload,
             "license_agreement_id", "LicenseAgreementId", "licenseAgreementId",
             "license_agreement", "LicenseAgreement", "licenseAgreement",
         ),
@@ -4392,7 +4407,29 @@ def _integer_set(value: Any) -> set[int]:
     return result
 
 
+def _fill_missing_commission_location(commission: Commission, building_erp_id: int | None) -> None:
+    if commission.latitude is not None and commission.longitude is not None:
+        return
+
+    if commission.use_unit_id:
+        building = WowiBuilding.query.join(WowiBuilding.use_units).filter(
+            WowiUseUnit.erp_id == commission.use_unit_id,
+            WowiUseUnit.active.is_(True),
+            WowiBuilding.active.is_(True),
+        ).one_or_none()
+        if building is not None:
+            commission.apply_building_location(building)
+            return
+
+    building_erp_id = commission.building_erp_id or building_erp_id
+    if building_erp_id:
+        building = WowiBuilding.query.filter_by(erp_id=building_erp_id, active=True).one_or_none()
+        if building is not None:
+            commission.apply_building_location(building)
+
+
 def apply_commission_context(commission: Commission, context: dict[str, Any]) -> None:
+    building = None
     if context.get("use_unit_id"):
         commission.use_unit_id = int(context["use_unit_id"])
 
@@ -4401,10 +4438,8 @@ def apply_commission_context(commission: Commission, context: dict[str, Any]) ->
 
             use_unit_location = sync_wowi_use_unit(commission.use_unit_id)
 
-            if use_unit_location and use_unit_location.building:
-                commission.building_erp_id = use_unit_location.building.erp_id
-                commission.latitude = use_unit_location.building.latitude
-                commission.longitude = use_unit_location.building.longitude
+            if use_unit_location:
+                building = use_unit_location.building
         except SQLAlchemyError:
             raise
         except Exception as ex:
@@ -4414,6 +4449,11 @@ def apply_commission_context(commission: Commission, context: dict[str, Any]) ->
                 commission.use_unit_id,
                 str(ex)
             )
+
+    if building is not None:
+        commission.apply_building_location(building)
+    else:
+        _fill_missing_commission_location(commission, context.get("building_erp_id"))
 
     if context.get("license_agreement_id"):
         commission.license_agreement_id = int(context["license_agreement_id"])

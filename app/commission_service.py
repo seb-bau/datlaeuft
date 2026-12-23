@@ -315,11 +315,6 @@ def create_pending_commission(
             if use_unit
             else None
         ),
-        building_erp_id=(
-            building.erp_id
-            if building
-            else None
-        ),
         building_idnum=(
             building.id_num
             if building
@@ -372,6 +367,8 @@ def create_pending_commission(
         synced_at=now,
     )
 
+    if building is not None:
+        commission.apply_building_location(building)
     db.session.add(commission)
 
     service_positions = []

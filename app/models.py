@@ -1511,6 +1511,16 @@ class Commission(db.Model):
         maximum_length = self.__table__.c[key].type.length
         return value if len(value) <= maximum_length else value[:maximum_length - 1].rstrip() + "…"
 
+    def apply_building_location(self, building: WowiBuilding) -> None:
+        if self.building_erp_id is not None and self.building_erp_id != building.erp_id:
+            self.latitude = self.longitude = None
+        self.building_erp_id = building.erp_id
+        if (
+            building.latitude is not None and -90 <= building.latitude <= 90
+            and building.longitude is not None and -180 <= building.longitude <= 180
+        ):
+            self.latitude, self.longitude = building.latitude, building.longitude
+
     @property
     def is_actionable(self) -> bool:
         return (

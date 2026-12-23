@@ -10,6 +10,9 @@ from pathlib import Path
 from unittest.mock import Mock, patch
 from uuid import uuid4
 
+from alembic.migration import MigrationContext
+from alembic.operations import Operations
+from alembic.script import ScriptDirectory
 from flask import Flask
 from flask_jwt_extended import JWTManager, create_access_token
 from flask_sqlalchemy import SQLAlchemy
@@ -740,6 +743,7 @@ class CommissionObjectLevelTests(unittest.TestCase):
             })
 
     def test_created_orders_preserve_the_selected_level_and_automatic_assignment(self):
+        self.building.latitude, self.building.longitude = 51.61, 7.52
         for object_type, object_id, expected in (
             ("license_agreement", 4, (1001, 2002, 3003, 4004)),
             ("use_unit", 3, (1001, 2002, 3003, None)),
@@ -755,8 +759,102 @@ class CommissionObjectLevelTests(unittest.TestCase):
                 self.assertEqual(commission.user_id, self.craftsman.id)
                 self.assertEqual(commission.company_code_erp_id, 77)
                 self.assertEqual(commission.object_type, object_type)
+                payload = self.api.serialize_commission(commission)
+                self.assertTrue(payload["has_coordinates"])
+                self.assertEqual((payload["latitude"], payload["longitude"]), (51.61, 7.52))
                 self.assertEqual(commission.notify_tenants, object_type == "license_agreement")
                 self.assertEqual(self.service.enqueue_erp_operation.call_args.kwargs["operation_type"].value, "create_commission")
+
+    def test_building_coordinates_are_resolved_without_a_use_unit(self):
+        gateway = self.gateway_with_mocked_client()
+        self.building.latitude, self.building.longitude = 51.61, 7.52
+        for payload in (
+            self.gateway.CommissioningCommission(id_=9200, building_id=2002),
+            {"Building": {"Id": 2002}},
+        ):
+            with self.subTest(payload=payload):
+                commission = self.models.Commission()
+                self.assertTrue(self.gateway.refresh_commission_context_safely(commission, gateway, 9200, payload))
+                self.assertEqual(commission.building_erp_id, 2002)
+                self.assertEqual((commission.latitude, commission.longitude), (51.61, 7.52))
+                self.assertIsNone(commission.use_unit_id)
+        gateway.client.get_use_units.assert_not_called()
+        gateway.client.get_building_lands.assert_not_called()
+
+    def test_use_unit_building_takes_priority_over_a_direct_building(self):
+        self.building.latitude, self.building.longitude = 51.61, 7.52
+        self.empty_building.latitude, self.empty_building.longitude = 51.62, 7.54
+        commission = self.create_order("building", self.empty_building.id)
+        with patch.object(self.location, "sync_wowi_use_unit", return_value=self.unit):
+            self.gateway.apply_commission_context(commission, {"use_unit_id": 3003, "building_erp_id": 2005})
+        self.assertEqual(commission.building_erp_id, 2002)
+        self.assertEqual((commission.latitude, commission.longitude), (51.61, 7.52))
+
+    def test_missing_coordinates_use_local_references_and_preserve_complete_pairs(self):
+        self.building.latitude, self.building.longitude = 51.61, 7.52
+        self.empty_building.latitude, self.empty_building.longitude = 51.62, 7.54
+        commission = self.models.Commission(use_unit_id=3003, building_erp_id=2005)
+        self.gateway.apply_commission_context(commission, {})
+        self.assertEqual((commission.latitude, commission.longitude), (51.61, 7.52))
+        commission.use_unit_id = None
+        self.building.latitude, self.building.longitude = 52.0, 8.0
+        self.gateway.apply_commission_context(commission, {})
+        self.assertEqual((commission.latitude, commission.longitude), (51.61, 7.52))
+
+    def test_invalid_building_coordinates_are_not_exposed_to_the_app(self):
+        for latitude, longitude in ((51.61, None), (None, 7.52), (91, 7.52), (51.61, 181)):
+            with self.subTest(latitude=latitude, longitude=longitude):
+                self.building.latitude, self.building.longitude = latitude, longitude
+                commission = self.create_order("building", self.building.id)
+                self.assertEqual(commission.building_erp_id, 2002)
+                self.assertEqual((commission.latitude, commission.longitude), (None, None))
+                self.assertFalse(self.api.serialize_commission(commission)["has_coordinates"])
+
+    def test_unchanged_erp_order_recovers_after_late_geocoding(self):
+        commission = self.create_order("building", self.building.id)
+        self.assertFalse(self.api.serialize_commission(commission)["has_coordinates"])
+        payload = types.SimpleNamespace(
+            id_=9200, commission_status={"Id": 7}, commission_type={"Id": 100},
+            craftsman={"Id": 2020}, recording_date="2026-11-16",
+        )
+        commission.erp_id = payload.id_
+        commission.erp_sync_state = "synced"
+        commission.raw_payload = {"sync_signature": self.gateway._commission_sync_signature(payload)}
+        self.building.latitude, self.building.longitude = 51.61, 7.52
+        self.db.session.commit()
+        service = Mock()
+        result = self.gateway.sync_commission_payload_from_erp(
+            payload, {7}, {100}, datetime(2026, 1, 1), datetime(2027, 1, 1), "recording_date", {2020}, service,
+        )
+        self.db.session.commit()
+        self.assertEqual(result, "unchanged")
+        service.get_commission_context.assert_not_called()
+        self.assertEqual((commission.latitude, commission.longitude), (51.61, 7.52))
+
+    def test_coordinate_migration_repairs_only_missing_pairs_with_a_valid_source(self):
+        migration = ScriptDirectory(str(self.root / "migrations")).get_revision("ef64b2a1c793").module
+        self.building.latitude, self.building.longitude = 51.61, 7.52
+        self.empty_building.latitude, self.empty_building.longitude = 51.62, 7.54
+        orders = [
+            self.models.Commission(building_erp_id=2002, local_status="in_progress"),
+            self.models.Commission(building_erp_id=2005, use_unit_id=3003, latitude=20),
+            self.models.Commission(building_erp_id=2002, latitude=51.67, longitude=7.55),
+            self.models.Commission(building_erp_id=9999),
+            self.models.Commission(building_erp_id=2002, deleted_at=datetime(2026, 11, 12)),
+            self.models.Commission(building_erp_id=2006),
+        ]
+        self.db.session.add(self.models.WowiBuilding(erp_id=2006, latitude=51.61))
+        self.db.session.add_all(orders)
+        self.db.session.commit()
+        for _ in range(2):
+            with Operations.context(MigrationContext.configure(self.db.session.connection())):
+                migration.upgrade()
+            self.db.session.commit()
+            self.assertEqual([(item.latitude, item.longitude) for item in orders], [
+                (51.61, 7.52), (51.61, 7.52), (51.67, 7.55), (None, None), (None, None), (None, None),
+            ])
+            self.assertEqual(orders[0].local_status, "in_progress")
+            self.assertIsNone(orders[0].use_unit_id)
 
     def gateway_with_mocked_client(self):
         gateway = self.gateway.WowiportService.__new__(self.gateway.WowiportService)
