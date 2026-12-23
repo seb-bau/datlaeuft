@@ -38,17 +38,10 @@ from .media_sync import (
 from .offer_service import (
     reconcile_offer_workflows,
 )
-from .safety_inspection_service import (
-    generate_safety_inspection_jobs,
-    reconcile_safety_inspection_defects,
-)
-from .safety_inspection_archive import (
-    process_pending_safety_inspection_archives,
-)
-from .safety_inspection_service import (
-    generate_safety_inspection_jobs,
-    reconcile_safety_inspection_assignments,
-    reconcile_safety_inspection_defects,
+from .safety_inspection_run import (
+    DEFAULT_ARCHIVE_LIMIT,
+    InspectionRunBusy,
+    execute_safety_inspection_run,
 )
 from .process_info_service import (
     bootstrap_process_infos,
@@ -482,7 +475,7 @@ def register_cli(app: Flask) -> None:
     @click.option(
         "--archive-limit",
         type=int,
-        default=50,
+        default=DEFAULT_ARCHIVE_LIMIT,
         show_default=True,
     )
     def run_safety_inspections(
@@ -490,38 +483,19 @@ def register_cli(app: Flask) -> None:
         group_id: int | None,
         archive_limit: int,
     ) -> None:
-        effective_date = (
-            run_date.date()
-            if run_date is not None
-            else None
-        )
-
         try:
-            generation_result = (
-                generate_safety_inspection_jobs(
-                    run_date=effective_date,
-                    group_id=group_id,
-                )
+            result = execute_safety_inspection_run(
+                run_date=run_date.date() if run_date is not None else None,
+                group_id=group_id,
+                archive_limit=archive_limit,
             )
-            assignment_result = (
-                reconcile_safety_inspection_assignments()
-            )
-            defect_result = (
-                reconcile_safety_inspection_defects()
-            )
-            db.session.commit()
-        except Exception:
-            db.session.rollback()
-            raise
+        except InspectionRunBusy as exc:
+            raise click.ClickException("Ein Prüflauf ist bereits aktiv.") from exc
 
-        archive_result = (
-            process_pending_safety_inspection_archives(
-                limit=max(
-                    archive_limit,
-                    0,
-                )
-            )
-        )
+        generation_result = result["generation"]
+        assignment_result = result["assignments"]
+        defect_result = result["defects"]
+        archive_result = result["archive"]
 
         click.echo(
             "Prüfgruppen="

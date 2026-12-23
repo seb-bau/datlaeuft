@@ -1,11 +1,112 @@
 {% extends "base.html" %}
 {% block title %}Verkehrssicherung{% endblock %}
 {% block content %}
-<div class="d-flex justify-content-between align-items-center mb-3">
+<div class="d-flex flex-wrap gap-2 justify-content-between align-items-center mb-3">
   <h1 class="h3 mb-0">
     Verkehrssicherung
   </h1>
+  {% if current_user.is_admin or current_user.can_manage_safety_inspections %}
+    <form method="post" id="inspectionRunForm" action="{{ url_for('safety_inspection_admin.run_inspections') }}">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+      <button type="submit" class="btn btn-primary" aria-live="polite">
+        <span class="spinner-border spinner-border-sm me-1" hidden aria-hidden="true"></span>
+        <span data-run-label>Prüflauf jetzt ausführen</span>
+      </button>
+    </form>
+  {% endif %}
 </div>
+
+{% if run %}
+  {% set result = run.metadata_json %}
+  {% set archive = result.get('archive') %}
+  {% set warning = result.generation.errors or result.assignments.unresolved or not archive or archive.failed or archive.photo_failed %}
+  <section class="card shadow-sm mb-4" aria-labelledby="runResultTitle">
+    <div class="card-header d-flex align-items-center flex-wrap gap-2">
+      <h2 class="h6 mb-0" id="runResultTitle">Ergebnis des Prüflaufs</h2>
+      <span class="badge {{ 'text-bg-warning' if warning else 'text-bg-success' }}">
+        {% if not archive %}
+          Archivierung abgebrochen
+        {% elif warning %}
+          Mit Hinweisen abgeschlossen
+        {% else %}
+          Erfolgreich abgeschlossen
+        {% endif %}
+      </span>
+      <span class="small text-muted">{{ format_local_datetime(run.created_at) }}</span>
+      <a class="btn-close ms-auto" aria-label="Ergebnis schließen" href="{{ url_for('safety_inspection_admin.dashboard') }}"></a>
+    </div>
+    <div class="card-body">
+      <div class="row gy-3 gx-md-5">
+        {% for heading, counts in [
+          ('Prüfaufträge', [
+            ('Prüfgruppen', result.generation.groups),
+            ('Neu erstellt', result.generation.created),
+            ('Bereits vorhanden', result.generation.existing),
+            ('Ohne Zuordnung', result.generation.unassigned),
+            ('Als abgelaufen markiert', result.generation.missed),
+            ('Fehler', result.generation.errors)
+          ]),
+          ('Zuordnungen', [
+            ('Geprüft', result.assignments.seen),
+            ('Neu zugeordnet', result.assignments.assigned),
+            ('Weiterhin unzugeordnet', result.assignments.unresolved)
+          ]),
+          ('Mängel', [
+            ('Geprüft', result.defects.seen),
+            ('Geändert', result.defects.changed),
+            ('Unverändert', result.defects.unchanged)
+          ])
+        ] %}
+          <div class="col-md-4">
+            <h3 class="h6">{{ heading }}</h3>
+            <dl class="small mb-0">
+              {% for label, count in counts %}
+                <div class="d-flex justify-content-between gap-2">
+                  <dt class="fw-normal text-muted">{{ label }}</dt>
+                  <dd class="fw-semibold mb-0">{{ count }}</dd>
+                </div>
+              {% endfor %}
+            </dl>
+          </div>
+        {% endfor %}
+      </div>
+      <div class="border-top mt-3 pt-3">
+        {% if not archive %}
+          <div class="alert alert-warning mb-0" role="alert">
+            Die Prüfaufträge, Zuordnungen und Mängel wurden gespeichert. Die Archivierung wurde abgebrochen.
+            Bitte das Serverprotokoll prüfen.
+          </div>
+        {% elif archive.disabled %}
+          <div class="small text-muted">Die Archivierung ist deaktiviert.</div>
+        {% else %}
+          <div class="table-responsive">
+            <table class="table table-sm small text-end mb-0">
+              <thead>
+                <tr>
+                  <th scope="col" class="text-start">Archivierung</th>
+                  <th scope="col">Geprüft</th>
+                  <th scope="col">Archiviert</th>
+                  <th scope="col">Bereits vorhanden</th>
+                  <th scope="col">Fehler</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for label, prefix in [('Prüfprotokolle', ''), ('Originalfotos', 'photo_')] %}
+                  <tr>
+                    <th scope="row" class="text-start">{{ label }}</th>
+                    {% for key in ['seen', 'archived', 'existing', 'failed'] %}
+                      <td>{{ archive[prefix ~ key] }}</td>
+                    {% endfor %}
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% endif %}
+      </div>
+    </div>
+  </section>
+{% endif %}
 
 <div class="row g-3 mb-4">
   <div class="col-sm-6 col-xl-3">
@@ -131,4 +232,23 @@
   </div>
 </div>
 {% endif %}
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const inspectionRunForm = document.getElementById("inspectionRunForm");
+  if (inspectionRunForm) {
+    const button = inspectionRunForm.querySelector("button");
+    const label = button.querySelector("[data-run-label]");
+    const idleLabel = label.textContent;
+    const spinner = button.querySelector(".spinner-border");
+    const setRunning = running => {
+      button.disabled = running;
+      spinner.hidden = !running;
+      label.textContent = running ? "Prüflauf läuft …" : idleLabel;
+    };
+    inspectionRunForm.addEventListener("submit", () => setRunning(true));
+    window.addEventListener("pageshow", () => setRunning(false));
+  }
+</script>
 {% endblock %}
