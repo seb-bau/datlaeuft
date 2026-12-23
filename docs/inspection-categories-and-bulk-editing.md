@@ -23,7 +23,7 @@ Für eine Ausnahme im Entwurf beim Prüfpunkt unter **Vorgaben** die gewünschte
 | Zulassen ohne Begründung | Der Prüfer kann die Bewertung ohne Text abgeben. |
 | Sperren | Die Bewertung steht für diesen Punkt nicht zur Auswahl. |
 
-Beim Erstellen eines Prüfauftrags wird die gültige Regel je Prüfpunkt übernommen. Für Spielplätze gilt die Vorgabe des jeweiligen Prüfbausteins. Bereits angelegte Prüfaufträge behalten ihre Regeln, auch wenn sie noch offen oder offline in Bearbeitung sind. Eine Fotopflicht gilt unabhängig von der Begründungspflicht und bleibt während einer Sperre gespeichert. Bei Mängeln ist weiterhin eine Beschreibung erforderlich.
+Beim Erstellen eines Prüfauftrags wird die gültige Regel je Prüfpunkt übernommen. Für Spielplätze gilt die Vorgabe des jeweiligen Prüfbausteins. [Änderungen an Spielplatzprüfungen](spielplatzverwaltung.md#geänderte-prüfvorgaben) erreichen auch offene Aufträge. Wenn für eine gemeinsame Vorlage die Begründung entfällt, übernehmen bereits mobil vorbereitete Prüfungen diese Erleichterung für Punkte mit Planvorgabe. Abweichende Einzelregeln, Sperren und Fotopflichten bleiben erhalten. Bei Mängeln ist weiterhin eine Beschreibung erforderlich.
 
 Die API liefert je Ergebnis `allow_not_present` und `require_not_present_note`. Fehlt das zweite Feld, verlangt WattNu weiterhin eine Begründung. Ältere App-Versionen fragen auch bei optionaler Begründung nach einem Text.
 
