@@ -12,9 +12,17 @@ Unter **Prüfdetailpläne → Massenänderung** lassen sich Kategorie, Zeitabfra
 
 ## Meldungen prüfen und zur Kenntnis nehmen
 
-Unter **Verkehrssicherung → Nicht vorhanden** stehen alle offenen Meldungen, auch aus laufenden Prüfungen. Die Liste enthält nur Prüfpunkte, die ein Prüfer selbst als „Nicht vorhanden“ bewertet hat. Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte bleiben ausgeblendet. Nach dem Update sind auch bestehende Meldungen zunächst offen.
+Unter **Verkehrssicherung → Nicht vorhanden** stehen Meldungen aus laufenden und abgeschlossenen Prüfungen. Die Liste enthält nur Prüfpunkte, die ein Prüfer selbst als „Nicht vorhanden“ bewertet hat. Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte bleiben ausgeblendet.
 
-Mit der Tabellensuche, den Spaltenfiltern und der Sortierung lässt sich die Auswahl eingrenzen. **Prüfauftrag öffnen** zeigt die gesamte Prüfung. **Zur Kenntnis nehmen** entfernt die einzelne Meldung für alle aus der Liste und protokolliert die Bestätigung. Das Prüfergebnis bleibt unverändert. Eine neue Bewertung als „Nicht vorhanden“ erscheint wieder in der Liste.
+- **Offen** zeigt beim Aufruf nur Meldungen, die noch niemand bestätigt hat.
+- **Zur Kenntnis genommen** zeigt bereits bestätigte Meldungen. In der Spalte **Kenntnisnahme** stehen der Name und der Zeitpunkt in Berliner Ortszeit. Die neuesten Bestätigungen stehen zuerst.
+- **Alle** zeigt offene und bestätigte Meldungen gemeinsam. Die Spalte **Kenntnisnahme** lässt sich nach dem Zeitpunkt sortieren und nach Name, Datum oder Uhrzeit filtern.
+
+Wenn bei einer Spielplatzprüfung alle eigenen Prüfpunkte eines Geräts als „Nicht vorhanden“ bewertet wurden, fasst die Liste sie je Prüfauftrag zusammen. So erscheint eine Wippe mit 30 fehlenden Prüfpunkten einmal als **Gesamtes Gerät (30/30)**. Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte zählen dabei nicht mit. Ist ein Punkt noch ungeprüft oder anders bewertet, bleiben die Meldungen einzeln sichtbar. Geräte mit nur einem eigenen Prüfpunkt behalten die Einzelanzeige.
+
+Ein Klick auf **Gesamtes Gerät** zeigt die Prüfpunkte der gewählten Ansicht mit Begründung, Prüfer und Prüfzeit. Bei bestätigten Punkten ist einzeln ersichtlich, wer sie wann zur Kenntnis genommen hat. Die Sortierung der Sammelzeile richtet sich in der Spalte **Kenntnisnahme** nach der letzten Bestätigung. Suche und Spaltenfilter finden die Angaben auch in zugeklappten Zeilen. **Prüfauftrag öffnen** zeigt die gesamte Prüfung. Wer Spielplätze verwaltet, gelangt über **Gerät bearbeiten** direkt zum Gerät.
+
+**Zur Kenntnis nehmen** entfernt die Meldung für alle aus der Ansicht **Offen**. Bei einer Sammelzeile gilt die Bestätigung für alle darin offenen Punkte, auch wenn ein Filter nur zu einem davon passt. Frühere Bestätigungen der anderen Punkte bleiben erhalten. Hat sich die Auswahl inzwischen geändert, wird die Liste neu geladen und kein Punkt bestätigt. Die Bestätigung wird je Prüfpunkt protokolliert. Prüfergebnisse und Gerätebestand bleiben unverändert. Eine neue Bewertung als „Nicht vorhanden“ erscheint wieder unter **Offen**. Die Liste zeigt nur die aktuelle Bewertung je Prüfpunkt.
 
 Die bisherige Verkehrssicherungsauswertung mit Excel-Export befindet sich unter **Verkehrssicherung → Auswertung**. Gespeicherte Links bleiben gültig.
 
