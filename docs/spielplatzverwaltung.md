@@ -101,6 +101,8 @@ Die Anwendung gleicht offene Spielplatzprüfungen beim Veröffentlichen eines Ba
 
 Der Abgleich erfolgt beim Speichern der betreffenden Änderung. Bereits vor dem Update veröffentlichte Änderungen lösen keinen rückwirkenden Massenlauf aus. Es ist keine Datenbankmigration nötig.
 
+Für gemeinsame Vorlagen gilt eine Ausnahme bei der Begründungspflicht. Wird „Zulassen ohne Begründung“ gewählt, entfällt die bisherige Begründungspflicht auch bei vorbereiteten und begonnenen Aufträgen für bereits zulässige Prüfpunkte mit Planvorgabe. Bei früher geänderten Vorlagen genügt es, die offene Prüfung in WattNu mit Internetverbindung erneut zu öffnen. Die Korrektur wird protokolliert. Der Prüfumfang, die Versionsnummern, Einzelregeln, Ausschlüsse, Fotopflichten und gespeicherten Angaben bleiben erhalten. Eine spätere Verschärfung betrifft bereits vorbereitete Aufträge nicht.
+
 ## Bestehende Prüfaufträge
 
 - Beim Wechsel von „Bestandsgerät – Abnahmenachweis offen“ zu „In Betrieb“ bleiben bereits berücksichtigte Prüfpunkte erhalten. Allein der Statuswechsel löst keine Ergänzungsprüfung aus. Kommt ein Gerät erstmals zum Prüfumfang hinzu oder ändert sich gleichzeitig etwa sein Standort, gleicht MachMa! den Auftrag wie bei anderen Bestandsänderungen ab.

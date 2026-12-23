@@ -12,6 +12,7 @@ import test_playgrounds as fixtures
 
 from app.extensions import db
 from app.models import (
+    AuditLog,
     PlaygroundEquipmentProfile,
     PlaygroundEquipmentType,
     PlaygroundInspectionBlock,
@@ -147,6 +148,78 @@ class PlaygroundBlockTests(unittest.TestCase):
         new_job = SafetyInspectionJob.query.filter(SafetyInspectionJob.id != job.id).one()
         self.assertEqual([result.item_title for result in new_job.results].count("Neue Version"), 2)
         self.assertEqual(new_job.results[2].item_title, "Neue Version")
+
+    def test_prepared_shared_block_accepts_optional_notes_without_replacing_offline_results(self):
+        wood = self.block("Bestandteile aus Holz")
+        wood.template.versions[0].items.extend([
+            SafetyInspectionTemplateItem(title="Einzelregel", position_index=1, allow_not_present=True),
+            SafetyInspectionTemplateItem(title="Gesperrt", position_index=2, allow_not_present=False),
+        ])
+        self.equipment("A")
+        job = self.generate()
+        db.session.commit()
+        path = f"/api/safety-inspections/{job.id}"
+        prepared = self.client.post(
+            "/api/safety-inspections/offline-details", headers=self.auth(), json={"ids": [job.id]},
+        ).json["items"][0]
+        self.assertTrue(prepared["results"][1]["require_not_present_note"])
+        response = self.web().post(
+            f"/admin/safety-inspections/templates/{wood.template_id}/not-present",
+            data={"allow_not_present": "without_note"},
+        )
+        self.assertEqual(response.status_code, 302)
+        current = self.client.get(path, headers=self.auth()).json["item"]
+        rows = current["results"]
+        self.assertEqual([row["require_not_present_note"] for row in rows], [True, False, True, True, True])
+        self.assertFalse(rows[3]["allow_not_present"])
+        self.assertEqual(current["playground"]["scope_version"], prepared["playground"]["scope_version"])
+        self.assertIsNone(current["playground"]["requirements_notice"])
+        for index, row in enumerate(prepared["results"]):
+            self.assertEqual(rows[index]["id"], row["id"])
+            response = self.client.post(path + "/offline-operations", headers=self.auth(), json={
+                "job_id": job.id, "operation_id": str(uuid4()), "kind": "result",
+                "result_id": row["id"], "version": row["version"],
+                "state": "not_present" if index == 1 else "no_defect",
+            })
+            self.assertEqual(response.status_code, 200, response.json)
+        response = self.client.post(path + "/offline-operations", headers=self.auth(), json={
+            "job_id": job.id, "operation_id": str(uuid4()), "kind": "complete",
+            "scope_version": prepared["playground"]["scope_version"], "duration_minutes": 5,
+        })
+        self.assertEqual(response.status_code, 200, response.json)
+        self.assertEqual(response.json["item"]["status"], "completed")
+        self.assertIsNone(response.json["item"]["results"][1]["note"])
+
+    def test_mobile_refresh_repairs_old_shared_defaults_once_and_keeps_photos_and_history(self):
+        wood = self.block("Holz")
+        wood.template.versions[0].items[0].photo_required_not_present = True
+        steel = self.block("Stahl", position=2)
+        self.equipment("A")
+        job = self.generate()
+        job.status = "in_progress"
+        job.results[1].note = "Hinweis"
+        db.session.commit()
+
+        def mobile_rows():
+            return self.client.post(
+                "/api/safety-inspections/offline-details", headers=self.auth(), json={"ids": [job.id]},
+            ).json["items"][0]["results"]
+
+        original = mobile_rows()
+        wood.template.require_not_present_note = False
+        self.device.require_not_present_note = False
+        db.session.commit()
+        updated = mobile_rows()
+        self.assertEqual(updated[1], {**original[1], "require_not_present_note": False,
+                                     "updated_at": updated[1]["updated_at"]})
+        self.assertTrue(updated[1]["photo_requirements"]["not_present"])
+        self.assertEqual(updated[2:], original[2:])
+        self.assertEqual(mobile_rows(), updated)
+        self.assertEqual(AuditLog.query.filter_by(action="playground.shared_notes_optional").count(), 1)
+        job.status = "completed"
+        steel.template.require_not_present_note = False
+        db.session.commit()
+        self.assertEqual(mobile_rows(), updated)
 
     def test_shared_component_does_not_duplicate_a_profile_or_mask_missing_profiles(self):
         self.equipment("A")

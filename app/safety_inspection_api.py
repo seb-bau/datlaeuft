@@ -72,6 +72,7 @@ from werkzeug.exceptions import HTTPException
 from .models import SafetyInspectionMobileOperation
 from .wowiport import WowiportService
 from .playground_service import lock_playground_scope, verify_playground_scope
+from .playground_requirements import apply_optional_shared_notes
 from .playground_geocoding import (
     check_playground_coordinate_token,
     playground_coordinate_token,
@@ -1520,9 +1521,10 @@ def safety_inspection_offline_details() -> Any:
     for attempt in range(1, max_attempts + 1):
         try:
             items = _offline_inspection_jobs(ids, user, lock=True)
-            for item in items:
-                if can_edit_safety_inspection_job(item, user):
-                    lock_playground_scope(item)
+            editable = [item for item in items if can_edit_safety_inspection_job(item, user)]
+            for item in editable:
+                lock_playground_scope(item)
+            apply_optional_shared_notes(editable, user)
             db.session.commit()
             break
         except OperationalError as exc:

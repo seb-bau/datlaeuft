@@ -7,6 +7,7 @@ from .models import (
     SafetyInspectionGroup,
     SafetyInspectionJob,
     SafetyInspectionResult,
+    SafetyInspectionTemplate,
     SafetyInspectionTemplateItem,
     SafetyInspectionTemplateVersion,
     utc_now,
@@ -106,6 +107,46 @@ def can_update_scope(job):
         and not job.defects
         and job.duration_minutes is None
     )
+
+
+def apply_optional_shared_notes(jobs, actor):
+    candidates = []
+    for job in jobs:
+        if not job.playground_id or job.is_terminal:
+            continue
+        blocks = (job.scope_data or {}).get("block_sections", {})
+        if not blocks:
+            continue
+        candidates.extend(
+            result for result in job.results
+            if result.equipment_id is not None and result.section_key in blocks
+            and not result.excluded_reason and result.allow_not_present and result.require_not_present_note
+        )
+    if not candidates:
+        return
+    optional_items = set(db.session.scalars(
+        db.select(SafetyInspectionTemplateItem.id)
+        .join(SafetyInspectionTemplateItem.template_version)
+        .join(SafetyInspectionTemplateVersion.template)
+        .where(
+            SafetyInspectionTemplateItem.id.in_({result.template_item_id for result in candidates}),
+            SafetyInspectionTemplateItem.allow_not_present.is_(None),
+            SafetyInspectionTemplate.usage == "component",
+            SafetyInspectionTemplate.allow_not_present.is_(True),
+            SafetyInspectionTemplate.require_not_present_note.is_(False),
+        )
+    ))
+    changed = {}
+    for result in candidates:
+        if result.template_item_id in optional_items:
+            result.require_not_present_note = False
+            changed.setdefault(result.job, []).append(result.id)
+    for job, result_ids in changed.items():
+        job.updated_at = utc_now()
+        audit(
+            "playground.shared_notes_optional", "safety_inspection_job", job.id,
+            {"result_ids": result_ids, "scope_version": job.scope_version}, actor_user_id=actor.id,
+        )
 
 
 def remove_exempt_equipment(job, equipment_ids, actor):
@@ -250,6 +291,7 @@ def refresh_requirements(
         .with_for_update()
         .all()
     )
+    apply_optional_shared_notes((job for job in jobs if not can_update_scope(job)), actor)
     cache = {}
     for job in jobs:
         exempt_ids = {
