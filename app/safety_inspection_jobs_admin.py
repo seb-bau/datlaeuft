@@ -33,9 +33,11 @@ from .models import (
     SafetyInspectionJob,
     SafetyInspectionJobStatus,
     SafetyInspectionObjectLevel,
+    SafetyInspectionResult,
     SafetyInspectionResultState,
     SafetyInspectionTemplate,
     SafetyInspectionTemplateVersion,
+    User,
     WowiBuilding,
     utc_now,
 )
@@ -360,6 +362,66 @@ def job_assign(job_id: int) -> Any:
             job_id=job_id,
         )
     )
+
+
+def _pending_not_present_results():
+    return SafetyInspectionResult.query.filter(
+        SafetyInspectionResult.state == SafetyInspectionResultState.NOT_PRESENT.value,
+        SafetyInspectionResult.checked_by_user_id.is_not(None),
+        SafetyInspectionResult.excluded_reason.is_(None),
+        SafetyInspectionResult.not_present_acknowledged_version.is_distinct_from(SafetyInspectionResult.version),
+    )
+
+
+def _is_shared_block(result: SafetyInspectionResult) -> bool:
+    return result.section_key in (result.job.scope_data or {}).get("block_sections", {})
+
+
+@safety_inspection_jobs_admin_bp.get("/admin/safety-inspections/not-present")
+@login_required
+@safety_inspection_review_required
+def not_present() -> Any:
+    results = (
+        _pending_not_present_results()
+        .options(
+            selectinload(SafetyInspectionResult.job).joinedload(SafetyInspectionJob.group),
+            selectinload(SafetyInspectionResult.checked_by).load_only(User.display_name),
+        )
+        .order_by(SafetyInspectionResult.checked_at.desc(), SafetyInspectionResult.id.desc())
+    )
+    return render_template(
+        "admin/safety_inspection_not_present.html",
+        items=[result for result in results if not _is_shared_block(result)],
+        format_local_datetime=format_local_datetime,
+        status_labels=_job_status_labels(),
+    )
+
+
+@safety_inspection_jobs_admin_bp.post("/admin/safety-inspections/not-present/<public_id>/acknowledge")
+@login_required
+@safety_inspection_review_required
+def acknowledge_not_present(public_id: str) -> Any:
+    target = url_for("safety_inspection_jobs_admin.not_present")
+    query = _pending_not_present_results().filter_by(public_id=public_id)
+    result = query.one_or_none()
+    if result is None or _is_shared_block(result) or request.form.get("version") != str(result.version):
+        flash("Der Eintrag ist nicht mehr offen oder wurde inzwischen geändert.", "warning")
+        return redirect(target)
+
+    changed = query.filter_by(version=result.version).update({
+        SafetyInspectionResult.not_present_acknowledged_version: result.version,
+        SafetyInspectionResult.updated_at: SafetyInspectionResult.updated_at,
+    }, synchronize_session=False)
+    if changed:
+        audit("safety_inspection.not_present_acknowledged", "safety_inspection_result", result.id, {
+            "job_id": result.job_id, "public_id": result.public_id, "version": result.version,
+        }, actor_user_id=current_user.id)
+        db.session.commit()
+        flash("Der Eintrag wurde zur Kenntnis genommen.", "success")
+    else:
+        db.session.rollback()
+        flash("Der Eintrag ist nicht mehr offen oder wurde inzwischen geändert.", "warning")
+    return redirect(target)
 
 
 @safety_inspection_jobs_admin_bp.get(

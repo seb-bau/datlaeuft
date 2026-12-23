@@ -117,6 +117,7 @@ safety_inspection_admin_bp = Blueprint(
 
 
 @safety_inspection_admin_bp.get("/admin/reports/safety-inspections")
+@safety_inspection_admin_bp.get("/admin/safety-inspections/report")
 @login_required
 @safety_inspection_review_required
 def report() -> Any:

@@ -49,7 +49,8 @@ def deletion_preview(playground_id, job_id=None, *, locking=False):
     job_ids = [job.id for job in jobs]
     results = rows(
         SafetyInspectionResult, SafetyInspectionResult.job_id.in_(job_ids),
-        columns=(SafetyInspectionResult.version, SafetyInspectionResult.updated_at, SafetyInspectionResult.state),
+        columns=(SafetyInspectionResult.version, SafetyInspectionResult.updated_at, SafetyInspectionResult.state,
+                 SafetyInspectionResult.not_present_acknowledged_version),
     )
     photos = rows(
         SafetyInspectionPhoto,

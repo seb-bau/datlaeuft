@@ -1,0 +1,72 @@
+{% extends "base.html" %}
+{% block title %}Nicht vorhanden{% endblock %}
+
+{% block content %}
+<div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
+  <h1 class="h3 mb-0">Nicht vorhanden</h1>
+  <a class="btn btn-sm btn-outline-secondary" data-reset-table-state="not-present-{{ current_user.id }}"
+     href="{{ url_for('safety_inspection_jobs_admin.not_present') }}">Filter zurücksetzen</a>
+</div>
+<p class="text-muted mb-4">
+  Die Liste zeigt Prüfpunkte, die Prüfer als „Nicht vorhanden“ markiert haben.
+  Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte sind ausgeblendet.
+  Mit „Zur Kenntnis nehmen“ blendest du die Meldung für alle aus. Das Prüfergebnis bleibt erhalten.
+</p>
+
+<div class="card shadow-sm">
+  <div class="card-body">
+    <div class="table-responsive">
+      <table class="table table-sm table-striped datatable align-middle"
+             data-state-key="not-present-{{ current_user.id }}"
+             data-empty-message="Keine offenen Meldungen zu „Nicht vorhanden“.">
+        <thead>
+          <tr>
+            <th>Geprüft am</th>
+            <th>Prüfer</th>
+            <th>Prüfgruppe</th>
+            <th>Objekt</th>
+            <th>Gerät / Abschnitt</th>
+            <th>Prüfpunkt</th>
+            <th>Begründung</th>
+            <th>Status</th>
+            <th data-filter="false">Aktionen</th>
+          </tr>
+        </thead>
+        <tbody>
+          {% for item in items %}
+          {% set job = item.job %}
+          <tr>
+            <td data-order="{{ item.checked_at.isoformat() if item.checked_at else '' }}">
+              {{ format_local_datetime(item.checked_at) }}
+            </td>
+            <td>{{ item.checked_by.display_name if item.checked_by else '–' }}</td>
+            <td>{{ job.group.name }}</td>
+            <td>
+              {% if job.object_location %}<div class="fw-semibold">{{ job.object_location }}</div>{% endif %}
+              {% if job.object_address %}<div>{{ job.object_address }}</div>{% endif %}
+              <div class="small text-muted">
+                {{ job.economic_unit_idnum or '' }} {{ job.economic_unit_name or '' }}
+                {% if job.building_idnum %} · Gebäude {{ job.building_idnum }}{% endif %}
+                {% if job.use_unit_idnum %} · Nutzungseinheit {{ job.use_unit_idnum }}{% endif %}
+              </div>
+            </td>
+            <td>{{ item.section_title or item.equipment_label or '–' }}</td>
+            <td>{{ item.display_title }}</td>
+            <td class="text-break" style="white-space: pre-wrap">{{ item.note or '–' }}</td>
+            <td>{{ status_labels.get(job.status, job.status) }}</td>
+            <td class="text-center">
+              <form method="post" class="d-grid gap-1" action="{{ url_for('safety_inspection_jobs_admin.acknowledge_not_present', public_id=item.public_id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="version" value="{{ item.version }}">
+                <button class="btn btn-sm btn-outline-success" style="min-width: 7rem" type="submit">Zur Kenntnis nehmen</button>
+                <a class="small" href="{{ url_for('safety_inspection_jobs_admin.job_detail', job_id=job.id) }}">Prüfauftrag öffnen</a>
+              </form>
+            </td>
+          </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+{% endblock %}

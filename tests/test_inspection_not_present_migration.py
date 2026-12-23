@@ -64,3 +64,18 @@ class InspectionNotPresentMigrationTests(unittest.TestCase):
                 if table == "safety_inspection_template_item":
                     expected.append((3, None))
                 self.assertEqual(execute(f"SELECT * FROM {table} ORDER BY id").all(), expected + [(4, 1)])
+
+    def test_acknowledgement_migration_keeps_previous_results_open_and_reversible(self):
+        scripts = ScriptDirectory(str(Path(__file__).resolve().parents[1] / "migrations"))
+        migration = scripts.get_revision("ce3127f48b06").module
+        engine = sa.create_engine("sqlite://")
+        self.addCleanup(engine.dispose)
+        with engine.begin() as connection, Operations.context(MigrationContext.configure(connection)):
+            execute = connection.exec_driver_sql
+            execute("CREATE TABLE safety_inspection_result (id INTEGER PRIMARY KEY, version INTEGER, state TEXT)")
+            execute("INSERT INTO safety_inspection_result VALUES (1, 3, 'not_present')")
+            migration.upgrade()
+            self.assertEqual(execute("SELECT * FROM safety_inspection_result").one(), (1, 3, "not_present", None))
+            execute("UPDATE safety_inspection_result SET not_present_acknowledged_version = 3")
+            migration.downgrade()
+            self.assertEqual(execute("SELECT * FROM safety_inspection_result").one(), (1, 3, "not_present"))

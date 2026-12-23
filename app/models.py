@@ -6806,6 +6806,7 @@ class SafetyInspectionResult(db.Model):
     ] = mapped_column(
         db.DateTime(timezone=True)
     )
+    not_present_acknowledged_version: Mapped[int | None] = mapped_column(db.Integer)
     version: Mapped[int] = mapped_column(
         db.Integer,
         default=1,

@@ -19,6 +19,7 @@ from app.models import (
 )
 from app.photo_service import commission_photo_path
 from app.playground_service import generate_playground_inspections, record_playground_change
+from app.safety_inspection_service import update_safety_inspection_result
 
 
 class PlaygroundDeletionTests(unittest.TestCase):
@@ -94,6 +95,21 @@ class PlaygroundDeletionTests(unittest.TestCase):
         self.app.config["WTF_CSRF_ENABLED"] = True
         self.assertEqual(self.confirm(token).status_code, 400)
         self.assertEqual(SafetyInspectionJob.query.count(), 2)
+
+    def test_acknowledgement_invalidates_deletion_preview_without_changing_the_result(self):
+        result = self.generate().results[0]
+        update_safety_inspection_result(result, "not_present", "Fehlt", None, self.manager)
+        db.session.commit()
+        token = self.preview()
+        response = self.admin.post(
+            f"/admin/safety-inspections/not-present/{result.public_id}/acknowledge",
+            data={"version": result.version},
+        )
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.confirm(token).status_code, 409)
+        self.assertEqual(SafetyInspectionResult.query.one().state, "not_present")
+        self.assertEqual(self.confirm(self.preview()).status_code, 302)
+        self.assertEqual(SafetyInspectionResult.query.count(), 0)
 
     def test_full_deletion_includes_jobs_beyond_the_site_list_limit(self):
         self.group.first_period_start = self.today - timedelta(weeks=100)
