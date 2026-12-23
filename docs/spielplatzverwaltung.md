@@ -104,6 +104,7 @@ Der Abgleich erfolgt beim Speichern der betreffenden Änderung. Bereits vor dem 
 ## Bestehende Prüfaufträge
 
 - Beim Wechsel von „Bestandsgerät – Abnahmenachweis offen“ zu „In Betrieb“ bleiben bereits berücksichtigte Prüfpunkte erhalten. Allein der Statuswechsel löst keine Ergänzungsprüfung aus. Kommt ein Gerät erstmals zum Prüfumfang hinzu oder ändert sich gleichzeitig etwa sein Standort, gleicht MachMa! den Auftrag wie bei anderen Bestandsänderungen ab.
+- Wurden frühere Ergänzungen zu einer abgeschlossenen Prüfung wegen einer reinen Aktivierung abgebrochen, fasst der nächste Prüflauf sie nicht erneut zusammen. Dafür müssen die gespeicherten Gerätedaten und Prüfbausteine bis auf Status und Versionsnummer übereinstimmen. Das gilt nur für dieselbe Geräteversion und denselben Hauptauftrag. Bereits offene Ergänzungen bleiben bestehen.
 - Unbearbeitete und noch nicht für die mobile Arbeit vorbereitete Aufträge können ergänzt werden. Vorhandene Ergebnis-IDs bleiben bestehen. Entfallene Punkte bleiben begründet ausgenommen erhalten.
 - Nach Bearbeitungsbeginn oder mobiler Vorbereitung bleibt der Umfang bestehen. Neue oder sicherheitsrelevant geänderte Geräte erhalten einen verknüpften Ergänzungsauftrag einschließlich Platzbaustein für die betroffene Umgebung.
 - Abgeschlossene Prüfungen und PDF-Dateien werden durch Bestandsänderungen nicht verändert. Ergänzungen sind gesonderte Aufträge mit eigenen Ergebnissen und Protokollen.
