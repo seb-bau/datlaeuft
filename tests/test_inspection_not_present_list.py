@@ -1,5 +1,5 @@
 import unittest
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from lxml import html
 
@@ -7,6 +7,7 @@ import test_playground_blocks as playground_fixtures
 import test_safety_inspection_times as inspection_fixtures
 from app.extensions import db
 from app.models import AuditLog, SafetyInspectionJob, SafetyInspectionTemplateItem, User
+from app.playground_service import generate_playground_inspections
 from app.safety_inspection_service import update_safety_inspection_result
 
 
@@ -75,6 +76,139 @@ class PlaygroundNotPresentTests(unittest.TestCase):
     generate = playground_fixtures.PlaygroundBlockTests.generate
     block = playground_fixtures.PlaygroundBlockTests.block
     web = playground_fixtures.PlaygroundBlockTests.web
+
+    def add_device_points(self, count):
+        self.device.versions[0].items.extend(
+            SafetyInspectionTemplateItem(title=f"Befestigung {index}", position_index=index)
+            for index in range(1, count + 1)
+        )
+
+    def test_entire_device_groups_only_its_own_points_and_keeps_details_searchable(self):
+        self.add_device_points(30)
+        self.block("Gemeinsamer Anfang")
+        self.block("Gemeinsames Ende", placement="after")
+        equipment = self.equipment("Wippe")
+        job = self.generate()
+        site, shared, *points, excluded, other_shared = job.results
+        update_safety_inspection_result(site, "not_present", "Fläche fehlt", None, self.manager)
+        update_safety_inspection_result(shared, "not_present", "Ausgeblendet", None, self.manager)
+        update_safety_inspection_result(other_shared, "no_defect", None, None, self.manager)
+        excluded.excluded_reason = "Bestand geändert"
+        for index, point in enumerate(points):
+            note = "Gerät abgebaut" if index else "Nur Fundament vorhanden"
+            update_safety_inspection_result(point, "not_present", note, None, self.manager)
+        db.session.commit()
+        original = [(point.version, point.updated_at, point.checked_at, point.note) for point in points]
+        edit_url = f"/admin/safety-inspections/playgrounds/{job.playground_id}/equipment/{equipment.id}"
+        manager_page = html.fromstring(self.web().get(LIST_URL).text)
+        self.assertEqual(manager_page.xpath('//a[normalize-space(.)="Gerät bearbeiten"]/@href'), [edit_url])
+        client = self.web(self.reader)
+        page = html.fromstring(client.get(LIST_URL).text)
+        self.assertNotIn(edit_url, page.xpath("//a/@href"))
+        self.assertEqual(len(page.xpath("//tbody/tr")), 2)
+        row, = page.xpath("//tbody/tr[.//details]")
+        self.assertIn("Gesamtes Gerät (30/30)", row.text_content())
+        self.assertIn("Wippe · Gerät Wippe", row.text_content())
+        self.assertNotIn("Gemeinsamer Anfang", row.text_content())
+        self.assertNotIn("Ausgeblendet", row.text_content())
+        self.assertNotIn("Befestigung 30", row.text_content())
+        details = row.xpath(".//details//li")
+        self.assertEqual(len(details), 30)
+        self.assertIn("Verbindungen prüfen", details[0].text_content())
+        self.assertIn("Nur Fundament vorhanden", details[0].text_content())
+        self.assertIn("Befestigung 29", row.xpath("td[6]/@data-search")[0])
+        self.assertIn("Gerät abgebaut", row.xpath("td[7]/@data-search")[0])
+        self.assertIn("Alle 30 zur Kenntnis nehmen", row.text_content())
+        form, = row.xpath(".//form")
+        for _ in range(2):
+            self.assertEqual(client.post(form.action, data=dict(form.form_values())).status_code, 302)
+        db.session.expire_all()
+        self.assertEqual([(point.version, point.updated_at, point.checked_at, point.note) for point in points], original)
+        self.assertTrue(all(point.not_present_acknowledged_version == point.version for point in points))
+        for point in (site, shared, other_shared, excluded):
+            self.assertIsNone(point.not_present_acknowledged_version)
+        logs = AuditLog.query.filter_by(action="safety_inspection.not_present_acknowledged").all()
+        self.assertEqual(len(logs), 30)
+        self.assertEqual({log.actor_user_id for log in logs}, {self.reader.id})
+        remaining, = html.fromstring(self.web().get(LIST_URL).text).xpath("//tbody/tr")
+        self.assertIn("Fläche fehlt", remaining.text_content())
+        self.assertEqual(equipment.status, "active")
+
+    def test_partial_reports_stay_separate_and_acknowledged_points_do_not_reappear(self):
+        self.add_device_points(2)
+        self.equipment("A")
+        job = self.generate()
+        first, second, last = job.results[1:]
+        update_safety_inspection_result(first, "not_present", "Erste Meldung", None, self.manager)
+        update_safety_inspection_result(second, "not_present", "Zweite Meldung", None, self.manager)
+        client = self.web()
+        for state in ("not_checked", "no_defect", "not_present"):
+            last.state = state
+            db.session.commit()
+            page = html.fromstring(client.get(LIST_URL).text)
+            self.assertEqual(len(page.xpath("//tbody/tr")), 2)
+            self.assertFalse(page.xpath("//tbody//details"))
+        form, = page.xpath('//tbody/tr[td[normalize-space(.)="Erste Meldung"]]//form')
+        client.post(form.action, data=dict(form.form_values()))
+        update_safety_inspection_result(last, "not_present", "Letzte Meldung", None, self.manager)
+        db.session.commit()
+        row, = html.fromstring(client.get(LIST_URL).text).xpath("//tbody/tr")
+        self.assertIn("Gesamtes Gerät (3/3)", row.text_content())
+        self.assertIn("2 offen", row.text_content())
+        self.assertNotIn("Erste Meldung", row.text_content())
+        form, = row.xpath(".//form")
+        client.post(form.action, data=dict(form.form_values()))
+        self.assertFalse(html.fromstring(client.get(LIST_URL).text).xpath("//tbody/tr"))
+        self.assertEqual(AuditLog.query.filter_by(action="safety_inspection.not_present_acknowledged").count(), 3)
+        update_safety_inspection_result(first, "not_present", "Erneut gemeldet", None, self.manager)
+        db.session.commit()
+        reopened, = html.fromstring(client.get(LIST_URL).text).xpath("//tbody//details//li")
+        self.assertIn("Erneut gemeldet", reopened.text_content())
+
+    def test_stale_group_cannot_acknowledge_a_changed_point_or_only_the_remaining_points(self):
+        self.add_device_points(1)
+        self.equipment("A")
+        job = self.generate()
+        first, second = job.results[1:]
+        for point in (first, second):
+            update_safety_inspection_result(point, "not_present", "Fehlt", None, self.manager)
+        first.checked_at = datetime(2026, 5, 1)
+        second.checked_at = datetime(2026, 5, 2)
+        db.session.commit()
+        client = self.web()
+        form, = html.fromstring(client.get(LIST_URL).text).xpath("//tbody//form")
+        self.assertIn(second.public_id, form.action)
+        for state in ("not_present", "no_defect"):
+            update_safety_inspection_result(first, state, "Korrektur", None, self.manager)
+            first.checked_at = datetime(2026, 5, 1)
+            db.session.commit()
+            response = client.post(form.action, data=dict(form.form_values()), follow_redirects=True)
+            self.assertIn("inzwischen geändert", response.text)
+            db.session.expire_all()
+            self.assertIsNone(first.not_present_acknowledged_version)
+            self.assertIsNone(second.not_present_acknowledged_version)
+        self.assertFalse(AuditLog.query.filter_by(action="safety_inspection.not_present_acknowledged").count())
+
+    def test_groups_are_scoped_to_one_job_and_one_device(self):
+        self.add_device_points(1)
+        self.equipment("A")
+        self.equipment("B")
+        original = self.generate()
+        generate_playground_inspections(self.today + timedelta(days=7))
+        for job in SafetyInspectionJob.query.all():
+            for point in job.results[1:]:
+                update_safety_inspection_result(point, "not_present", "Abgebaut", None, self.manager)
+        db.session.commit()
+        client = self.web()
+        page = html.fromstring(client.get(LIST_URL).text)
+        self.assertEqual(len(page.xpath("//tbody/tr[.//details]")), 4)
+        form, = page.xpath(f'//tbody//form[contains(@action, "{original.results[2].public_id}")]')
+        client.post(form.action, data=dict(form.form_values()))
+        db.session.expire_all()
+        remaining = html.fromstring(client.get(LIST_URL).text).xpath("//tbody/tr")
+        self.assertEqual(len(remaining), 3)
+        self.assertEqual(sum("A · Gerät A" in row.text_content() for row in remaining), 1)
+        self.assertEqual(sum("B · Gerät B" in row.text_content() for row in remaining), 2)
 
     def test_shared_sections_follow_the_recorded_scope_even_after_reconfiguration(self):
         before = self.block("Gemeinsamer Anfang")

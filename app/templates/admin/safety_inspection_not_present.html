@@ -8,15 +8,15 @@
      href="{{ url_for('safety_inspection_jobs_admin.not_present') }}">Filter zurücksetzen</a>
 </div>
 <p class="text-muted mb-4">
-  Die Liste zeigt Prüfpunkte, die Prüfer als „Nicht vorhanden“ markiert haben.
-  Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte sind ausgeblendet.
-  Mit „Zur Kenntnis nehmen“ blendest du die Meldung für alle aus. Das Prüfergebnis bleibt erhalten.
+  Unter „Gesamtes Gerät“ kannst du die einzelnen Prüfpunkte ansehen und gemeinsam bestätigen.
+  Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte zählen nicht mit.
+  Die Bestätigung blendet die Meldungen für alle aus. Die Prüfergebnisse bleiben erhalten.
 </p>
 
 <div class="card shadow-sm">
   <div class="card-body">
     <div class="table-responsive">
-      <table class="table table-sm table-striped datatable align-middle"
+      <table id="notPresentTable" class="table table-sm table-striped datatable align-middle"
              data-state-key="not-present-{{ current_user.id }}"
              data-empty-message="Keine offenen Meldungen zu „Nicht vorhanden“.">
         <thead>
@@ -33,13 +33,16 @@
           </tr>
         </thead>
         <tbody>
-          {% for item in items %}
+          {% for row in rows %}
+          {% set item = row.points[0] %}
           {% set job = item.job %}
+          {% set notes = row.points | map(attribute='note') | unique | list %}
+          {% set label = 'Gesamtes Gerät (' ~ row.equipment_total ~ '/' ~ row.equipment_total ~ ')' if row.equipment_total else item.display_title %}
           <tr>
             <td data-order="{{ item.checked_at.isoformat() if item.checked_at else '' }}">
               {{ format_local_datetime(item.checked_at) }}
             </td>
-            <td>{{ item.checked_by.display_name if item.checked_by else '–' }}</td>
+            <td>{{ row.points | map(attribute='checked_by.display_name') | unique | join(', ') }}</td>
             <td>{{ job.group.name }}</td>
             <td>
               {% if job.object_location %}<div class="fw-semibold">{{ job.object_location }}</div>{% endif %}
@@ -50,15 +53,54 @@
                 {% if job.use_unit_idnum %} · Nutzungseinheit {{ job.use_unit_idnum }}{% endif %}
               </div>
             </td>
-            <td>{{ item.section_title or item.equipment_label or '–' }}</td>
-            <td>{{ item.display_title }}</td>
-            <td class="text-break" style="white-space: pre-wrap">{{ item.note or '–' }}</td>
+            <td data-search="{{ item.equipment_label or '' }} {{ row.points | map(attribute='section_title') | select | unique | join(' ') }}">
+              {% if row.equipment_total %}
+                <div>{{ item.equipment_label or item.section_title }}</div>
+                {% if current_user.is_admin or current_user.can_manage_safety_inspections %}
+                  <a class="small" href="{{ url_for('playgrounds.equipment_edit', playground_id=job.playground_id, equipment_id=item.equipment_id) }}">Gerät bearbeiten</a>
+                {% endif %}
+              {% else %}
+                {{ item.section_title or item.equipment_label or '–' }}
+              {% endif %}
+            </td>
+            <td data-order="{{ label }}" data-search="{{ label }} {{ row.points | map(attribute='display_title') | join(' ') }}">
+              {% if row.equipment_total %}
+                <details>
+                  <summary class="fw-semibold text-primary" aria-controls="points-{{ item.public_id }}">
+                    {{ label }}
+                    {% if row.points | length < row.equipment_total %} · {{ row.points | length }} offen{% endif %}
+                  </summary>
+                  <ol id="points-{{ item.public_id }}" class="ps-4 mb-0 text-break overflow-auto position-sticky start-0"
+                      style="max-width: calc(100vw - 7rem); max-height: 20rem" tabindex="0" aria-label="Offene Prüfpunkte">
+                    {% for point in row.points | sort(attribute='position_index') %}
+                      <li class="py-2 border-bottom">
+                        <div class="row g-1">
+                          <div class="col-md-4">
+                            {% if point.section_title and point.section_title != item.equipment_label %}
+                              <div class="small text-muted">{{ point.section_title }}</div>
+                            {% endif %}
+                            <strong>{{ point.display_title }}</strong>
+                          </div>
+                          <div class="col-md-5" style="white-space: pre-wrap">{{ point.note or '–' }}</div>
+                          <div class="col-md-3 text-muted">{{ point.checked_by.display_name }} · {{ format_local_datetime(point.checked_at) }}</div>
+                        </div>
+                      </li>
+                    {% endfor %}
+                  </ol>
+                </details>
+              {% else %}
+                {{ label }}
+              {% endif %}
+            </td>
+            <td class="text-break" data-search="{{ notes | select | join(' ') }}" style="white-space: pre-wrap">{{ (notes[0] or '–') if notes | length == 1 else 'Verschiedene Begründungen' }}</td>
             <td>{{ status_labels.get(job.status, job.status) }}</td>
             <td class="text-center">
               <form method="post" class="d-grid gap-1" action="{{ url_for('safety_inspection_jobs_admin.acknowledge_not_present', public_id=item.public_id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="version" value="{{ item.version }}">
-                <button class="btn btn-sm btn-outline-success" style="min-width: 7rem" type="submit">Zur Kenntnis nehmen</button>
+                <input type="hidden" name="version" value="{{ row.version }}">
+                <button class="btn btn-sm btn-outline-success" style="min-width: 7rem" type="submit">
+                  {% if row.points | length > 1 %}Alle {{ row.points | length }} zur Kenntnis nehmen{% else %}Zur Kenntnis nehmen{% endif %}
+                </button>
                 <a class="small" href="{{ url_for('safety_inspection_jobs_admin.job_detail', job_id=job.id) }}">Prüfauftrag öffnen</a>
               </form>
             </td>
@@ -69,4 +111,20 @@
     </div>
   </div>
 </div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+  const reportTable = document.getElementById("notPresentTable");
+  reportTable.addEventListener("toggle", ({target}) => {
+    if (!target.matches("details") || !window.DataTable?.isDataTable(reportTable)) return;
+    const row = new DataTable.Api(reportTable).row(target.closest("tr"));
+    if (target.open) {
+      row.child(target.querySelector("ol")).show();
+    } else if (row.child.isShown()) {
+      target.append(row.child()[0].querySelector("ol"));
+      row.child.remove();
+    }
+  }, true);
+</script>
 {% endblock %}
