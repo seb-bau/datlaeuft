@@ -12,6 +12,8 @@ from app.safety_inspection_service import update_safety_inspection_result
 
 
 LIST_URL = "/admin/safety-inspections/not-present"
+ACKNOWLEDGED_URL = LIST_URL + "?view=acknowledged"
+ALL_URL = LIST_URL + "?view=all"
 REPORT_URL = "/admin/safety-inspections/report"
 OLD_REPORT_URL = "/admin/reports/safety-inspections"
 
@@ -60,7 +62,7 @@ class InspectionNavigationTests(unittest.TestCase):
 
     def test_foreman_without_inspection_permissions_has_no_access(self):
         client = self.web_client(self.foreman_id)
-        for path in (LIST_URL, REPORT_URL, OLD_REPORT_URL):
+        for path in (LIST_URL, ACKNOWLEDGED_URL, ALL_URL, REPORT_URL, OLD_REPORT_URL):
             self.assertEqual(client.get(path).status_code, 403)
         self.assertEqual(self.client.get(LIST_URL).status_code, 302)
         self.assertEqual(client.post(f"{LIST_URL}/invalid/acknowledge").status_code, 403)
@@ -82,6 +84,108 @@ class PlaygroundNotPresentTests(unittest.TestCase):
             SafetyInspectionTemplateItem(title=f"Befestigung {index}", position_index=index)
             for index in range(1, count + 1)
         )
+
+    def test_acknowledged_view_uses_the_matching_audit_entry_and_local_time(self):
+        self.equipment("A")
+        first, second = self.generate().results
+        for point in (first, second):
+            update_safety_inspection_result(point, "not_present", "Fehlt", None, self.manager)
+        db.session.commit()
+        client = self.web(self.reader)
+        client.post(f"{LIST_URL}/{first.public_id}/acknowledge", data={"version": first.version})
+        log = AuditLog.query.filter_by(action="safety_inspection.not_present_acknowledged").one()
+        log.created_at = datetime(2026, 6, 30, 22, 15)
+        for changes in ({"version": first.version - 1}, {"public_id": "previous-result"}, {"job_id": -1}):
+            db.session.add(AuditLog(
+                action=log.action, entity_type=log.entity_type, entity_id=log.entity_id,
+                metadata_json={**log.metadata_json, **changes}, actor_user_id=self.manager.id,
+                created_at=datetime(2026, 7, 1, 10, 30),
+            ))
+        db.session.commit()
+        other = self.web()
+        for url in (LIST_URL, LIST_URL + "?view=invalid"):
+            page = html.fromstring(other.get(url).text)
+            self.assertNotIn("Umfeld prüfen", page.text_content())
+            self.assertIn("Verbindungen prüfen", page.text_content())
+            self.assertEqual(page.xpath('//a[normalize-space(.)="Zur Kenntnis genommen"]/@href'), [ACKNOWLEDGED_URL])
+        page = html.fromstring(other.get(ACKNOWLEDGED_URL).text)
+        self.assertEqual(page.xpath('//a[@data-reset-table-state]/@href'), [ACKNOWLEDGED_URL])
+        self.assertTrue(page.xpath('//th[normalize-space(.)="Kenntnisnahme" and not(@data-filter)]'))
+        row, = page.xpath("//tbody/tr")
+        self.assertIn("Umfeld prüfen", row.text_content())
+        self.assertIn("Verwaltung", row.xpath("td[2]")[0].text_content())
+        info, = row.xpath("td[last()]")
+        self.assertIn("Leser", info.text_content())
+        self.assertIn("01.07.2026 00:15", info.text_content())
+        self.assertIn("Leser", info.get("data-search"))
+        self.assertEqual(info.get("data-order"), "2026-06-30T22:15:00")
+        self.assertNotIn("Verwaltung", info.text_content())
+        self.assertFalse(row.xpath(".//form"))
+        self.assertTrue(row.xpath('.//a[normalize-space(.)="Prüfauftrag öffnen"]'))
+        all_rows = html.fromstring(other.get(ALL_URL).text).xpath("//tbody/tr")
+        self.assertEqual(len(all_rows), 2)
+        self.assertEqual(sum(bool(row.xpath(".//form")) for row in all_rows), 1)
+        other.post(f"{LIST_URL}/{second.public_id}/acknowledge", data={"version": second.version})
+        latest = AuditLog.query.filter_by(action=log.action, entity_id=str(second.id)).one()
+        latest.created_at = datetime(2026, 8, 3, 9, 0)
+        db.session.commit()
+        newest, older = html.fromstring(other.get(ACKNOWLEDGED_URL).text).xpath("//tbody/tr")
+        self.assertIn("03.08.2026 11:00", newest.text_content())
+        self.assertIn("01.07.2026 00:15", older.text_content())
+
+    def test_mixed_group_shows_actors_per_point_and_only_confirms_pending_versions(self):
+        self.add_device_points(2)
+        self.equipment("A")
+        first, second, last = self.generate().results[1:]
+        update_safety_inspection_result(first, "not_present", "Vorab bestätigt", None, self.manager)
+        first.checked_at = datetime(2026, 1, 2, 10, 0)
+        db.session.commit()
+        reader = self.web(self.reader)
+        reader.post(f"{LIST_URL}/{first.public_id}/acknowledge", data={"version": first.version})
+        log = AuditLog.query.filter_by(action="safety_inspection.not_present_acknowledged").one()
+        log.created_at = datetime(2026, 1, 2, 15, 5)
+        for point in (second, last):
+            update_safety_inspection_result(point, "not_present", "Weitere Meldung", None, self.manager)
+            point.checked_at = datetime(2026, 1, 2, 9, 0)
+        db.session.commit()
+        manager = self.web()
+        history, = html.fromstring(manager.get(ACKNOWLEDGED_URL).text).xpath("//tbody/tr")
+        self.assertIn("1 bestätigt", history.text_content())
+        self.assertNotIn("Weitere Meldung", history.text_content())
+        self.assertFalse(history.xpath(".//form"))
+        row, = html.fromstring(manager.get(ALL_URL).text).xpath("//tbody/tr")
+        self.assertIn("Gesamtes Gerät (3/3)", row.text_content())
+        self.assertIn("2 offen", row.text_content())
+        self.assertIn("Alle 2 zur Kenntnis nehmen", row.text_content())
+        items = row.xpath(".//details//li")
+        self.assertIn("Leser · 02.01.2026 16:05", items[0].text_content())
+        self.assertIn("Offen", items[1].text_content())
+        form, = row.xpath(".//form")
+        self.assertNotIn(first.public_id, form.action)
+        response = manager.post(form.action, data=dict(form.form_values()))
+        self.assertEqual(response.location, ALL_URL)
+        self.assertEqual(AuditLog.query.filter_by(action=log.action).count(), 3)
+        for url in (ALL_URL, ACKNOWLEDGED_URL):
+            row, = html.fromstring(manager.get(url).text).xpath("//tbody/tr")
+            self.assertFalse(row.xpath(".//form"))
+            items = row.xpath(".//details//li")
+            self.assertEqual(len(items), 3)
+            self.assertIn("Leser · 02.01.2026 16:05", items[0].text_content())
+            self.assertIn("Verwaltung ·", items[1].text_content().split("Kenntnisnahme")[-1])
+            self.assertIn("Leser", row.xpath("td[last()]/@data-search")[0])
+            self.assertIn("Verwaltung", row.xpath("td[last()]/@data-search")[0])
+        self.assertFalse(html.fromstring(manager.get(LIST_URL).text).xpath("//tbody/tr"))
+
+    def test_missing_audit_record_does_not_make_an_acknowledged_result_pending(self):
+        point = self.generate().results[0]
+        update_safety_inspection_result(point, "not_present", "Bauteil fehlt", None, self.manager)
+        point.not_present_acknowledged_version = point.version
+        db.session.commit()
+        client = self.web(self.reader)
+        row, = html.fromstring(client.get(ACKNOWLEDGED_URL).text).xpath("//tbody/tr")
+        self.assertIn("Angaben fehlen", row.text_content())
+        self.assertFalse(row.xpath(".//form"))
+        self.assertNotIn("Bauteil fehlt", client.get(LIST_URL).text)
 
     def test_entire_device_groups_only_its_own_points_and_keeps_details_searchable(self):
         self.add_device_points(30)
@@ -242,6 +346,10 @@ class PlaygroundNotPresentTests(unittest.TestCase):
         )
         self.assertIsNone(shared.not_present_acknowledged_version)
         self.assertFalse(AuditLog.query.filter_by(action="safety_inspection.not_present_acknowledged").count())
+        shared.not_present_acknowledged_version = shared.version
+        db.session.commit()
+        for url in (ACKNOWLEDGED_URL, ALL_URL):
+            self.assertNotIn("Gemeinsamer Anfang", self.web(self.reader).get(url).text)
 
     def test_automatic_exclusions_unattributed_and_changed_results_are_not_listed(self):
         self.equipment("A")
@@ -297,3 +405,5 @@ class PlaygroundNotPresentTests(unittest.TestCase):
         self.app.config["WTF_CSRF_ENABLED"] = True
         self.assertEqual(other.post(action, data={"version": first.version}).status_code, 400)
         self.assertIn("Neue Meldung", other.get(LIST_URL).text)
+        self.assertFalse(html.fromstring(other.get(ACKNOWLEDGED_URL).text).xpath("//tbody/tr"))
+        self.assertFalse(html.fromstring(other.get(ALL_URL).text).xpath('//tbody//td[contains(@data-search,"Leser")]'))

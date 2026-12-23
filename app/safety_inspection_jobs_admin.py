@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from dataclasses import dataclass
-from datetime import date
+from dataclasses import dataclass, field
+from datetime import date, datetime
 from hashlib import sha256
 from typing import Any
 
@@ -29,6 +29,7 @@ from .auth import (
 )
 from .extensions import db
 from .models import (
+    AuditLog,
     CommissionLocalStatus,
     SafetyInspectionAssignmentSource,
     SafetyInspectionDefect,
@@ -367,29 +368,41 @@ def job_assign(job_id: int) -> Any:
     )
 
 
-def _pending_not_present_results():
-    return SafetyInspectionResult.query.filter(
+_ACKNOWLEDGEMENT_ACTION = "safety_inspection.not_present_acknowledged"
+
+
+def _not_present_results(view_mode: str = "open"):
+    query = SafetyInspectionResult.query.filter(
         SafetyInspectionResult.state == SafetyInspectionResultState.NOT_PRESENT.value,
         SafetyInspectionResult.checked_by_user_id.is_not(None),
         SafetyInspectionResult.excluded_reason.is_(None),
-        SafetyInspectionResult.not_present_acknowledged_version.is_distinct_from(SafetyInspectionResult.version),
     )
+    if view_mode == "all":
+        return query
+    pending = SafetyInspectionResult.not_present_acknowledged_version.is_distinct_from(SafetyInspectionResult.version)
+    return query.filter(~pending if view_mode == "acknowledged" else pending)
 
 
 @dataclass
 class _NotPresentRow:
     points: list[SafetyInspectionResult]
     equipment_total: int = 0
+    acknowledgements: dict[int, tuple[str, str]] = field(default_factory=dict)
+    last_acknowledged_at: datetime | None = None
+
+    @property
+    def pending(self) -> list[SafetyInspectionResult]:
+        return [point for point in self.points if point.not_present_acknowledged_version != point.version]
 
     @property
     def version(self) -> str:
         if not self.equipment_total:
             return str(self.points[0].version)
-        versions = ",".join(f"{point.public_id}:{point.version}" for point in self.points)
+        versions = ",".join(f"{point.public_id}:{point.version}" for point in self.pending)
         return sha256(f"{self.equipment_total}:{versions}".encode()).hexdigest()
 
 
-def _not_present_rows(query) -> list[_NotPresentRow]:
+def _not_present_rows(query, view_mode: str = "open") -> list[_NotPresentRow]:
     results = query.order_by(SafetyInspectionResult.checked_at.desc(), SafetyInspectionResult.id.desc()).all()
     by_target = defaultdict(list)
     for point in results:
@@ -405,38 +418,86 @@ def _not_present_rows(query) -> list[_NotPresentRow]:
             point for point in points
             if point.state == SafetyInspectionResultState.NOT_PRESENT.value and point.checked_by_user_id is not None
         ]
-        pending = [point for point in missing if point.not_present_acknowledged_version != point.version]
-        if not pending:
+        if view_mode == "acknowledged":
+            visible = [point for point in missing if point.not_present_acknowledged_version == point.version]
+        elif view_mode == "all":
+            visible = missing
+        else:
+            visible = [point for point in missing if point.not_present_acknowledged_version != point.version]
+        if not visible:
             continue
         if equipment_id is not None and len(points) > 1 and len(missing) == len(points):
-            rows[pending[0].id] = _NotPresentRow(pending, len(points))
+            rows[visible[0].id] = _NotPresentRow(visible, len(points))
         else:
-            for point in pending:
+            for point in visible:
                 rows[point.id] = _NotPresentRow([point])
 
     return [rows[point.id] for point in results if point.id in rows]
+
+
+def _load_not_present_acknowledgements(rows: list[_NotPresentRow]) -> None:
+    targets = {}
+    for row in rows:
+        for point in row.points:
+            if point.not_present_acknowledged_version == point.version:
+                targets[str(point.id)] = row, point
+                row.acknowledgements[point.id] = ("Bestätigt", "Angaben fehlen")
+
+    ids = list(targets)
+    for start in range(0, len(ids), 500):
+        entries = (
+            db.session.query(AuditLog.entity_id, AuditLog.metadata_json, AuditLog.created_at, User.display_name)
+            .outerjoin(User, User.id == AuditLog.actor_user_id)
+            .filter(
+                AuditLog.action == _ACKNOWLEDGEMENT_ACTION,
+                AuditLog.entity_type == "safety_inspection_result",
+                AuditLog.entity_id.in_(ids[start:start + 500]),
+            )
+            .order_by(AuditLog.id)
+        )
+        for entry in entries:
+            row, point = targets[entry.entity_id]
+            metadata = entry.metadata_json or {}
+            if (
+                metadata.get("public_id") != point.public_id
+                or metadata.get("job_id") != point.job_id
+                or metadata.get("version") != point.version
+            ):
+                continue
+            row.acknowledgements[point.id] = (entry.display_name or "Unbekannt", format_local_datetime(entry.created_at))
+            if row.last_acknowledged_at is None or entry.created_at > row.last_acknowledged_at:
+                row.last_acknowledged_at = entry.created_at
 
 
 @safety_inspection_jobs_admin_bp.get("/admin/safety-inspections/not-present")
 @login_required
 @safety_inspection_review_required
 def not_present() -> Any:
-    pending = _pending_not_present_results()
+    view_mode = request.args.get("view", "open")
+    if view_mode not in {"acknowledged", "all"}:
+        view_mode = "open"
+    selected = _not_present_results(view_mode)
     equipment = tuple_(SafetyInspectionResult.job_id, SafetyInspectionResult.equipment_id)
-    devices = pending.filter(SafetyInspectionResult.equipment_id.is_not(None)).with_entities(
+    devices = selected.filter(SafetyInspectionResult.equipment_id.is_not(None)).with_entities(
         SafetyInspectionResult.job_id, SafetyInspectionResult.equipment_id,
     )
     query = (
-        pending.filter_by(equipment_id=None)
+        selected.filter_by(equipment_id=None)
         .union_all(SafetyInspectionResult.query.filter(equipment.in_(devices)))
         .options(
             selectinload(SafetyInspectionResult.job).joinedload(SafetyInspectionJob.group),
             selectinload(SafetyInspectionResult.checked_by).load_only(User.display_name),
         )
     )
+    rows = _not_present_rows(query, view_mode)
+    if view_mode != "open":
+        _load_not_present_acknowledgements(rows)
+    if view_mode == "acknowledged":
+        rows.sort(key=lambda row: (row.last_acknowledged_at is not None, row.last_acknowledged_at), reverse=True)
     return render_template(
         "admin/safety_inspection_not_present.html",
-        rows=_not_present_rows(query),
+        rows=rows,
+        view_mode=view_mode,
         format_local_datetime=format_local_datetime,
         status_labels=_job_status_labels(),
     )
@@ -446,12 +507,15 @@ def not_present() -> Any:
 @login_required
 @safety_inspection_review_required
 def acknowledge_not_present(public_id: str) -> Any:
-    target = url_for("safety_inspection_jobs_admin.not_present")
+    target = url_for(
+        "safety_inspection_jobs_admin.not_present",
+        view="all" if request.form.get("view") == "all" else None,
+    )
     points = _acknowledgement_points(public_id, request.form.get("version"))
     changed = 0
     if points:
         versions = [(point.id, point.version) for point in points]
-        changed = _pending_not_present_results().filter(
+        changed = _not_present_results().filter(
             tuple_(SafetyInspectionResult.id, SafetyInspectionResult.version).in_(versions)
         ).update({
             SafetyInspectionResult.not_present_acknowledged_version: SafetyInspectionResult.version,
@@ -463,7 +527,7 @@ def acknowledge_not_present(public_id: str) -> Any:
         return redirect(target)
 
     for result in points:
-        audit("safety_inspection.not_present_acknowledged", "safety_inspection_result", result.id, {
+        audit(_ACKNOWLEDGEMENT_ACTION, "safety_inspection_result", result.id, {
             "job_id": result.job_id, "public_id": result.public_id, "version": result.version,
         }, actor_user_id=current_user.id)
     db.session.commit()
@@ -475,7 +539,7 @@ def acknowledge_not_present(public_id: str) -> Any:
 
 
 def _acknowledgement_points(public_id: str, version: str | None) -> list[SafetyInspectionResult]:
-    result = _pending_not_present_results().filter_by(public_id=public_id).one_or_none()
+    result = _not_present_results().filter_by(public_id=public_id).one_or_none()
     if result is None:
         return []
     job = db.session.get(SafetyInspectionJob, result.job_id, with_for_update=True, populate_existing=True)
@@ -484,7 +548,7 @@ def _acknowledgement_points(public_id: str, version: str | None) -> list[SafetyI
     if job.playground_id and result.equipment_id:
         query = SafetyInspectionResult.query.filter_by(job_id=job.id, equipment_id=result.equipment_id)
     else:
-        query = _pending_not_present_results().filter_by(public_id=public_id)
+        query = _not_present_results().filter_by(public_id=public_id)
     for row in _not_present_rows(query.populate_existing().with_for_update()):
         if row.points[0].public_id == public_id and row.version == version:
             return row.points

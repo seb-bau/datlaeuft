@@ -2,23 +2,43 @@
 {% block title %}Nicht vorhanden{% endblock %}
 
 {% block content %}
+{% set table_key = 'not-present-' ~ current_user.id ~ '-' ~ view_mode %}
+{% set list_endpoint = 'safety_inspection_jobs_admin.not_present' %}
+{% set empty_messages = {
+  'open': 'Keine offenen Meldungen zu „Nicht vorhanden“.',
+  'acknowledged': 'Keine bestätigten Meldungen zu „Nicht vorhanden“.',
+  'all': 'Keine Meldungen zu „Nicht vorhanden“.'
+} %}
 <div class="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-2">
   <h1 class="h3 mb-0">Nicht vorhanden</h1>
-  <a class="btn btn-sm btn-outline-secondary" data-reset-table-state="not-present-{{ current_user.id }}"
-     href="{{ url_for('safety_inspection_jobs_admin.not_present') }}">Filter zurücksetzen</a>
+  <div class="d-flex flex-wrap gap-2">
+    <div class="btn-group btn-group-sm" role="group" aria-label="Meldungen anzeigen">
+      {% for mode, title in [('open', 'Offen'), ('acknowledged', 'Zur Kenntnis genommen'), ('all', 'Alle')] %}
+        <a class="btn {{ 'btn-primary' if view_mode == mode else 'btn-outline-primary' }}"
+           {% if view_mode == mode %}aria-current="page"{% endif %}
+           href="{{ url_for(list_endpoint, view=mode if mode != 'open' else none) }}">{{ title }}</a>
+      {% endfor %}
+    </div>
+    <a class="btn btn-sm btn-outline-secondary" data-reset-table-state="{{ table_key }}"
+       href="{{ url_for(list_endpoint, view=view_mode if view_mode != 'open' else none) }}">Filter zurücksetzen</a>
+  </div>
 </div>
 <p class="text-muted mb-4">
-  Unter „Gesamtes Gerät“ kannst du die einzelnen Prüfpunkte ansehen und gemeinsam bestätigen.
+  {% if view_mode == 'open' %}
+    Unter „Gesamtes Gerät“ kannst du die einzelnen Prüfpunkte ansehen und gemeinsam bestätigen.
+    Die Bestätigung entfernt die Meldungen für alle aus der offenen Liste. Die Prüfergebnisse bleiben erhalten.
+  {% else %}
+    „Kenntnisnahme“ zeigt, wer eine Meldung wann bestätigt hat. Klappe „Gesamtes Gerät“ auf, um die Angaben je Prüfpunkt zu sehen.
+  {% endif %}
   Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte zählen nicht mit.
-  Die Bestätigung blendet die Meldungen für alle aus. Die Prüfergebnisse bleiben erhalten.
 </p>
 
 <div class="card shadow-sm">
   <div class="card-body">
     <div class="table-responsive">
       <table id="notPresentTable" class="table table-sm table-striped datatable align-middle"
-             data-state-key="not-present-{{ current_user.id }}"
-             data-empty-message="Keine offenen Meldungen zu „Nicht vorhanden“.">
+             data-state-key="{{ table_key }}"
+             data-empty-message="{{ empty_messages[view_mode] }}">
         <thead>
           <tr>
             <th>Geprüft am</th>
@@ -29,13 +49,19 @@
             <th>Prüfpunkt</th>
             <th>Begründung</th>
             <th>Status</th>
-            <th data-filter="false">Aktionen</th>
+            {% if view_mode == 'open' %}
+              <th data-filter="false">Aktionen</th>
+            {% else %}
+              <th>Kenntnisnahme</th>
+            {% endif %}
           </tr>
         </thead>
         <tbody>
           {% for row in rows %}
           {% set item = row.points[0] %}
           {% set job = item.job %}
+          {% set pending = row.pending %}
+          {% set confirmations = row.acknowledgements.values() | unique | list %}
           {% set notes = row.points | map(attribute='note') | unique | list %}
           {% set label = 'Gesamtes Gerät (' ~ row.equipment_total ~ '/' ~ row.equipment_total ~ ')' if row.equipment_total else item.display_title %}
           <tr>
@@ -68,10 +94,14 @@
                 <details>
                   <summary class="fw-semibold text-primary" aria-controls="points-{{ item.public_id }}">
                     {{ label }}
-                    {% if row.points | length < row.equipment_total %} · {{ row.points | length }} offen{% endif %}
+                    {% if view_mode == 'acknowledged' and row.points | length < row.equipment_total %}
+                      · {{ row.points | length }} bestätigt
+                    {% elif pending and pending | length < row.equipment_total %}
+                      · {{ pending | length }} offen
+                    {% endif %}
                   </summary>
                   <ol id="points-{{ item.public_id }}" class="ps-4 mb-0 text-break overflow-auto position-sticky start-0"
-                      style="max-width: calc(100vw - 7rem); max-height: 20rem" tabindex="0" aria-label="Offene Prüfpunkte">
+                      style="max-width: calc(100vw - 7rem); max-height: 20rem" tabindex="0" aria-label="Prüfpunkte des Geräts">
                     {% for point in row.points | sort(attribute='position_index') %}
                       <li class="py-2 border-bottom">
                         <div class="row g-1">
@@ -82,7 +112,13 @@
                             <strong>{{ point.display_title }}</strong>
                           </div>
                           <div class="col-md-5" style="white-space: pre-wrap">{{ point.note or '–' }}</div>
-                          <div class="col-md-3 text-muted">{{ point.checked_by.display_name }} · {{ format_local_datetime(point.checked_at) }}</div>
+                          <div class="col-md-3 text-muted">
+                            <div>{{ point.checked_by.display_name }} · {{ format_local_datetime(point.checked_at) }}</div>
+                            {% if view_mode != 'open' %}
+                              <div class="fw-semibold">Kenntnisnahme</div>
+                              <div>{{ row.acknowledgements[point.id] | join(' · ') if point.id in row.acknowledgements else 'Offen' }}</div>
+                            {% endif %}
+                          </div>
                         </div>
                       </li>
                     {% endfor %}
@@ -94,15 +130,30 @@
             </td>
             <td class="text-break" data-search="{{ notes | select | join(' ') }}" style="white-space: pre-wrap">{{ (notes[0] or '–') if notes | length == 1 else 'Verschiedene Begründungen' }}</td>
             <td>{{ status_labels.get(job.status, job.status) }}</td>
-            <td class="text-center">
-              <form method="post" class="d-grid gap-1" action="{{ url_for('safety_inspection_jobs_admin.acknowledge_not_present', public_id=item.public_id) }}">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="version" value="{{ row.version }}">
-                <button class="btn btn-sm btn-outline-success" style="min-width: 7rem" type="submit">
-                  {% if row.points | length > 1 %}Alle {{ row.points | length }} zur Kenntnis nehmen{% else %}Zur Kenntnis nehmen{% endif %}
-                </button>
+            <td class="text-center"
+                {% if view_mode != 'open' %}
+                  data-order="{{ row.last_acknowledged_at.isoformat() if row.last_acknowledged_at else '' }}"
+                  data-search="{{ 'Offen' if pending else '' }} {{ 'Bestätigt' if confirmations else '' }} {{ confirmations | map('join', ' ') | join(' ') }}"
+                {% endif %}>
+              <div class="d-grid gap-1">
+                {% for actor, timestamp in confirmations %}
+                  <div>
+                    <div class="fw-semibold text-break">{{ actor }}</div>
+                    <div class="text-nowrap">{{ timestamp }}</div>
+                  </div>
+                {% endfor %}
+                {% if pending %}
+                  <form method="post" action="{{ url_for('safety_inspection_jobs_admin.acknowledge_not_present', public_id=pending[0].public_id) }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="version" value="{{ row.version }}">
+                    <input type="hidden" name="view" value="{{ view_mode }}">
+                    <button class="btn btn-sm btn-outline-success w-100" style="min-width: 7rem" type="submit">
+                      {% if pending | length > 1 %}Alle {{ pending | length }} zur Kenntnis nehmen{% else %}Zur Kenntnis nehmen{% endif %}
+                    </button>
+                  </form>
+                {% endif %}
                 <a class="small" href="{{ url_for('safety_inspection_jobs_admin.job_detail', job_id=job.id) }}">Prüfauftrag öffnen</a>
-              </form>
+              </div>
             </td>
           </tr>
           {% endfor %}
