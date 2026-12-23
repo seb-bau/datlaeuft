@@ -1,6 +1,6 @@
 # Prüfkategorien und Massenänderungen
 
-Vor dem Start des aktualisierten Backends mit `flask db upgrade` die Migrationen bis einschließlich `4f2c8a93de71` einspielen. Bei allen bisherigen Detailplänen und Prüfbausteinen bleibt die Begründung für „Nicht vorhanden“ Pflicht, sofern die Bewertung zugelassen ist. Bestehende Sperren, Ausnahmen und Prüfaufträge bleiben erhalten. Die Migration `ab47c3d95e22` ergänzt die objektbezogenen Zeitzuschläge. Bestehende Zeitbuchungen bleiben unverändert.
+Vor dem Start des aktualisierten Backends mit `flask db upgrade` die Migrationen bis einschließlich `ce3127f48b06` einspielen. Bei allen bisherigen Detailplänen und Prüfbausteinen bleibt die Begründung für „Nicht vorhanden“ Pflicht, sofern die Bewertung zugelassen ist. Bestehende Sperren, Ausnahmen und Prüfaufträge bleiben erhalten. Die Migration `ab47c3d95e22` ergänzt die objektbezogenen Zeitzuschläge. Bestehende Zeitbuchungen bleiben unverändert.
 
 Die Migration `3b7e9f1a5c62` erhält bestehende Kategorien. Sie verwenden zunächst das Platzhaltersymbol.
 
@@ -9,6 +9,14 @@ Unter Prüfungen → Prüfdetailpläne → Kategorien verwalten können berechti
 Die authentifizierte API liefert `GET /api/safety-inspections/categories` sowie `GET /api/safety-inspections/categories/{id}/icon`. Der Symbolabruf liefert ein PNG oder HTTP 204 für das Platzhaltersymbol. HTTP 404 kennzeichnet eine unbekannte Kategorie. Symbole werden in WattNu einmal pro Kategorie und Benutzer/Backend dauerhaft gespeichert. Änderungen werden dort bewusst erst über Einstellungen → Prüfungen → Kategorie-Symbole neu einlesen übernommen.
 
 Unter **Prüfdetailpläne → Massenänderung** lassen sich Kategorie, Zeitabfrage in älteren App-Versionen, Zeitpauschale und die Vorgabe für „Nicht vorhanden“ für mehrere Detailpläne und Prüfbausteine ändern. „Alle sichtbaren Zeilen auswählen“ berücksichtigt die Suche nach Name oder Kategorie. Bereits ausgewählte ausgeblendete Zeilen bleiben ausgewählt und zählen zur Gesamtzahl.
+
+## Meldungen prüfen und zur Kenntnis nehmen
+
+Unter **Verkehrssicherung → Nicht vorhanden** stehen alle offenen Meldungen, auch aus laufenden Prüfungen. Die Liste enthält nur Prüfpunkte, die ein Prüfer selbst als „Nicht vorhanden“ bewertet hat. Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte bleiben ausgeblendet. Nach dem Update sind auch bestehende Meldungen zunächst offen.
+
+Mit der Tabellensuche, den Spaltenfiltern und der Sortierung lässt sich die Auswahl eingrenzen. **Prüfauftrag öffnen** zeigt die gesamte Prüfung. **Zur Kenntnis nehmen** entfernt die einzelne Meldung für alle aus der Liste und protokolliert die Bestätigung. Das Prüfergebnis bleibt unverändert. Eine neue Bewertung als „Nicht vorhanden“ erscheint wieder in der Liste.
+
+Die bisherige Verkehrssicherungsauswertung mit Excel-Export befindet sich unter **Verkehrssicherung → Auswertung**. Gespeicherte Links bleiben gültig.
 
 ## „Nicht vorhanden“ mit oder ohne Begründung
 

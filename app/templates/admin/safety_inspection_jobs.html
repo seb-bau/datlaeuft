@@ -71,6 +71,7 @@
       <thead>
         <tr>
           <th>Fällig bis</th>
+          <th>Erstellt am</th>
           <th>Status</th>
           <th>Prüfgruppe</th>
           <th>Objekt</th>
@@ -93,6 +94,10 @@
             <div class="small text-muted">
               ab {{ item.due_from.strftime('%d.%m.%Y') }}
             </div>
+          </td>
+
+          <td data-order="{{ item.created_at.isoformat() }}">
+            {{ format_local_datetime(item.created_at) }}
           </td>
 
           <td>

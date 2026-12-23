@@ -115,6 +115,21 @@ Für gemeinsame Vorlagen gilt eine Ausnahme bei der Begründungspflicht. Wird �
 
 Bausteinversionen und Geräteangaben werden im Auftrag festgehalten. Änderungen an Bausteinen gelten für neu erzeugte Umfänge. Für eine vollständige Neuzusammenstellung bereits offener Aufträge steht die nachfolgend beschriebene Neuerstellung zur Verfügung. Die allgemeine Löschfunktion für unbearbeitete Altaufträge lässt Spielplatzaufträge unverändert.
 
+Die Liste der Prüfaufträge und die Spielplatzansicht zeigen unter **Erstellt am**, wann das System den Auftrag angelegt hat. In den Auftragsdetails steht dieser Zeitpunkt unter **Vom System erstellt am**. Alle Zeitangaben zum Auftrag erscheinen in Berliner Ortszeit.
+
+## Prüfungen endgültig löschen
+
+Nur Administratoren können Prüfaufträge einschließlich abgeschlossener Prüfungen dauerhaft löschen. Bei einer fehlerhaften Prüfung stehen zwei Wege zur Verfügung.
+
+- In den **Details des Prüfauftrags** löscht „Prüfungen dieses Plans für diese Periode löschen“ den Hauptauftrag und alle zugehörigen Ergänzungs- und Ersatzaufträge desselben Prüfplans und Zeitraums.
+- In der **Spielplatzansicht** erfasst „Alle Prüfungen dieses Spielplatzes löschen“ sämtliche Pläne und Zeiträume. Die Vorschau enthält auch ältere Prüfungen außerhalb der letzten 100 angezeigten Aufträge.
+
+Prüfe die Liste in der Vorschau, gib den Grund an und bestätige die Löschung. Die Vorschau gilt 30 Minuten. Bei zwischenzeitlichen Änderungen ist eine neue Bestätigung erforderlich. Während einer laufenden Protokollübertragung musst du deren Abschluss abwarten.
+
+Die Löschung entfernt Ergebnisse, Mängel, Fotos, lokale Protokolle, Archivierungsaufträge und zugehörige Prüfzeitbuchungen. Bereits erteilte Reparaturaufträge und extern archivierte Dokumente bleiben bestehen. Die Änderungshistorie hält fest, wer die Löschung aus welchem Grund vorgenommen hat. Noch ausstehende mobile Eingaben lassen sich danach nicht mehr in die gelöschten Aufträge übernehmen.
+
+Spielplatz, Geräte und Prüfpläne bleiben erhalten. Mit **Fällige Prüfungen aktualisieren** oder beim nächsten automatischen Prüflauf entstehen für aktive Pläne wieder unbearbeitete Aufträge nach den geltenden Vorgaben. Das gilt auch für bereits fällige frühere Zeiträume. Die ursprünglichen Fristen der Prüfpläne gelten weiter.
+
 ## Offene Prüfungen neu erstellen
 
 Die Spielplatzübersicht bietet für Verwaltungsberechtigte „Alle offenen Prüfungen neu erstellen“. Auf einem einzelnen Spielplatz steht dieselbe Aktion für dessen offene Aufträge zur Verfügung. Die Vorschau zeigt betroffene Prüfungen, den aktuellen Prüfumfang sowie begonnene und mobil vorbereitete Aufträge. Ein Grund und die ausdrückliche Bestätigung sind erforderlich.
@@ -135,7 +150,7 @@ Für Spielplatzprotokolle existiert eine eigene DMS-Dokumentart. Deren Erstvorga
 
 ## Einführung
 
-Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `4f2c8a93de71` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
+Vor dem Backend-Start werden die Alembic-Migrationen mit `flask --app wsgi:app db upgrade` bis einschließlich `ce3127f48b06` eingespielt. Für die mobile Bearbeitung von Spielplatzaufträgen ist die zugehörige WattNu-Version erforderlich. Bisherige Prüfaufträge bleiben kompatibel. Der Bestandsimport bleibt ein gesonderter Schritt.
 
 ## Fehlende GPS-Koordinaten gesammelt ermitteln
 

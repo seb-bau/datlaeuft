@@ -1,0 +1,58 @@
+{% extends "base.html" %}
+{% block title %}Spielplatzprüfungen löschen{% endblock %}
+{% block content %}
+<h1 class="h3">Prüfungen löschen · {{ playground.name }}</h1>
+{% if error %}<div class="alert alert-danger" role="alert">{{ error }}</div>{% endif %}
+{% if preview.jobs %}
+<div class="alert alert-danger">
+  {% if job_id is not none %}
+    <p>Du löschst alle Aufträge des Prüfplans <strong>{{ preview.jobs[0].group.name }}</strong> für die angezeigte Prüfperiode, einschließlich Ergänzungen und Ersatzaufträgen.</p>
+  {% else %}
+    <p>Du löschst <strong>alle Prüfaufträge dieses Spielplatzes</strong> aus sämtlichen Prüfplänen und Zeiträumen, auch bereits abgeschlossene Prüfungen.</p>
+    <p>Um nur eine Prüfperiode zu löschen, öffne den betreffenden Auftrag in der Tabelle und wähle dort die Löschfunktion.</p>
+  {% endif %}
+  <p>Die Löschung ist endgültig. Alle zugehörigen Ergebnisse, Mängel, Fotos, lokalen Prüfprotokolle und Prüfzeitbuchungen werden entfernt. Noch nicht synchronisierte mobile Eingaben können danach nicht mehr übernommen werden.</p>
+  <p class="mb-0">Spielgeräte und Prüfpläne bleiben erhalten. Beim nächsten Prüflauf erstellt das System fällige Prüfungen aktiver Pläne wieder ohne Ergebnisse. Das kann auch frühere Zeiträume betreffen.</p>
+</div>
+<p>Bereits erteilte Reparaturaufträge und extern archivierte Dokumente bleiben bestehen. Die Löschung wird mit deinem Namen und dem angegebenen Grund protokolliert.</p>
+<p>
+  <strong>{{ preview.jobs|length }} Prüfaufträge</strong> · {{ preview.defects|length }} Mängel · {{ preview.photos|length }} Fotos ·
+  {{ preview.protocols|length }} Prüfprotokolle · {{ preview.entries|length }} Zeitbuchungen ({{ preview.entries|sum(attribute='minutes') }} Min.) ·
+  {{ preview.commission_ids|length }} verknüpfte Reparaturaufträge
+</p>
+<div class="table-responsive">
+  <table class="table table-sm">
+    <thead><tr><th>Auftrag</th><th>Prüfplan</th><th>Prüfperiode</th><th>Erstellt am</th><th>Status</th></tr></thead>
+    <tbody>
+      {% for job in preview.jobs %}
+      <tr>
+        <td><a href="{{ url_for('safety_inspection_jobs_admin.job_detail', job_id=job.id) }}">Prüfung {{ job.id }}</a>
+          {% if job.parent_job_id %} · Ergänzung zu {{ job.parent_job_id }}{% endif %}
+          {% if job.replacement_job_id %} · ersetzt durch {{ job.replacement_job_id }}{% endif %}
+        </td>
+        <td>{{ job.group.name }}</td>
+        <td>{{ job.period_start.strftime('%d.%m.%Y') }} bis {{ job.period_end.strftime('%d.%m.%Y') }}</td>
+        <td>{{ format_local_datetime(job.created_at) }}</td>
+        <td>{{ job_states.get(job.status, job.status) }}</td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{% if preview.archiving %}
+  <div class="alert alert-warning">Eine Archivierung läuft noch. Bitte die Vorschau später erneut öffnen.</div>
+{% else %}
+  <form method="post" class="card card-body">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input type="hidden" name="preview_token" value="{{ preview_token }}">
+    <label class="form-label" for="reason">Grund der Löschung</label>
+    <textarea class="form-control mb-3" id="reason" name="reason" maxlength="2000" required>{{ request.form.get('reason', '') }}</textarea>
+    <label class="mb-3"><input type="checkbox" name="confirmed" value="yes" required> Ich möchte alle oben aufgeführten Prüfaufträge und ihre Prüfdaten endgültig löschen.</label>
+    <div><button class="btn btn-danger" type="submit">Angezeigte Prüfaufträge endgültig löschen</button></div>
+  </form>
+{% endif %}
+{% else %}
+  <p>Für diesen Spielplatz liegen keine Prüfaufträge vor.</p>
+{% endif %}
+<a class="btn btn-outline-secondary mt-3" href="{{ url_for('playgrounds.detail', playground_id=playground.id) }}">Zurück zum Spielplatz</a>
+{% endblock %}

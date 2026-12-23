@@ -49,10 +49,9 @@
     or request.path.startswith('/admin/invoices')
     or request.path.startswith('/admin/local-catalog')
   ) %}
-  {% set is_reports_section =
-    request.path.startswith('/admin/reports')
-  %}
-  {% set is_safety_section = request.path.startswith('/admin/safety-inspections') %}
+  {% set is_safety_report = request.endpoint == 'safety_inspection_admin.report' %}
+  {% set is_reports_section = request.path.startswith('/admin/reports') and not is_safety_report %}
+  {% set is_safety_section = request.path.startswith('/admin/safety-inspections') or is_safety_report %}
     {% set is_inventory_stock_section = (
     request.path == '/admin/inventory'
     or request.path.startswith('/admin/inventory/')
@@ -261,7 +260,7 @@
         </div>
         {% endif %}
 
-        {% if can_access_foreman or can_review_safety %}
+        {% if can_access_foreman %}
         <div class="sidebar-group">
           <button
             class="sidebar-group-toggle{% if is_reports_section %} active{% else %} collapsed{% endif %}"
@@ -292,7 +291,6 @@
             data-bs-parent="#appNavigation"
           >
             <div class="sidebar-subnav-inner">
-              {% if can_access_foreman %}
               {{ sidebar_link(
                 'admin.report_service_positions',
                 'Leistungspositionen',
@@ -313,16 +311,6 @@
                 'box-seam',
                 request.path == '/admin/reports/installed-materials'
               ) }}
-              {% endif %}
-
-              {% if can_review_safety %}
-              {{ sidebar_link(
-                'safety_inspection_admin.report',
-                'Verkehrssicherung',
-                'signpost-2',
-                request.path == '/admin/reports/safety-inspections'
-              ) }}
-              {% endif %}
             </div>
           </div>
         </div>
@@ -375,6 +363,20 @@
                 'Mängel',
                 'exclamation-triangle',
                 request.path.startswith('/admin/safety-inspections/defects')
+              ) }}
+
+              {{ sidebar_link(
+                'safety_inspection_jobs_admin.not_present',
+                'Nicht vorhanden',
+                'clipboard2-x',
+                request.endpoint == 'safety_inspection_jobs_admin.not_present'
+              ) }}
+
+              {{ sidebar_link(
+                'safety_inspection_admin.report',
+                'Auswertung',
+                'bar-chart-line',
+                is_safety_report
               ) }}
 
               {{ sidebar_link(

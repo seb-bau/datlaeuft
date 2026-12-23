@@ -8,7 +8,8 @@ from sqlalchemy.exc import IntegrityError, OperationalError
 from sqlalchemy.orm import selectinload
 
 from .audit import audit
-from .auth import safety_inspection_manage_required, safety_inspection_review_required
+from .auth import admin_required, safety_inspection_manage_required, safety_inspection_review_required
+from .dms_client import DmsError
 from .extensions import db
 from .models import (
     AuditLog,
@@ -43,9 +44,12 @@ from .playground_service import (
     validate_playground_plan,
 )
 from .playground_bulk import bulk_preview, bulk_signer, read_bulk_form, save_bulk_plans
+from .playground_deletion import deletion_preview, delete_playground_inspections, remove_inspection_files
 from .playground_rebuild import rebuild_open_playground_jobs, rebuild_preview
 from .playground_requirements import refresh_requirements
 from .playground_assignment import assign_playground_inspector
+from .safety_inspection_document import SafetyInspectionDocumentError
+from .utils import format_local_datetime
 from .safety_inspection_service import available_safety_inspectors, require_safety_inspector
 from .playground_geocoding import (
     GeocodingUnavailable, fill_playground_coordinates, geocoding_is_available, geocoding_interval_ms,
@@ -56,6 +60,16 @@ from .playground_geocoding import (
 playgrounds_bp = Blueprint(
     "playgrounds", __name__, url_prefix="/admin/safety-inspections/playgrounds"
 )
+
+
+JOB_STATES = {
+    "planned": "Geplant",
+    "in_progress": "In Bearbeitung",
+    "completed": "Abgeschlossen",
+    "completed_with_defects": "Abgeschlossen mit Mängeln",
+    "missed": "Abgelaufen",
+    "canceled": "Abgebrochen",
+}
 
 
 def text_field(name, maximum=255, required=False):
@@ -289,6 +303,60 @@ def rebuild(playground_id=None):
     ), status
 
 
+@playgrounds_bp.route("/<int:playground_id>/inspections/delete", methods=["GET", "POST"])
+@playgrounds_bp.route("/<int:playground_id>/inspections/<int:job_id>/delete", methods=["GET", "POST"])
+@login_required
+@admin_required
+def delete_inspections(playground_id, job_id=None):
+    signer = URLSafeTimedSerializer(current_app.secret_key, salt="playground-inspection-deletion")
+    scope = {"playground_id": playground_id, "job_id": job_id, "actor_id": current_user.id}
+    error = None
+    if request.method == "POST":
+        try:
+            payload = signer.loads(request.form.get("preview_token", ""), max_age=1800)
+            if payload["scope"] != scope:
+                raise ValueError("Die Löschvorschau gehört nicht zu diesem Vorgang.")
+            if request.form.get("confirmed") != "yes":
+                raise ValueError("Bitte die endgültige Löschung ausdrücklich bestätigen.")
+            reason = text_field("reason", 2000, required=True)
+            locked_playground(playground_id)
+            count, paths = delete_playground_inspections(
+                playground_id, job_id, current_user, reason, payload["fingerprint"],
+            )
+            db.session.commit()
+        except LookupError:
+            db.session.rollback()
+            abort(404)
+        except BadSignature:
+            db.session.rollback()
+            error = "Die Löschvorschau ist ungültig oder abgelaufen. Bitte erneut prüfen."
+        except ValueError as exc:
+            db.session.rollback()
+            error = str(exc)
+        except (IntegrityError, OperationalError, DmsError, SafetyInspectionDocumentError, OSError):
+            db.session.rollback()
+            current_app.logger.exception("playground_inspection_deletion_failed playground_id=%s", playground_id)
+            error = "Die Prüfungen konnten nicht gelöscht werden. Es wurden keine Änderungen gespeichert."
+        else:
+            failed = remove_inspection_files(paths)
+            flash("Ein Prüfauftrag wurde gelöscht." if count == 1 else f"{count} Prüfaufträge wurden gelöscht.", "success")
+            if failed:
+                flash(f"{failed} lokale Dateien konnten nicht entfernt werden. Bitte das Serverprotokoll prüfen.", "warning")
+            return redirect(url_for("playgrounds.detail", playground_id=playground_id))
+
+    playground = db.get_or_404(Playground, playground_id)
+    try:
+        preview = deletion_preview(playground_id, job_id)
+    except LookupError:
+        abort(404)
+    return render_template(
+        "admin/playground_delete_inspections.html", playground=playground, preview=preview,
+        job_id=job_id, job_states=JOB_STATES, format_local_datetime=format_local_datetime,
+        preview_token=signer.dumps({"scope": scope, "fingerprint": preview["fingerprint"]}),
+        error=error,
+    ), 409 if error else 200
+
+
 @playgrounds_bp.route("/new", methods=["GET", "POST"])
 @playgrounds_bp.route("/<int:playground_id>/edit", methods=["GET", "POST"])
 @login_required
@@ -398,14 +466,8 @@ def detail(playground_id):
         orders=orders,
         kinds=inspection_labels(),
         states=EQUIPMENT_STATES,
-        job_states={
-            "planned": "Geplant",
-            "in_progress": "In Bearbeitung",
-            "completed": "Abgeschlossen",
-            "completed_with_defects": "Abgeschlossen mit Mängeln",
-            "missed": "Abgelaufen",
-            "canceled": "Abgebrochen",
-        },
+        job_states=JOB_STATES,
+        format_local_datetime=format_local_datetime,
     )
 
 

@@ -549,11 +549,13 @@ class InspectionTests(TestCase):
             for r in self.app.url_map.iter_rules()
             if r.endpoint.startswith((JOB, PDF, PLAN, SITE)) and "POST" in r.methods
         }
-        self.assertEqual(registered, routes)
+        web_only = {JOB + "acknowledge_not_present", SITE + "delete_inspections"}
+        self.assertTrue(registered.isdisjoint(web_only))
+        self.assertEqual(registered | web_only, routes)
         expected = {
             (rule.endpoint, tuple(sorted(rule.arguments)))
             for rule in self.app.url_map.iter_rules()
-            if rule.endpoint in routes and "POST" in rule.methods
+            if rule.endpoint in registered and "POST" in rule.methods
         }
         defined = set()
         for key, spec in ACTIONS.items():
