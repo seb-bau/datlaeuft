@@ -549,7 +549,7 @@ class InspectionTests(TestCase):
             for r in self.app.url_map.iter_rules()
             if r.endpoint.startswith((JOB, PDF, PLAN, SITE)) and "POST" in r.methods
         }
-        web_only = {JOB + "acknowledge_not_present", SITE + "delete_inspections"}
+        web_only = {JOB + "acknowledge_not_present", SITE + "delete_inspections", PLAN + "run_inspections"}
         self.assertTrue(registered.isdisjoint(web_only))
         self.assertEqual(registered | web_only, routes)
         expected = {

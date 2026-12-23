@@ -30,6 +30,7 @@ from .extensions import db
 from .playground_requirements import refresh_requirements
 from .inspection_category_icons import category_icon_response, update_category_icon
 from .models import (
+    AuditLog,
     PlaygroundEquipmentProfile,
     PlaygroundInspectionBlock,
     CraftActivity,
@@ -86,6 +87,12 @@ from .safety_inspection_reset import (
     delete_safety_inspection_group,
     reset_unprocessed_safety_inspection_jobs,
 )
+from .safety_inspection_run import (
+    InspectionRunArchiveError,
+    InspectionRunBusy,
+    execute_safety_inspection_run,
+)
+from .utils import format_local_datetime
 from .safety_inspection_service import (
     available_safety_inspectors,
     create_safety_inspection_revision,
@@ -158,6 +165,15 @@ def report() -> Any:
 @login_required
 @safety_inspection_review_required
 def dashboard() -> Any:
+    run = None
+    run_id = request.args.get("run")
+    if run_id and (current_user.is_admin or current_user.can_manage_safety_inspections):
+        run = AuditLog.query.filter_by(
+            action="safety_inspection.manual_run",
+            entity_id=run_id,
+            actor_user_id=current_user.id,
+        ).one_or_none()
+
     open_statuses = {
         SafetyInspectionJobStatus.PLANNED.value,
         SafetyInspectionJobStatus.IN_PROGRESS.value,
@@ -174,6 +190,8 @@ def dashboard() -> Any:
 
     return render_template(
         "admin/safety_inspection_dashboard.html",
+        run=run,
+        format_local_datetime=format_local_datetime,
         template_count=(
             SafetyInspectionTemplate.query.filter_by(
                 active=True
@@ -213,6 +231,37 @@ def dashboard() -> Any:
             ).count()
         ),
     )
+
+
+@safety_inspection_admin_bp.post("/admin/safety-inspections/run")
+@login_required
+@safety_inspection_manage_required
+def run_inspections() -> Any:
+    dashboard_url = url_for("safety_inspection_admin.dashboard")
+    try:
+        result = execute_safety_inspection_run()
+    except InspectionRunBusy:
+        flash("Ein Prüflauf ist bereits aktiv. Es wurde kein weiterer Lauf gestartet.", "warning")
+        return redirect(dashboard_url)
+    except InspectionRunArchiveError as exc:
+        current_app.logger.exception("manual_safety_inspection_archive_failed")
+        result = exc.result
+    except Exception:
+        db.session.rollback()
+        current_app.logger.exception("manual_safety_inspection_run_failed")
+        flash("Der Prüflauf konnte nicht abgeschlossen werden. Bitte das Serverprotokoll prüfen.", "danger")
+        return redirect(dashboard_url)
+
+    run_id = uuid4().hex
+    try:
+        audit("safety_inspection.manual_run", "safety_inspection_run", run_id, result)
+        db.session.commit()
+    except SQLAlchemyError:
+        db.session.rollback()
+        current_app.logger.exception("manual_safety_inspection_result_failed")
+        flash("Der Prüflauf wurde ausgeführt, aber das Ergebnis konnte nicht gespeichert werden.", "warning")
+        return redirect(dashboard_url)
+    return redirect(url_for("safety_inspection_admin.dashboard", run=run_id))
 
 
 @safety_inspection_admin_bp.get(

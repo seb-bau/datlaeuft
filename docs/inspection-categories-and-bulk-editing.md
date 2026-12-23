@@ -10,6 +10,14 @@ Die authentifizierte API liefert `GET /api/safety-inspections/categories` sowie 
 
 Unter **Prüfdetailpläne → Massenänderung** lassen sich Kategorie, Zeitabfrage in älteren App-Versionen, Zeitpauschale und die Vorgabe für „Nicht vorhanden“ für mehrere Detailpläne und Prüfbausteine ändern. „Alle sichtbaren Zeilen auswählen“ berücksichtigt die Suche nach Name oder Kategorie. Bereits ausgewählte ausgeblendete Zeilen bleiben ausgewählt und zählen zur Gesamtzahl.
 
+## Prüflauf manuell starten
+
+Unter **Verkehrssicherung → Übersicht** können Administratoren und Personen mit Verwaltungsrechten für die Verkehrssicherung über **Prüflauf jetzt ausführen** den vollständigen Nachtlauf starten. Der Lauf entspricht `flask --app wsgi:app datlaeuft-run-safety-inspections` ohne zusätzliche Optionen. Der Zeitplan des Cronjobs bleibt unverändert.
+
+Der Lauf markiert abgelaufene Aufträge, erstellt fällige Prüfaufträge für alle aktiven Prüfgruppen einschließlich der Spielplätze und gleicht Zuordnungen und Mängel ab. Anschließend verarbeitet er bei aktivierter Archivierung bis zu 50 ausstehende Originalfotos.
+
+Die Übersicht zeigt danach das Ergebnis mit Uhrzeit und den Zahlen für jeden Schritt. Bricht die Archivierung ab, bleiben die zuvor gespeicherten Aufträge, Zuordnungen und Mängel erhalten. Das Aktualisieren der Seite zeigt das eigene Ergebnis erneut. Es startet keinen weiteren Lauf.
+
 ## Meldungen prüfen und zur Kenntnis nehmen
 
 Unter **Verkehrssicherung → Nicht vorhanden** stehen Meldungen aus laufenden und abgeschlossenen Prüfungen. Die Liste enthält nur Prüfpunkte, die ein Prüfer selbst als „Nicht vorhanden“ bewertet hat. Gemeinsame Prüfbausteine und automatisch ausgenommene Punkte bleiben ausgeblendet.
