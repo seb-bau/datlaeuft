@@ -38,7 +38,10 @@ from app.playground_service import (
     record_playground_change,
 )
 from app.safety_inspection_document import create_safety_inspection_protocol
-from app.safety_inspection_service import create_safety_inspection_template
+from app.safety_inspection_service import (
+    create_safety_inspection_template,
+    generate_safety_inspection_jobs,
+)
 
 
 class PlaygroundTests(unittest.TestCase):
@@ -560,7 +563,7 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(job.results[1].equipment_id, equipment.id)
         self.assertIsNone(equipment.commissioning_reference)
 
-    def test_activating_existing_devices_after_completion_keeps_one_job(self):
+    def completed_inventory(self):
         self.device.versions[0].items[0].photo_required_defect_urgent = False
         devices = [self.existing_equipment(str(index)) for index in range(5)]
         job = self.generate()
@@ -576,6 +579,10 @@ class PlaygroundTests(unittest.TestCase):
             headers=self.auth(),
         )
         self.assertEqual(response.status_code, 200, response.json)
+        return job, devices
+
+    def test_activating_existing_devices_after_completion_keeps_one_job(self):
+        job, devices = self.completed_inventory()
         original = deepcopy(job.scope_data)
         digest = job.protocols[0].document_sha256
         defect_ids = {defect.id for defect in job.defects}
@@ -590,6 +597,80 @@ class PlaygroundTests(unittest.TestCase):
         )
         self.assertEqual(job.scope_data, original)
         self.assertEqual(job.protocols[0].document_sha256, digest)
+
+    def cancel_supplements(self, supplements):
+        client = self.web()
+        for extra in supplements:
+            response = client.post(
+                f"/admin/safety-inspections/jobs/{extra.id}/cancel",
+                data={"reason": "Bereits im Hauptauftrag geprüft"},
+            )
+            self.assertEqual(response.status_code, 302)
+            self.assertEqual(extra.status, "canceled")
+
+    def test_scheduled_run_does_not_bundle_canceled_activation_supplements(self):
+        job, devices = self.completed_inventory()
+        original = deepcopy(job.scope_data)
+        digest = job.protocols[0].document_sha256
+        defect_ids = {defect.id for defect in job.defects}
+        for device in devices:
+            device.status = "active"
+            record_playground_change(self.playground, self.manager, "Frühere Aktivierung", device)
+        db.session.commit()
+        self.assertEqual(len(job.supplements), 5)
+        self.cancel_supplements(job.supplements)
+
+        for days in (1, 2):
+            stats = generate_safety_inspection_jobs(run_date=self.today + timedelta(days=days))
+            db.session.commit()
+            self.assertEqual(stats["errors"], 0)
+            self.assertEqual(stats["created"], 0)
+        self.assertEqual(SafetyInspectionJob.query.count(), 6)
+        self.assertTrue(all(extra.status == "canceled" for extra in job.supplements))
+        self.assertEqual(job.scope_data, original)
+        self.assertEqual(job.protocols[0].document_sha256, digest)
+        self.assertEqual(
+            {defect.id for defect in job.defects if defect.status == "open"}, defect_ids
+        )
+        next_week = self.today + timedelta(days=7)
+        generate_safety_inspection_jobs(run_date=next_week)
+        regular = SafetyInspectionJob.query.filter_by(period_start=next_week).one()
+        self.assertEqual(regular.scope_key, "regular")
+        self.assertCountEqual(
+            [row.equipment_id for row in regular.results if row.equipment_id is not None],
+            [device.id for device in devices],
+        )
+
+    def test_canceled_activations_do_not_hide_new_or_changed_devices(self):
+        job, devices = self.completed_inventory()
+        for device in devices[:2]:
+            device.status = "active"
+            record_playground_change(self.playground, self.manager, "Frühere Aktivierung", device)
+        db.session.commit()
+        self.cancel_supplements(job.supplements)
+        devices[0].location = "Am Eingang"
+        added = self.equipment("Neu")
+        record_playground_change(self.playground, self.manager, "Standort geändert", devices[0])
+        db.session.commit()
+        self.generate()
+        (extra,) = [item for item in job.supplements if item.status == "planned"]
+        self.assertEqual(
+            {row.equipment_id for row in extra.results}, {None, devices[0].id, added.id}
+        )
+
+    def test_canceled_move_is_not_treated_as_a_status_only_activation(self):
+        job, devices = self.completed_inventory()
+        moved, unchanged = devices[:2]
+        self.activate_equipment(moved, location="Am Eingang")
+        unchanged.status = "active"
+        record_playground_change(self.playground, self.manager, "Frühere Aktivierung", unchanged)
+        db.session.commit()
+        self.assertEqual(len(job.supplements), 2)
+        self.cancel_supplements(job.supplements)
+
+        self.generate()
+        (extra,) = [item for item in job.supplements if item.status == "planned"]
+        self.assertEqual({row.equipment_id for row in extra.results}, {None, moved.id})
 
     def test_activating_existing_device_keeps_unstarted_results(self):
         device = self.existing_equipment("A")

@@ -416,6 +416,27 @@ def create_playground_job(
     return job
 
 
+def canceled_activation_ids(job, previous, current):
+    canceled = set()
+    for supplement in job.supplements:
+        if (
+            supplement.status != "canceled"
+            or supplement.replacement_job_id is not None
+            or not supplement.scope_key.startswith("change:")
+        ):
+            continue
+        for entry in (supplement.scope_data or {}).get("equipment", []):
+            original = previous.get(entry["id"])
+            device = current.get(entry["id"])
+            if not original or original.get("status") != "existing":
+                continue
+            if device is None or device.status != "active":
+                continue
+            if entry == {**original, "status": "active", "revision": device.inventory_revision}:
+                canceled.add(device.id)
+    return canceled
+
+
 def reconcile_playground_job(job, on):
     playground = job.group.playground
     kind = job.group.inspection_kind
@@ -446,6 +467,8 @@ def reconcile_playground_job(job, on):
         for key, equipment in current.items()
         if key not in coverage or equipment.inventory_revision != coverage[key]["revision"]
     }
+    if changed and job.status in {"completed", "completed_with_defects"}:
+        changed -= canceled_activation_ids(job, previous, current)
     exempt = {item.id for item in playground.equipment if not item.requires_inspection(kind)}
     removed = set(coverage) - set(current) - exempt
     processed = max(
