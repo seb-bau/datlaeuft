@@ -46,6 +46,7 @@ EQUIPMENT_STATES = {
     "blocked": "Gesperrt",
     "removed": "Abgebaut",
 }
+LEGACY_INVENTORY_EXCLUSION = "Gerätebestand vor Prüfungsbeginn geändert."
 
 
 def inspection_labels():
@@ -437,10 +438,109 @@ def canceled_activation_ids(job, previous, current):
     return canceled
 
 
+def record_inventory_update(job, removed):
+    job.scope_version += 1
+    job.updated_at = utc_now()
+    audit(
+        "playground.inspection_scope_updated",
+        "safety_inspection_job",
+        job.id,
+        {
+            "scope_version": job.scope_version,
+            "scope": job.scope_data,
+            "removed_items": [row.item_key for row in removed],
+        },
+    )
+
+
+def remove_previous_exclusions(job):
+    from .playground_requirements import can_update_scope, remove_equipment_rows
+
+    if job.status != "planned" or job.scope_locked_at is not None:
+        return
+    removed = [
+        row for row in job.results
+        if row.equipment_id is not None and row.excluded_reason == LEGACY_INVENTORY_EXCLUSION
+    ]
+    if removed and can_update_scope(job):
+        remove_equipment_rows(job, removed)
+        record_inventory_update(job, removed)
+
+
+def update_unstarted_inventory(job, on, current):
+    from .playground_requirements import can_update_scope, remove_equipment_rows
+
+    if job.status != "planned" or job.scope_locked_at is not None:
+        return False
+    playground = job.group.playground
+    scope = job.scope_data or {}
+    previous = {entry["id"]: entry for entry in scope.get("equipment", [])}
+    selected = set(current)
+    if job.parent_job_id is not None:
+        selected.intersection_update(previous)
+    changed = {
+        key for key in selected
+        if key not in previous or current[key].inventory_revision != previous[key]["revision"]
+    }
+    location_changed = job.parent_job_id is None and scope.get("site_revision", 1) != playground.site_revision
+    if not changed and not location_changed and selected == previous.keys():
+        if job.scope_version > 1:
+            remove_previous_exclusions(job)
+        return True
+    if not can_update_scope(job):
+        return False
+    _, components, equipment_data = compose_scope(
+        group=job.group, on=on, base_version=job.template_version, equipment_ids=selected
+    )
+    removed = [
+        row for row in job.results
+        if row.equipment_id is not None and (
+            row.equipment_id not in selected
+            or row.equipment_id in changed
+            or row.excluded_reason == LEGACY_INVENTORY_EXCLUSION
+        )
+    ]
+    remove_equipment_rows(job, removed)
+    append_components(job, (
+        entry for entry in components if entry[0] and entry[0].id in changed
+    ))
+    equipment_data = [
+        entry if entry["id"] in changed else previous[entry["id"]]
+        for entry in equipment_data
+    ]
+    unit = validate_playground(playground)
+    job.economic_unit_erp_id = unit.erp_id
+    job.economic_unit_idnum = unit.id_num
+    job.economic_unit_name = unit.name
+    job.company_code_erp_id = unit.company_code_erp_id
+    job.company_code_code = unit.company_code_code
+    job.building_erp_id = playground.building_erp_id
+    job.object_address = playground.address
+    job.object_location = playground.name
+    job.latitude, job.longitude = playground.latitude, playground.longitude
+    job.scope_data = {
+        **(job.scope_data or {}),
+        "revision": playground.revision,
+        "equipment": equipment_data,
+        "site_revision": playground.site_revision,
+        "location": playground.location,
+    }
+    record_inventory_update(job, removed)
+    return True
+
+
 def reconcile_playground_job(job, on):
     playground = job.group.playground
     kind = job.group.inspection_kind
     current = {equipment.id: equipment for equipment in scope_equipment(playground, on, kind)}
+    if update_unstarted_inventory(job, on, current):
+        return 0
+    for supplement in job.supplements:
+        if supplement.status == "planned" and supplement.scope_locked_at is None:
+            locked = db.session.get(
+                SafetyInspectionJob, supplement.id, with_for_update=True, populate_existing=True
+            )
+            update_unstarted_inventory(locked, on, current)
     known_site_revision = max(
         [(job.scope_data or {}).get("site_revision", 1)]
         + [
@@ -480,58 +580,6 @@ def reconcile_playground_job(job, on):
         and not location_changed
         and (not removed or processed >= playground.revision)
     ):
-        return 0
-    untouched = (
-        job.status == "planned"
-        and job.scope_locked_at is None
-        and not any(result.checked_at or result.photos for result in job.results)
-    )
-    if untouched:
-        base_version, components, equipment_data = compose_scope(
-            group=job.group, on=on, base_version=job.template_version
-        )
-        for result in job.results:
-            if result.equipment_id is not None and (
-                result.equipment_id not in current
-                or current[result.equipment_id].inventory_revision
-                != previous.get(result.equipment_id, {}).get("revision")
-            ):
-                result.excluded_reason = "Gerätebestand vor Prüfungsbeginn geändert."
-                result.state = "not_present"
-                result.note = result.excluded_reason
-                result.required = False
-        append_components(job, (
-            entry for entry in components if entry[0] and entry[0].id in changed
-        ))
-        equipment_data = [
-            entry if entry["id"] in changed else previous.get(entry["id"], entry)
-            for entry in equipment_data
-        ]
-        unit = validate_playground(playground)
-        job.economic_unit_erp_id = unit.erp_id
-        job.economic_unit_idnum = unit.id_num
-        job.economic_unit_name = unit.name
-        job.company_code_erp_id = unit.company_code_erp_id
-        job.company_code_code = unit.company_code_code
-        job.building_erp_id = playground.building_erp_id
-        job.object_address = playground.address
-        job.object_location = playground.name
-        job.latitude, job.longitude = playground.latitude, playground.longitude
-        job.scope_version += 1
-        job.scope_data = {
-            **job.scope_data,
-            "revision": playground.revision,
-            "equipment": equipment_data,
-            "site_revision": playground.site_revision,
-            "location": playground.location,
-        }
-        job.updated_at = utc_now()
-        audit(
-            "playground.inspection_scope_updated",
-            "safety_inspection_job",
-            job.id,
-            {"scope_version": job.scope_version, "scope": job.scope_data},
-        )
         return 0
     signature = json.dumps(
         {
@@ -607,6 +655,7 @@ def generate_playground_inspections(on=None, group_id=None, *, equipment_type_id
                             period_start=start,
                             scope_key="regular",
                         )
+                        .populate_existing()
                         .with_for_update()
                         .one_or_none()
                     )
@@ -650,6 +699,7 @@ def lock_playground_scope(job):
         and not job.is_terminal
         and job.scope_locked_at is None
     ):
+        remove_previous_exclusions(job)
         job.scope_locked_at = utc_now()
         audit(
             "playground.inspection_scope_prepared",

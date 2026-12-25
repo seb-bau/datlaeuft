@@ -750,17 +750,122 @@ class PlaygroundTests(unittest.TestCase):
         self.assertEqual(stats["created"], 1)
         self.assertEqual(SafetyInspectionJob.query.one().due_to, self.today)
 
-    def test_removal_keeps_previous_results_as_excluded_evidence(self):
-        equipment = self.equipment("A")
+    def test_removal_drops_device_checks_from_list_progress_and_offline_details(self):
+        first, second = self.equipment("A"), self.equipment("B")
         job = self.generate()
-        equipment.status = "removed"
-        equipment.removed_on = self.today
-        record_playground_change(self.playground, self.manager, "Abbau", equipment)
-        result = next(
-            value for value in job.results if value.equipment_id == equipment.id
+        retained = [row.id for row in job.results if row.equipment_id != first.id]
+        removed = job.results[1].item_key
+        db.session.commit()
+        path = "/api/safety-inspections"
+        with self.app.app_context():
+            self.assertEqual(self.client.get(path, headers=self.auth()).status_code, 200)
+        self.assertIsNone(job.scope_locked_at)
+        first.status, first.removed_on = "removed", self.today
+        record_playground_change(self.playground, self.manager, "Abbau", first)
+        db.session.commit()
+        self.generate()
+        self.assertEqual(job.scope_version, 2)
+        self.assertEqual([row.id for row in job.results], retained)
+        self.assertEqual([row.position_index for row in job.results], [0, 1])
+        self.assertFalse(job.supplements)
+        self.assertIsNone(SafetyInspectionResult.query.filter_by(item_key=removed).first())
+        log = AuditLog.query.filter_by(action="playground.inspection_scope_updated").one()
+        self.assertEqual(log.metadata_json["removed_items"], [removed])
+        with self.app.app_context():
+            summary, = self.client.get(path, headers=self.auth()).json["items"]
+        details, = self.client.post(
+            path + "/offline-details", json={"ids": [job.id]}, headers=self.auth()
+        ).json["items"]
+        self.assertEqual(summary["progress"], details["progress"])
+        self.assertEqual(details["progress"]["result_count"], 2)
+        self.assertEqual(details["progress"]["checked_count"], 0)
+        self.assertEqual([row["id"] for row in details["results"]], retained)
+        self.assertEqual([entry["id"] for entry in details["playground"]["equipment"]], [second.id])
+
+    def test_replacing_device_checks_keeps_only_the_current_revision(self):
+        device = self.equipment("A")
+        job = self.generate()
+        site_id = job.results[0].id
+        old_key = job.results[1].item_key
+        device.name = "Neue Schaukel"
+        record_playground_change(self.playground, self.manager, "Austausch", device)
+        db.session.commit()
+        self.generate()
+        site, current = job.results
+        self.assertEqual(site.id, site_id)
+        self.assertEqual(current.equipment_id, device.id)
+        self.assertEqual(current.equipment_label, "A · Neue Schaukel")
+        self.assertNotEqual(current.item_key, old_key)
+        self.assertIsNone(current.excluded_reason)
+        self.assertEqual(current.state, "not_checked")
+        self.assertEqual(job.scope_version, 2)
+        self.assertFalse(job.supplements)
+
+    def test_scheduled_removal_takes_effect_on_the_removal_date(self):
+        device = self.equipment("A")
+        job = self.generate()
+        device.status, device.removed_on = "removed", self.today + timedelta(days=1)
+        record_playground_change(self.playground, self.manager, "Abbau geplant", device)
+        db.session.commit()
+        self.assertEqual([row.equipment_id for row in job.results], [None, device.id])
+        self.assertEqual(generate_playground_inspections(device.removed_on)["errors"], 0)
+        db.session.commit()
+        self.assertEqual([row.equipment_id for row in job.results], [None])
+        self.assertFalse(job.supplements)
+
+    def test_removal_after_preparation_preserves_the_original_device_checks(self):
+        device = self.equipment("A")
+        job = self.generate()
+        db.session.commit()
+        before = [(row.id, row.item_key, row.state) for row in job.results]
+        with self.app.app_context():
+            response = self.client.post(
+                "/api/safety-inspections/offline-details", json={"ids": [job.id]}, headers=self.auth()
+            )
+            self.assertEqual(response.status_code, 200)
+        device.status, device.removed_on = "removed", self.today
+        record_playground_change(self.playground, self.manager, "Abbau", device)
+        db.session.commit()
+        self.assertIsNotNone(job.scope_locked_at)
+        self.assertEqual(
+            [(row.id, row.item_key, row.state) for row in job.results], before
         )
-        self.assertIsNotNone(result.excluded_reason)
-        self.assertEqual(result.state, "not_present")
+        self.assertEqual(job.scope_version, 1)
+        self.assertEqual([entry["id"] for entry in job.scope_data["equipment"]], [device.id])
+
+    def test_removal_only_updates_the_unprepared_supplement(self):
+        first = self.equipment("A")
+        job = self.generate()
+        lock_playground_scope(job)
+        original = deepcopy(job.scope_data)
+        second = self.equipment("B")
+        third = self.equipment("C")
+        record_playground_change(self.playground, self.manager, "Aufbau", second)
+        db.session.commit()
+        supplement, = job.supplements
+        retained = [row.id for row in supplement.results if row.equipment_id != second.id]
+        second.status, second.removed_on = "removed", self.today
+        record_playground_change(self.playground, self.manager, "Abbau", second)
+        db.session.commit()
+        self.generate()
+        self.assertEqual(job.scope_data, original)
+        self.assertEqual([row.equipment_id for row in job.results], [None, first.id])
+        self.assertEqual(job.supplements, [supplement])
+        self.assertEqual([row.id for row in supplement.results], retained)
+        self.assertEqual([row.equipment_id for row in supplement.results], [None, third.id])
+        self.assertEqual(supplement.scope_version, 2)
+
+    def test_inventory_removal_preserves_recorded_findings(self):
+        first = self.equipment("A")
+        job = self.generate()
+        job.results[1].note = "Bereits dokumentierter Befund"
+        db.session.commit()
+        first.status, first.removed_on = "removed", self.today
+        record_playground_change(self.playground, self.manager, "Abbau", first)
+        db.session.commit()
+        self.assertEqual(job.scope_version, 1)
+        self.assertEqual(job.results[1].note, "Bereits dokumentierter Befund")
+        self.assertIsNone(job.results[1].excluded_reason)
 
     def test_missing_component_fails_visibly_instead_of_skipping_a_device(self):
         self.equipment("A")

@@ -119,6 +119,70 @@ class PlaygroundBlockTests(unittest.TestCase):
         self.assertEqual(offline["results"], rows)
         self.assertEqual(rebuild_preview(on=self.today)["batches"][0]["point_count"], len(rows))
 
+    def test_replacement_drops_old_shared_sections_and_preserves_other_devices(self):
+        self.block("Gemeinsame Vorlage")
+        old = self.equipment("A")
+        retained = self.equipment("B")
+        job = self.generate()
+        old_section = job.results[1].section_key
+        retained_ids = [row.id for row in job.results if row.equipment_id != old.id]
+        old.status, old.removed_on = "removed", self.today
+        new = self.equipment("C")
+        record_playground_change(self.playground, self.manager, "Gerät getauscht", old)
+        db.session.commit()
+        self.assertEqual([row.id for row in job.results[:3]], retained_ids)
+        self.assertEqual([row.equipment_id for row in job.results], [None, retained.id, retained.id, new.id, new.id])
+        self.assertEqual([row.position_index for row in job.results], list(range(5)))
+        self.assertNotIn(old_section, job.scope_data["block_sections"])
+        self.assertEqual(set(job.scope_data["block_sections"]), {job.results[1].section_key, job.results[3].section_key})
+        self.assertFalse(job.supplements)
+
+    def legacy_removal(self):
+        self.block("Gemeinsame Vorlage")
+        old = self.equipment("A")
+        job = self.generate()
+        old.status, old.removed_on = "removed", self.today
+        job.scope_data = {**job.scope_data, "equipment": []}
+        job.scope_version = 2
+        for row in job.results[1:]:
+            row.state = "not_present"
+            row.required = False
+            row.excluded_reason = row.note = "Gerätebestand vor Prüfungsbeginn geändert."
+        db.session.commit()
+        return job
+
+    def test_generation_removes_previous_automatic_exclusions_once(self):
+        job = self.legacy_removal()
+        self.generate()
+        db.session.commit()
+        self.generate()
+        self.assertEqual([row.equipment_id for row in job.results], [None])
+        self.assertNotIn("block_sections", job.scope_data)
+        self.assertEqual(job.scope_version, 3)
+        self.assertIsNone(job.scope_locked_at)
+
+    def test_offline_preparation_cleans_previous_exclusions_before_locking(self):
+        job = self.legacy_removal()
+        details, = self.client.post(
+            "/api/safety-inspections/offline-details", headers=self.auth(), json={"ids": [job.id]},
+        ).json["items"]
+        self.assertEqual([row["equipment_id"] for row in details["results"]], [None])
+        self.assertEqual(details["playground"]["scope_version"], 3)
+        self.assertNotIn("block_sections", job.scope_data)
+        self.assertIsNotNone(job.scope_locked_at)
+
+    def test_existing_offline_scope_retains_its_earlier_exclusions(self):
+        job = self.legacy_removal()
+        job.scope_locked_at = job.updated_at
+        db.session.commit()
+        before = [(row.id, row.excluded_reason) for row in job.results]
+        self.generate()
+        details, = self.client.post(
+            "/api/safety-inspections/offline-details", headers=self.auth(), json={"ids": [job.id]},
+        ).json["items"]
+        self.assertEqual([(row["id"], row["excluded_reason"]) for row in details["results"]], before)
+        self.assertEqual(details["playground"]["scope_version"], 2)
+
     def test_publication_refreshes_untouched_blocks_and_preserves_unaffected_results(self):
         self.equipment("A")
         block = self.block("Vorlage")

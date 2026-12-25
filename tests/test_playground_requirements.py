@@ -369,14 +369,14 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         self.assertNotIn("block_sections", job.scope_data)
         self.assertEqual(job.scope_version, 4)
 
-    def test_plan_switch_and_previous_exclusions(self):
+    def test_plan_switch_does_not_restore_removed_equipment(self):
         old = self.equipment("A")
         job = self.generate()
         old.status, old.removed_on = "removed", self.today
         record_playground_change(self.playground, self.manager, "Abbau", old)
         extra = self.component("Platz", "Anderer Platzbaustein")
         db.session.commit()
-        previous = job.results[1].id
+        self.assertEqual([row.equipment_id for row in job.results], [None])
         result = self.web().post(
             f"{self.path}/{self.playground.id}/plans/{self.group.id}",
             data={
@@ -392,8 +392,7 @@ class PlaygroundRequirementsTests(unittest.TestCase):
         self.assertEqual(result.status_code, 302, result.data)
         self.assertEqual(job.template_version.template_id, extra.id)
         self.assertEqual(job.results[0].item_title, "Anderer Platzbaustein")
-        self.assertEqual(job.results[1].id, previous)
-        self.assertTrue(job.results[1].excluded_reason)
+        self.assertEqual([row.equipment_id for row in job.results], [None])
         self.assertEqual(job.scope_version, 3)
 
     def test_inherited_defaults_change_result_version_but_keep_identity(self):
