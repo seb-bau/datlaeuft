@@ -149,24 +149,33 @@ def apply_optional_shared_notes(jobs, actor):
         )
 
 
-def remove_exempt_equipment(job, equipment_ids, actor):
-    if not can_update_scope(job):
-        set_notice(job, PROTECTED_NOTICE, actor)
+def remove_equipment_rows(job, removed):
+    if not removed:
         return
-    removed = [row for row in job.results if row.equipment_id in equipment_ids and not row.excluded_reason]
-    removed_ids = {row.id for row in removed}
     free_result_positions(job)
+    removed_ids = {row.id for row in removed}
     job.results[:] = [row for row in job.results if row.id not in removed_ids]
     for position, row in enumerate(job.results):
         row.position_index = position
     data = dict(job.scope_data)
-    data["equipment"] = [entry for entry in data["equipment"] if entry["id"] not in equipment_ids]
     sections = dict(data.pop("block_sections", {}))
     for row in removed:
         sections.pop(row.section_key, None)
     if sections:
         data["block_sections"] = sections
     job.scope_data = data
+
+
+def remove_exempt_equipment(job, equipment_ids, actor):
+    if not can_update_scope(job):
+        set_notice(job, PROTECTED_NOTICE, actor)
+        return
+    removed = [row for row in job.results if row.equipment_id in equipment_ids and not row.excluded_reason]
+    remove_equipment_rows(job, removed)
+    job.scope_data = {
+        **job.scope_data,
+        "equipment": [entry for entry in job.scope_data["equipment"] if entry["id"] not in equipment_ids],
+    }
     job.scope_version += 1
     job.updated_at = utc_now()
     audit(
