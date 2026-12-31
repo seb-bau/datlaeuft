@@ -305,6 +305,7 @@ from math import ceil
 from zoneinfo import ZoneInfo
 from sqlalchemy import func
 from .models import CommissionTenantNotification, HealthHeartbeat
+from .sync_window import SyncWindow
 from .utils import ensure_utc
 
 admin_bp = Blueprint("admin", __name__)
@@ -584,16 +585,15 @@ def _tenant_notification_sync_row(item, now, writeback_enabled):
     }
 
 
-def tenant_notification_sync_context():
-    now = ensure_utc(utc_now())
+def tenant_notification_sync_context(window):
+    now = window.now
     selected_filter = request.args.get("tenant_state", "active")
 
     if selected_filter not in TENANT_SYNC_FILTERS:
         selected_filter = "active"
 
-    query = CommissionTenantNotification.query.options(
-        selectinload(CommissionTenantNotification.commission)
-    )
+    recent = CommissionTenantNotification.query.filter(window.tenant_notifications())
+    query = recent.options(selectinload(CommissionTenantNotification.commission))
 
     if selected_filter == "active":
         query = query.filter(
@@ -629,7 +629,7 @@ def tenant_notification_sync_context():
         )
 
     counts = dict(
-        CommissionTenantNotification.query.with_entities(
+        recent.with_entities(
             CommissionTenantNotification.state,
             func.count(CommissionTenantNotification.id),
         )
@@ -742,8 +742,8 @@ TICKET_AI_SYNC_STATES = {
 }
 
 
-def ticket_ai_sync_context():
-    now = ensure_utc(utc_now())
+def ticket_ai_sync_context(window):
+    now = window.now
     lease_seconds = ticket_ai_lease_seconds()
     selected_filter = request.args.get("ai_state", "all")
     if selected_filter not in TICKET_AI_SYNC_STATES:
@@ -767,7 +767,7 @@ def ticket_ai_sync_context():
     )
     query = TicketMirror.query.outerjoin(
         TicketAiJob, TicketAiJob.ticket_id == TicketMirror.id
-    ).filter(or_(
+    ).filter(window.ticket_analysis(), or_(
         TicketAiJob.ticket_id.is_not(None),
         TicketMirror.ai_state.in_((
             TicketAiState.QUEUED.value,
@@ -855,17 +855,21 @@ def ticket_ai_sync_context():
     }
 
 
-def mobile_sync_report_groups():
+def mobile_sync_report_groups(window):
     from .mobile_sync_reports import INSPECTION_DETAILS_PREFIX
     from .models import MobileSyncReport
 
     rows = db.session.execute(
         db.select(MobileSyncReport, User.display_name)
         .join(User, User.id == MobileSyncReport.user_id)
+        .where(window.includes(MobileSyncReport.reported_at))
         .order_by(User.display_name, User.id, MobileSyncReport.reported_at.desc())
     )
     groups = {}
     for report, display_name in rows:
+        entries = list(window.mobile_entries(report.entries))
+        if not entries:
+            continue
         group = groups.setdefault(report.user_id, {"name": display_name, "devices": []})
         group["devices"].append({
             "id": report.device_id[:8],
@@ -873,13 +877,13 @@ def mobile_sync_report_groups():
             "app_version": report.app_version,
             "app_build": report.app_build,
             "reported_at": format_local_datetime(report.reported_at),
-            "total_entries": report.total_entries,
+            "truncated": report.total_entries > len(report.entries),
             "entries": [
                 {
                     **entry,
                     "time_label": format_local_datetime(parse_local_datetime(entry["created_at"])),
                 }
-                for entry in report.entries
+                for entry in entries
             ],
         })
     return groups.values()
@@ -890,9 +894,12 @@ def mobile_sync_report_groups():
 def sync_health() -> Any:
     from .health import full_snapshot
     from .mobile_sync_conflicts import mobile_sync_conflict_context
+    window = SyncWindow(utc_now())
+    mobile_sync_users = mobile_sync_report_groups(window)
     outbox_items = (
         ErpOutboxOperation.query
         .filter(
+            window.includes(ErpOutboxOperation.created_at),
             ErpOutboxOperation.state.in_(
                 (
                     ErpOutboxState.PENDING.value,
@@ -911,7 +918,8 @@ def sync_health() -> Any:
     webhook_items = (
         WebhookEvent.query
         .filter(
-            WebhookEvent.processed.is_(False)
+            WebhookEvent.processed.is_(False),
+            window.includes(WebhookEvent.received_at),
         )
         .order_by(
             WebhookEvent.received_at.asc(),
@@ -920,16 +928,10 @@ def sync_health() -> Any:
         .all()
     )
 
+    commission_errors = window.commission_errors()
     commission_items = (
-        Commission.query
-        .filter(
-            or_(
-                Commission.erp_sync_state
-                == CommissionSyncState.FAILED.value,
-                Commission.media_sync_error.isnot(None),
-                Commission.document_sync_error.isnot(None),
-            )
-        )
+        Commission.query.add_columns(*commission_errors)
+        .filter(Commission.deleted_at.is_(None), or_(*commission_errors))
         .order_by(
             Commission.synced_at.asc(),
             Commission.id.asc(),
@@ -952,11 +954,12 @@ def sync_health() -> Any:
         webhook_items=webhook_items,
         commission_items=commission_items,
         outbox_status_labels=outbox_status_labels,
-        tenant_sync=tenant_notification_sync_context(),
-        ticket_ai_sync=ticket_ai_sync_context(),
-        mobile_sync_users=mobile_sync_report_groups(),
-        mobile_sync_conflicts=mobile_sync_conflict_context(),
-        health=full_snapshot(),
+        tenant_sync=tenant_notification_sync_context(window),
+        ticket_ai_sync=ticket_ai_sync_context(window),
+        mobile_sync_users=mobile_sync_users,
+        mobile_sync_conflicts=mobile_sync_conflict_context(window),
+        health=full_snapshot(window, mobile_sync_users=len(mobile_sync_users)),
+        sync_days=window.days,
     )
 
 
@@ -995,6 +998,7 @@ def health_settings() -> Any:
     return render_template(
         "admin/health_settings.html",
         health=full_snapshot(),
+        sync_days=SyncWindow.days,
         checked_at=_tenant_sync_time(utc_now()),
     )
 

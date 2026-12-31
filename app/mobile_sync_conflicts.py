@@ -7,6 +7,7 @@ from sqlalchemy.orm import joinedload
 
 from .extensions import db
 from .models import MobileSyncConflict, MobileSyncOperation, utc_now
+from .sync_window import SyncWindow
 from .utils import ensure_utc, format_local_datetime
 
 
@@ -170,12 +171,15 @@ def comparison_rows(base, current):
     return rows
 
 
-def mobile_sync_conflict_context():
+def mobile_sync_conflict_context(window=None):
+    window = window or SyncWindow(utc_now())
     state = request.args.get("conflict_state", "all")
     choices = {"all": "Alle Konflikte", "unconfirmed": "Erfolg nicht bestätigt", "resolved": "Erfolgreich bestätigt"}
     if state not in choices:
         state = "all"
-    query = MobileSyncConflict.query.options(joinedload(MobileSyncConflict.user), joinedload(MobileSyncConflict.commission))
+    query = MobileSyncConflict.query.options(
+        joinedload(MobileSyncConflict.user), joinedload(MobileSyncConflict.commission),
+    ).filter(window.includes(MobileSyncConflict.last_seen_at))
     has_receipt = db.select(MobileSyncOperation.user_id).where(
         MobileSyncOperation.user_id == MobileSyncConflict.user_id,
         MobileSyncOperation.operation_id == MobileSyncConflict.operation_id,

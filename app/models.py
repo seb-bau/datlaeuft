@@ -1411,6 +1411,7 @@ class Commission(db.Model):
         db.DateTime(timezone=True),
         index=True,
     )
+    document_sync_failed_at: Mapped[datetime | None] = mapped_column(db.DateTime(timezone=True))
     document_sync_error: Mapped[str | None] = mapped_column(
         db.Text
     )

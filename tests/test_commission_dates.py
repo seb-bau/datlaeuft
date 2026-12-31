@@ -192,6 +192,7 @@ class CommissionDateTests(unittest.TestCase):
         self.assertEqual(pending.erp_id, 52151)
         self.assertEqual(pending.local_status, "waiting_for_acceptance")
         self.assertEqual(pending.document_sync_error, "Dokumentabruf fehlgeschlagen")
+        self.assertIsNotNone(pending.document_sync_failed_at)
         self.assertTrue(self.db.session.is_active)
 
     def test_context_and_location_database_errors_reach_the_transaction_owner(self):
@@ -223,6 +224,7 @@ class CommissionDateTests(unittest.TestCase):
         self.db.session.commit()
         self.assertEqual(commission.title, "Geänderter Auftrag")
         self.assertEqual(commission.document_sync_error, "Dokumentabruf fehlgeschlagen")
+        self.assertIsNotNone(commission.document_sync_failed_at)
 
     def test_document_database_failure_requeues_the_webhook_without_a_rollback_followup_error(self):
         commission = self.commission(title="Vorheriger Auftrag")

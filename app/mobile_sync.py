@@ -14,6 +14,7 @@ from .audit import audit
 from .extensions import db
 from .models import Commission, CommissionLocalStatus, ErpOutboxOperation, MobileSyncOperation, MobileSyncDelivery, ProcessInfo, utc_now
 from .mobile_transaction import current_mobile_transaction
+from .sync_window import SyncWindow
 from .mobile_sync_conflicts import resolve_mobile_sync_conflict, store_mobile_sync_conflict
 
 
@@ -419,17 +420,24 @@ def synchronization_report():
 def delivery_issues():
     from .api import current_api_user
     user = current_api_user()
-    rows = MobileSyncDelivery.query.filter(MobileSyncDelivery.user_id == user.id, MobileSyncDelivery.state.in_(["failed", "expired"])).order_by(MobileSyncDelivery.created_at.desc()).limit(100).all()
+    window = SyncWindow(utc_now())
+    rows = MobileSyncDelivery.query.filter(
+        MobileSyncDelivery.user_id == user.id,
+        MobileSyncDelivery.state.in_(["failed", "expired"]),
+        window.includes(MobileSyncDelivery.created_at),
+    ).order_by(MobileSyncDelivery.created_at.desc()).limit(100).all()
     items = [{"id": row.id, "module": "commissions", "message": row.error, "created_at": row.created_at.isoformat()} for row in rows]
     failed_info_ids = {row.payload.get("info_id") for row in rows if row.kind == "process_info"}
     failures = ErpOutboxOperation.query.join(Commission).filter(
         or_(Commission.user_id == user.id, Commission.created_by_user_id == user.id),
         ErpOutboxOperation.state == "failed",
+        window.includes(ErpOutboxOperation.created_at),
     ).order_by(ErpOutboxOperation.created_at.desc()).limit(100).all()
     for row in failures:
         items.append({"id": f"erp:{row.id}", "module": "commissions", "message": f"Auftrag {row.commission.erp_idnum or row.commission.id} · Wowiport: {row.last_error or 'Übertragung fehlgeschlagen.'}", "created_at": row.created_at.isoformat()})
     messages = ProcessInfo.query.filter(
         ProcessInfo.sender_user_id == user.id,
+        window.includes(ProcessInfo.created_at),
         or_(ProcessInfo.state.in_(["failed", "uncertain"]), ProcessInfo.mail_state == "failed"),
     ).order_by(ProcessInfo.updated_at.desc()).limit(100).all()
     for row in messages:

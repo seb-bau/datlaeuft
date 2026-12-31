@@ -31,6 +31,7 @@
   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
   <div class="card-body">
     <p class="mb-1">
+      Die Werte beziehen sich auf Meldungen der letzten {{ sync_days }} Tage. Der Worker-Status wird unabhängig davon geprüft.
       Eine Grenze greift erst, wenn der Wert größer als die eingetragene Zahl ist.
       Bei Zählern bedeutet 0 eine Meldung ab dem ersten Eintrag.
     </p>

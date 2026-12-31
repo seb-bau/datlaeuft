@@ -320,6 +320,16 @@ Bei Auftragserstellungen sowie Foto- und Dateiuploads speichert der Worker das e
 
 Bei widersprüchlichen Angaben zeigt **Synchronisierung → ERP-Aufträge** den Hinweis **Prüfung erforderlich** an. Nach der Klärung lässt sich der Abgleich über **Erneut versuchen** starten. Bei vorübergehenden Verbindungsfehlern wiederholt der Worker die Prüfung automatisch. Das Update betrifft Backend und Worker. Es benötigt keine Datenbankmigration.
 
+# Synchronisierung und Health
+
+Die Sync-Übersicht, die zugehörige Dashboard-Kachel, `/health`, `/health/prtg` und `/api/mobile/delivery-issues` werten die letzten 20 Tage aus. Die Grenze liegt genau 480 Stunden vor der Abfrage in UTC und zählt noch mit. Die Auswahl gilt vor dem Zählen, der Altersberechnung und der Seiteneinteilung. Der Worker-Status einschließlich `/health/live` bleibt zeitlich unbeschränkt. Die Warteschlangen, Wiederholungen und gespeicherten Konflikte bleiben erhalten.
+
+Bei mobilen Berichten zählt der Erfassungszeitpunkt jedes Eintrags. Ein erneuter Upload verlängert den Zeitraum nicht. Undatierte Einträge bleiben unberücksichtigt. Ein Benutzer zählt einmal, wenn mindestens ein Gerät oder Backend-Bericht eine aktuelle Meldung enthält. Bei Auftragskonflikten zählt die letzte Ablehnung.
+
+Bei Webhooks zählt der Empfang, bei Warteschlangen mit Erstellungsdatum die Anlage des Eintrags. Für Auftragsfehler werden ERP-Vorgang, Dokumente und Medien getrennt ausgewertet. Für Einträge ohne eigenen Fehlerzeitpunkt dienen die vorhandenen Abgleichs- oder Bearbeitungszeiten als Näherung. Bei Versandaufträgen ohne Erstellungszeit wird der verfügbare Versand- oder Wiederholungstermin verwendet. Damit bleiben gerade fehlgeschlagene Versuche auch während der Wartezeit sichtbar.
+
+Vor dem Update von Backend und Worker `flask db upgrade` ausführen. Die Migration `2abeb89e30d6` ergänzt den Fehlerzeitpunkt des Dokumentabgleichs. Für bestehende Fehler wird bis zum nächsten Abgleich der letzte Dokumentabgleich oder ersatzweise der Auftragsabgleich verwendet.
+
 # WattNu: Synchronisierung und ungelesene Zusatzinfos
 
 Stornierte Aufträge bleiben für berechtigte Benutzer in der mobilen Auftragsliste unter „Alle Status“ und „Storniert“ lesbar. Fachliche Änderungen an stornierten Aufträgen werden abgewiesen; sichtbare Zusatzinformationen dürfen weiterhin als gelesen bestätigt werden. Gelöschte Aufträge, entfernte Zuordnungen und noch nicht freigegebene Aufträge anderer Benutzer bleiben geschützt. Die Zähler für ungelesene Infos verwenden dieselben Sichtbarkeitsregeln.

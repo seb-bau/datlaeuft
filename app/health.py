@@ -20,11 +20,13 @@ from .models import (
     ProcessInfoThread,
     PushDelivery,
     SafetyInspectionProtocol,
+    TicketAiJob,
     TicketMirror,
     WebhookEvent,
     utc_now,
 )
 from .settings import SettingKeys, settings
+from .sync_window import SyncWindow
 from .utils import ensure_utc
 from .webhooks import valid_bearer_token
 from .health_rules import CHANNELS, evaluate_health_metrics, health_sensor_text
@@ -86,14 +88,14 @@ def worker_age_seconds(now):
     return age_seconds(now, last_seen_at)
 
 
-def state_rows(state_column, created_column, states):
+def state_rows(window, state_column, created_column, states):
     rows = db.session.execute(
         select(
             state_column,
             func.count(),
             func.min(created_column),
         )
-        .where(state_column.in_(states))
+        .where(state_column.in_(states), window.includes(created_column))
         .group_by(state_column)
     )
 
@@ -117,12 +119,12 @@ def oldest_age_seconds(now, rows, states):
     return age_seconds(now, oldest_at)
 
 
-def count_where(model, condition):
+def count_where(model, *conditions):
     return int(
         db.session.execute(
             select(func.count())
             .select_from(model)
-            .where(condition)
+            .where(*conditions)
         ).scalar_one()
     )
 
@@ -143,8 +145,21 @@ def live_snapshot():
     return metrics
 
 
-def full_snapshot():
-    now = utc_now()
+def mobile_sync_user_count(window):
+    reports = db.session.execute(
+        select(MobileSyncReport.user_id, MobileSyncReport.entries)
+        .where(window.includes(MobileSyncReport.reported_at))
+        .execution_options(yield_per=100)
+    )
+    return len({
+        user_id for user_id, entries in reports
+        if any(window.mobile_entries(entries))
+    })
+
+
+def full_snapshot(window=None, *, mobile_sync_users=None):
+    window = window or SyncWindow(utc_now())
+    now = window.now
     worker_age = worker_age_seconds(now)
 
     webhook_total, webhook_failed, webhook_oldest = (
@@ -164,21 +179,21 @@ def full_snapshot():
                     0,
                 ),
                 func.min(WebhookEvent.received_at),
-            ).where(WebhookEvent.processed.is_(False))
+            ).where(
+                WebhookEvent.processed.is_(False),
+                window.includes(WebhookEvent.received_at),
+            )
         ).one()
     )
 
     erp_rows = state_rows(
+        window,
         ErpOutboxOperation.state,
         ErpOutboxOperation.created_at,
         ("pending", "processing", "failed"),
     )
 
-    commission_conditions = (
-        Commission.erp_sync_state == "failed",
-        Commission.document_sync_error.is_not(None),
-        Commission.media_sync_error.is_not(None),
-    )
+    commission_conditions = window.commission_errors()
 
     commission_counts = db.session.execute(
         select(
@@ -191,21 +206,14 @@ def full_snapshot():
                 )
                 for condition in commission_conditions
             ),
-            func.coalesce(
-                func.sum(
-                    case(
-                        (or_(*commission_conditions), 1),
-                        else_=0,
-                    )
-                ),
-                0,
-            ),
+            func.count(),
         )
         .select_from(Commission)
-        .where(Commission.deleted_at.is_(None))
+        .where(Commission.deleted_at.is_(None), or_(*commission_conditions))
     ).one()
 
     dms_rows = state_rows(
+        window,
         DmsDocument.status,
         DmsDocument.created_at,
         (
@@ -218,6 +226,7 @@ def full_snapshot():
     )
 
     push_rows = state_rows(
+        window,
         PushDelivery.state,
         PushDelivery.created_at,
         ("pending", "failed", "discarded"),
@@ -256,7 +265,9 @@ def full_snapshot():
         "synchronizations_failed": int(
             commission_counts[3]
         ),
-        "mobile_sync_users": db.session.scalar(select(func.count(func.distinct(MobileSyncReport.user_id)))),
+        "mobile_sync_users": (
+            mobile_sync_user_count(window) if mobile_sync_users is None else mobile_sync_users
+        ),
         "dms_enabled": int(
             settings.get(SettingKeys.DMS_ENABLED)
         ),
@@ -292,33 +303,43 @@ def full_snapshot():
             CommissionTenantNotification,
             CommissionTenantNotification.state
             == "failed",
+            window.tenant_notifications(),
         ),
         "completion_mail_failed": count_where(
             CommissionCompletionNotification,
             CommissionCompletionNotification.state
             == "failed",
+            CommissionCompletionNotification.available_at >= window.start,
         ),
         "external_mail_failed": count_where(
             ExternalCommissionAssignmentMail,
             ExternalCommissionAssignmentMail.state
             == "failed",
+            window.includes(ExternalCommissionAssignmentMail.created_at),
         ),
         "process_delivery_failed": count_where(
             ProcessInfoDelivery,
             ProcessInfoDelivery.state == "failed",
+            ProcessInfoDelivery.available_at >= window.start,
         ),
         "process_sync_failed": count_where(
             ProcessInfoThread,
             ProcessInfoThread.last_error.is_not(None),
+            window.includes(ProcessInfoThread.updated_at),
         ),
-        "ticket_ai_failed": count_where(
-            TicketMirror,
-            TicketMirror.ai_state == "failed",
+        "ticket_ai_failed": db.session.scalar(
+            select(func.count()).select_from(TicketMirror)
+            .outerjoin(TicketAiJob, TicketAiJob.ticket_id == TicketMirror.id)
+            .where(TicketMirror.ai_state == "failed", window.ticket_analysis())
         ),
         "safety_archive_failed": count_where(
             SafetyInspectionProtocol,
             SafetyInspectionProtocol.dms_archive_status
             == "failed",
+            window.includes(func.coalesce(
+                SafetyInspectionProtocol.dms_archive_attempted_at,
+                SafetyInspectionProtocol.created_at,
+            )),
         ),
     }
 

@@ -718,11 +718,13 @@ def sync_commission_documents(
         result["deactivated"] += deactivated
 
     if error_messages:
+        commission.document_sync_failed_at = now
         commission.document_sync_error = (
             "\n".join(error_messages)
         )[:4000]
     else:
         commission.document_synced_at = now
+        commission.document_sync_failed_at = None
         commission.document_sync_error = None
 
     return result

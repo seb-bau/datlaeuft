@@ -727,6 +727,7 @@ def _apply_outbox_result(
         except SQLAlchemyError:
             raise
         except Exception as exc:
+            commission.document_sync_failed_at = utc_now()
             commission.document_sync_error = str(exc)[:4000]
             current_app.logger.exception(
                 "commission_document_sync_failed commission_id=%s erp_id=%s", commission.id, commission.erp_id,

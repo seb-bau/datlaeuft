@@ -55,8 +55,8 @@
             {% endfor %}
           </tbody>
         </table>
-        {% if device.total_entries > device.entries|length %}
-        <div class="small text-muted">{{ device.entries|length }} von {{ device.total_entries }} Einträgen angezeigt.</div>
+        {% if device.truncated %}
+        <div class="small text-muted">Das Gerät hat nur einen Teil seiner Meldungen übermittelt.</div>
         {% endif %}
       </div>
       {% endfor %}

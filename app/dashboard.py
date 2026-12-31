@@ -6,12 +6,13 @@ from sqlalchemy import or_, select
 
 from .extensions import db
 from .models import (
-    Commission, CommissionLocalStatus, CommissionSyncState,
+    Commission, CommissionLocalStatus, utc_now,
     CommissionTenantNotification, ErpOutboxOperation, ErpOutboxState,
     InventoryItem, InventoryMovement, Invoice, InvoiceStatus, TicketMirror,
     TimeEntry, User, UserJurisdictionPersonMapping, WebhookEvent,
     WowiEconomicUnit, WowiEconomicUnitJurisdiction, WowiResponsibleOfficial,
 )
+from .sync_window import SyncWindow
 from .ticket_filters import open_tickets_query
 from .workflow_notifications import overdue_commission_filter
 
@@ -264,12 +265,22 @@ def pending_booking_ids(kind, selection, rows=None):
 
 
 def sync_problem_count():
+    window = SyncWindow(utc_now())
     return (
-        ErpOutboxOperation.query.filter_by(state=ErpOutboxState.FAILED.value).count()
-        + WebhookEvent.query.filter(WebhookEvent.processed.is_(False), WebhookEvent.attempt_count > 0).count()
-        + Commission.query.filter(or_(Commission.erp_sync_state == CommissionSyncState.FAILED.value,
-                                     Commission.media_sync_error.is_not(None), Commission.document_sync_error.is_not(None))).count()
-        + CommissionTenantNotification.query.filter_by(state="failed").count()
+        ErpOutboxOperation.query.filter(
+            ErpOutboxOperation.state == ErpOutboxState.FAILED.value,
+            window.includes(ErpOutboxOperation.created_at),
+        ).count()
+        + WebhookEvent.query.filter(
+            WebhookEvent.processed.is_(False), WebhookEvent.attempt_count > 0,
+            window.includes(WebhookEvent.received_at),
+        ).count()
+        + Commission.query.filter(
+            Commission.deleted_at.is_(None), or_(*window.commission_errors()),
+        ).count()
+        + CommissionTenantNotification.query.filter(
+            CommissionTenantNotification.state == "failed", window.tenant_notifications(),
+        ).count()
     )
 
 
