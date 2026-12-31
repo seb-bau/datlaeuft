@@ -214,13 +214,19 @@ class CommissionFollowupTests(unittest.TestCase):
         response, context = self.view("/admin/commission-reviews?status=rejected")
         review_link, = html.fromstring(response.text).xpath('//a[normalize-space()="A-9001"]/@href')
         detail = html.fromstring(self.client.get(review_link).text)
-        hidden_labels = (
+        regular_only_labels = (
             "Priorität speichern", "Lokaler Status", "Wowiport-Status", "ERP-Synchronisierung", "Monteur",
-            "Aktuelle Mieterkontakte", "Sachbearbeitung speichern", "Auftragsabschluss", "Terminvereinbarung",
+            "Aktuelle Mieterkontakte", "Auftragsabschluss", "Terminvereinbarung",
         )
-        for label in hidden_labels:
+
+        def assert_no_official_editor(page):
+            self.assertNotIn("Sachbearbeitung speichern", page.text_content())
+            self.assertFalse(page.xpath('//*[@id="sachbearbeitung" or @id="localOfficial" or @name="local_official_user_id"]'))
+
+        assert_no_official_editor(detail)
+        for label in regular_only_labels:
             self.assertNotIn(label, detail.text_content())
-        self.assertFalse(detail.xpath('//*[@id="commissionPriority" or @id="tenantContacts" or @id="localOfficial"]'))
+        self.assertFalse(detail.xpath('//*[@id="commissionPriority" or @id="tenantContacts"]'))
         self.assertFalse(detail.xpath('//a[@href="#tenantContacts"] | //script[contains(@src, "tenant_contacts.js")]'))
         for label in ("Neu erteilen", "Zur Kenntnis genommen", "Nicht zuständig", "Auftragsdaten",
                       "Zusatzinformationen", "Auftragspositionen", "Armatur tauschen", "Dateien und Fotos"):
@@ -238,7 +244,8 @@ class CommissionFollowupTests(unittest.TestCase):
         for path in (order_link, f"/admin/commissions/{self.source.id}"):
             with self.subTest(path=path):
                 detail = html.fromstring(self.client.get(path).text)
-                for label in hidden_labels:
+                assert_no_official_editor(detail)
+                for label in regular_only_labels:
                     self.assertIn(label, detail.text_content())
                 self.assertFalse(detail.xpath('//details[summary[normalize-space()="Verlauf"]]'))
                 self.assertIn("Auftrag im Web erfasst", detail.text_content())
