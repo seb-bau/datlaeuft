@@ -8,18 +8,13 @@ import click
 from cryptography.hazmat.primitives import serialization
 from cryptography.hazmat.primitives.asymmetric import ec
 from flask import (
-    Blueprint, abort, current_app, flash, jsonify, redirect,
-    request, send_from_directory, session, url_for,
+    Blueprint, abort, current_app, jsonify, request, send_from_directory, session,
 )
 from flask_login import current_user
 
-from .utils import commission_detail_url
-from .audit import audit
 from .auth import foreman_required
 from .extensions import db
-from .models import (
-    BrowserPushSubscription, Commission, ProcessInfo, User, utc_now,
-)
+from .models import BrowserPushSubscription, Commission, ProcessInfo
 from .process_info_notifications import (
     office_user, read_receipts, record_visible_reads, visible_items,
 )
@@ -220,76 +215,6 @@ def office_chat_read(commission_id: int):
         return jsonify({"message": str(exc)}), 400
 
     return jsonify({"message": "Lesestatus gespeichert."})
-
-
-@process_info_web_bp.post(
-    "/admin/commissions/<int:commission_id>/local-official"
-)
-@foreman_required
-def local_official(commission_id: int):
-    if not office_user(current_user):
-        abort(403)
-
-    commission = db.get_or_404(Commission, commission_id)
-    previous_id = commission.local_official_user_id
-
-    try:
-        raw_id = request.form.get(
-            "local_official_user_id", "",
-        ).strip()
-        user_id = int(raw_id) if raw_id else None
-
-        if (
-            user_id is not None
-            and not office_user(db.session.get(User, user_id))
-        ):
-            raise ValueError(
-                "Bitte einen verfügbaren Sachbearbeiter auswählen."
-            )
-
-        commission.local_official_user_id = user_id
-
-        if previous_id != user_id:
-            messages = ProcessInfo.query.filter(
-                ProcessInfo.process_erp_id
-                == commission.crafts_process_erp_id,
-                ProcessInfo.direction == "craftsman",
-                ProcessInfo.state == "synced",
-                ProcessInfo.mail_state.in_(
-                    ("pending", "failed", "queued")
-                ),
-            ).order_by(
-                ProcessInfo.id.asc()
-            ).with_for_update().all()
-
-            for message in messages:
-                message.mail_state = "pending"
-                message.mail_attempt_count = 0
-                message.mail_available_at = utc_now()
-
-            audit(
-                "commission.local_official.update",
-                "commission",
-                commission.id,
-                {
-                    "previous_user_id": previous_id,
-                    "user_id": user_id,
-                },
-            )
-
-        db.session.commit()
-        flash(
-            "Die lokale Sachbearbeitung wurde gespeichert.",
-            "success",
-        )
-
-    except ValueError as exc:
-        db.session.rollback()
-        flash(str(exc), "danger")
-
-    return redirect(
-        commission_detail_url(commission.id, "sachbearbeitung")
-    )
 
 
 @process_info_web_bp.cli.command("generate-keys")

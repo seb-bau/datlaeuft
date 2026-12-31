@@ -331,68 +331,11 @@
   </div>
 </div>
 
-{% if not is_commission_review %}
-{% if item.object_type == 'license_agreement' %}
+{% if not is_commission_review and item.object_type == 'license_agreement' %}
 <div class="card shadow-sm mb-4">
   <div class="card-body">
     {% set tenant_contact_commission_id = item.id %}
     {% include 'admin/_tenant_contacts.html' %}
-  </div>
-</div>
-{% endif %}
-
-<div class="card shadow-sm mb-4" id="sachbearbeitung">
-  <div class="card-header fw-semibold">Sachbearbeitung</div>
-  <div class="card-body">
-    <form
-      method="post"
-      action="{{ url_for('process_info_web.local_official', commission_id=item.id) }}"
-    >
-      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-      <input type="hidden" name="return_to" value="{{ list_return_url }}">
-
-      <label class="form-label" for="localOfficial">
-        Zuständiger Sachbearbeiter
-      </label>
-
-      <select
-        class="form-select mb-2"
-        id="localOfficial"
-        name="local_official_user_id"
-      >
-        <option
-          value=""
-          {% if not item.local_official_user_id %}selected{% endif %}
-        >
-          Wowiport-Zuständigkeit verwenden
-        </option>
-
-        {% if item.local_official_user_id and item.local_official_user_id not in (office_users|map(attribute="id")|list) %}
-        <option value="{{ item.local_official_user_id }}" selected>
-          {{ item.local_official.display_name if item.local_official else "Bisherige Sachbearbeitung" }}
-          (nicht verfügbar)
-        </option>
-        {% endif %}
-
-        {% for user in office_users %}
-        <option
-          value="{{ user.id }}"
-          {% if item.local_official_user_id == user.id %}selected{% endif %}
-        >
-          {{ user.display_name }}
-        </option>
-        {% endfor %}
-      </select>
-
-      <p class="form-text">
-        Die lokale Auswahl gilt für diesen Auftrag in MachMa!.
-        Wowiport wird dadurch nicht geändert.
-      </p>
-
-      <button class="btn btn-primary" type="submit">
-        Sachbearbeitung speichern
-      </button>
-    </form>
   </div>
 </div>
 {% endif %}

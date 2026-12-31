@@ -9150,7 +9150,6 @@ def commissions() -> Any:
         official_filter=official_filter,
         official_choices=official_choices,
         official_options=official_options,
-        officials_by_commission_id=officials_by_commission_id,
         local_status_filter=local_status_filter,
         local_status_labels=local_status_labels,
         priority_filter=priority_filter,
@@ -9358,13 +9357,6 @@ def commission_detail(
         ),
         process_infos=process_infos,
         process_info_sync_error=process_info_sync_error,
-        office_users=[] if is_commission_review else User.query.filter(
-            User.is_active_flag.is_(True),
-            or_(
-                User.is_admin.is_(True),
-                User.is_foreman.is_(True),
-            ),
-        ).order_by(User.display_name.asc()).all(),
     )
 
 

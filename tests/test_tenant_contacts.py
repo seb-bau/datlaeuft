@@ -415,7 +415,7 @@ class TenantContactTests(unittest.TestCase):
                                        local_status="open", positions=[])
         detail = environment.get_template("admin/commission_detail.html").render(
             item=order, photos=[], attachments=[], history_entries=[], process_infos=[], appointment_requests=[],
-            office_users=[], format_execution_datetime=lambda value: "–", local_status_labels={},
+            format_execution_datetime=lambda value: "–", local_status_labels={},
         )
         self.assertIn('data-commission-id="37"', detail)
         self.assertIn("js/tenant_contacts.js", detail)
