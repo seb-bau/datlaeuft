@@ -3101,6 +3101,7 @@ def sync_commission_documents_safely(
     except SQLAlchemyError:
         raise
     except Exception as exc:
+        commission.document_sync_failed_at = utc_now()
         commission.document_sync_error = (
             str(exc)[:4000]
         )

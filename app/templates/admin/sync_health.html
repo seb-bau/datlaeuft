@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% block title %}Synchronisierung{% endblock %}
 {% block content %}
-<h1 class="h3 mb-4">Synchronisierung</h1>
+<h1 class="h3 mb-2">Synchronisierung</h1>
+<p class="text-muted mb-4">Die Übersicht und die Health-Bewertung berücksichtigen Meldungen der letzten {{ sync_days }} Tage. Der Worker-Status wird unabhängig davon geprüft.</p>
 
 <div class="card shadow-sm mb-4">
   <div class="card-header d-flex flex-wrap justify-content-between gap-2 align-items-center">
@@ -576,7 +577,7 @@
           </tr>
         </thead>
         <tbody>
-          {% for commission in commission_items %}
+          {% for commission, erp_failed, documents_failed, media_failed in commission_items %}
           <tr>
             <td>
               <a
@@ -586,13 +587,13 @@
               </a>
             </td>
             <td class="text-danger">
-              {{ commission.erp_sync_message or "" }}
+              {{ (commission.erp_sync_message or "") if erp_failed else "" }}
             </td>
             <td class="text-danger">
-              {{ commission.media_sync_error or "" }}
+              {{ commission.media_sync_error if media_failed else "" }}
             </td>
             <td class="text-danger">
-              {{ commission.document_sync_error or "" }}
+              {{ commission.document_sync_error if documents_failed else "" }}
             </td>
             <td
               data-order="{{ commission.synced_at.isoformat() if commission.synced_at else '' }}"
