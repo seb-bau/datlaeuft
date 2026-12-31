@@ -54,6 +54,7 @@ from .tenant_sms_notifications import process_tenant_sms_notification_batch
 from .completion_notifications import process_completion_notification_batch
 from .dms_service import process_dms_batch
 from .worker_monitor import worker_step
+from .worker_pause import WowiportPause
 
 
 def _status_target(commission: Commission) -> dict[str, Any]:
@@ -201,20 +202,28 @@ def process_due_work(
     progress: Callable[[], None] | None = None,
 ) -> dict[str, int]:
     from .mobile_sync import process_mobile_deliveries
+
+    pause = WowiportPause.configured()
+
+    def run_wowiport_step(action, *args):
+        if pause.active():
+            return 0
+        return action(*args, pause=pause)
+
     steps = (
-        ("mobile_deliveries", process_mobile_deliveries),
+        ("mobile_deliveries", lambda: process_mobile_deliveries(pause=pause)),
         ("requeue_stale_work", requeue_stale_work),
         ("commission_photo_uploads", enqueue_pending_commission_photo_uploads),
         ("commission_attachment_uploads", enqueue_pending_commission_attachment_uploads),
-        ("webhooks", lambda: process_webhook_batch(webhook_limit)),
-        ("outbox", lambda: process_outbox_batch(outbox_limit)),
-        ("process_infos", process_process_info_work),
+        ("webhooks", lambda: run_wowiport_step(process_webhook_batch, webhook_limit)),
+        ("outbox", lambda: run_wowiport_step(process_outbox_batch, outbox_limit)),
+        ("process_infos", lambda: run_wowiport_step(process_process_info_work)),
         ("external_assignment_emails", process_external_assignment_mail_batch),
         ("push", lambda: process_push_batch(push_limit)),
-        ("tenant_notifications", process_tenant_notification_batch),
-        ("tenant_sms_notifications", process_tenant_sms_notification_batch),
+        ("tenant_notifications", lambda: run_wowiport_step(process_tenant_notification_batch)),
+        ("tenant_sms_notifications", lambda: run_wowiport_step(process_tenant_sms_notification_batch)),
         ("completion_notifications", process_completion_notification_batch),
-        ("workflow_notifications", process_workflow_notification_batch),
+        ("workflow_notifications", lambda: process_workflow_notification_batch(pause=pause)),
         ("dms", process_dms_batch),
     )
     result = {}
@@ -259,11 +268,11 @@ def requeue_stale_work() -> None:
     db.session.commit()
 
 
-def process_outbox_batch(limit: int) -> int:
+def process_outbox_batch(limit: int, *, pause: WowiportPause | None = None) -> int:
     processed = 0
     service: WowiportService | None = None
 
-    while processed < limit:
+    while processed < limit and not (pause and pause.active()):
         operation_id = claim_outbox_operation()
 
         if operation_id is None:
@@ -981,10 +990,10 @@ def _fail_outbox_operation(
     db.session.commit()
 
 
-def process_webhook_batch(limit: int) -> int:
+def process_webhook_batch(limit: int, *, pause: WowiportPause | None = None) -> int:
     processed = 0
 
-    while processed < limit:
+    while processed < limit and not (pause and pause.active()):
         event_id = claim_webhook_event()
 
         if event_id is None:

@@ -481,7 +481,7 @@ def fail_tenant_notification(item_id: int, error: Exception) -> None:
     current_app.logger.exception("tenant_notification_failed commission_id=%s", item.commission_id)
 
 
-def process_tenant_notification_batch(limit: int = 20) -> int:
+def process_tenant_notification_batch(limit: int = 20, *, pause=None) -> int:
     now = utc_now()
     CommissionTenantNotification.query.filter(
         CommissionTenantNotification.state == "sending",
@@ -497,7 +497,7 @@ def process_tenant_notification_batch(limit: int = 20) -> int:
     except IntegrityError:
         db.session.rollback()
     processed = 0
-    while processed < limit:
+    while processed < limit and not (pause and pause.active()):
         item_id = claim_tenant_notification()
         if item_id is None:
             break

@@ -1298,14 +1298,14 @@ def process_one_info_email() -> int:
     return 1
 
 
-def process_process_info_work() -> int:
+def process_process_info_work(*, pause=None) -> int:
     from .process_info_notifications import process_office_info_work
 
-    return (
-        process_one_info_email()
-        + sync_next_due_process()
-        + process_office_info_work()
-    )
+    processed = process_one_info_email()
+    if pause and pause.active():
+        return processed
+    processed += sync_next_due_process()
+    return processed + process_office_info_work(pause=pause)
 
 
 def bootstrap_process_infos() -> tuple[int, int]:

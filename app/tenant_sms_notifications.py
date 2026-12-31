@@ -275,7 +275,7 @@ def fail_tenant_sms_notification(item_id: int, error: Exception) -> None:
     )
 
 
-def process_tenant_sms_notification_batch(limit: int = 20) -> int:
+def process_tenant_sms_notification_batch(limit: int = 20, *, pause=None) -> int:
     discard_debug_tenant_sms_notifications()
     if sms_is_suppressed():
         return 0
@@ -283,7 +283,7 @@ def process_tenant_sms_notification_batch(limit: int = 20) -> int:
         return 0
     recover_stale_tenant_sms_notifications()
     processed = 0
-    while processed < limit and settings.get(SettingKeys.SMS_ENABLED):
+    while processed < limit and not (pause and pause.active()) and settings.get(SettingKeys.SMS_ENABLED):
         item_id = claim_tenant_sms_notification()
         if item_id is None:
             break

@@ -625,10 +625,14 @@ def process_one_office_delivery() -> int:
     return 1
 
 
-def process_office_info_work(limit: int = 50) -> int:
+def process_office_info_work(limit: int = 50, *, pause=None) -> int:
+    if pause and pause.active():
+        return 0
     count = queue_next_office_info()
 
     for _ in range(limit):
+        if pause and pause.active():
+            break
         processed = process_one_office_delivery()
         count += processed
         if not processed:

@@ -19,6 +19,7 @@ from .settings import SettingKeys, settings
 from .ticket_service import (
     analyze_ticket_mirror, as_int, ticket_analysis_input_hash, value,
 )
+from .worker_pause import WowiportPause
 
 
 @dataclass(frozen=True)
@@ -316,7 +317,7 @@ def run_ticket_ai_worker(poll_seconds: int = 2, once: bool = False) -> None:
                 heartbeat.last_seen_at = utc_now()
                 db.session.commit()
                 last_heartbeat = monotonic()
-            processed = process_ticket_ai()
+            processed = not WowiportPause.configured().active() and process_ticket_ai()
         except Exception:
             db.session.rollback()
             current_app.logger.exception("ticket_ai_worker_failed")

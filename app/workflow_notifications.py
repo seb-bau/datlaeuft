@@ -247,10 +247,13 @@ def document_ticket_reply(item):
     db.session.commit()
 
 
-def claim_workflow_notification():
-    item = WorkflowNotification.query.filter(
+def claim_workflow_notification(*, pause=None):
+    query = WorkflowNotification.query.filter(
         WorkflowNotification.state.in_(("pending", "failed")), WorkflowNotification.available_at <= utc_now(),
-    ).order_by(WorkflowNotification.available_at, WorkflowNotification.id).with_for_update(skip_locked=True).first()
+    )
+    if pause and pause.active():
+        query = query.filter(WorkflowNotification.kind != "ticket_reply")
+    item = query.order_by(WorkflowNotification.available_at, WorkflowNotification.id).with_for_update(skip_locked=True).first()
     if item is None:
         db.session.rollback()
         return None
@@ -365,7 +368,7 @@ def execute_workflow_notification(item_id):
     db.session.commit()
 
 
-def process_workflow_notification_batch(limit=20):
+def process_workflow_notification_batch(limit=20, *, pause=None):
     now = utc_now()
     for item in WorkflowNotification.query.filter(
         WorkflowNotification.state == "sending", WorkflowNotification.locked_at < now - timedelta(minutes=15),
@@ -381,7 +384,7 @@ def process_workflow_notification_batch(limit=20):
         db.session.rollback()
     processed = 0
     while processed < limit:
-        item_id = claim_workflow_notification()
+        item_id = claim_workflow_notification(pause=pause)
         if item_id is None:
             break
         try:

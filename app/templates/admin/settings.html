@@ -149,6 +149,17 @@
           name="{{ definition.key }}"
           placeholder="Leer lassen, um den Wert beizubehalten"
         >
+        {% elif definition.key in ("wowi.worker_pause_start", "wowi.worker_pause_end") %}
+        <input class="form-control" type="time" name="{{ definition.key }}" value="{{ value }}" required>
+        {% if definition.key == "wowi.worker_pause_end" %}
+        <div class="form-text">Gleiche Zeiten deaktivieren die Pause. Liegt das Ende vor dem Beginn, läuft die Pause über Mitternacht.</div>
+        {% endif %}
+        {% elif definition.key == "wowi.worker_pause_zone" %}
+        <select class="form-select" name="{{ definition.key }}">
+          <option value="Europe/Berlin" {% if value == "Europe/Berlin" %}selected{% endif %}>Deutsche Ortszeit (MEZ/MESZ)</option>
+          <option value="UTC" {% if value == "UTC" %}selected{% endif %}>UTC (ganzjährig)</option>
+        </select>
+        <div class="form-text">Während der Pause starten die Worker keine neuen Aufgaben mit Wowiport-Zugriff. Die Serverzeitzone spielt dabei keine Rolle.</div>
         {% elif definition.key == "wowi.garage_use_unit_type_ids" %}
         <textarea class="form-control font-monospace" name="{{ definition.key }}" rows="2" placeholder="[]">{{ value | tojson }}</textarea>
         <div class="form-text">Wowiport-IDs der Benutzungsarten für Garagen als Zahlenarray, zum Beispiel [101, 102]. Bei [] liefert die Garagensuche keine Treffer. Nach dem Einspielen den Objektabgleich ausführen, damit die Benutzungsarten der vorhandenen Nutzungseinheiten eingelesen werden.</div>

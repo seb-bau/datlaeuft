@@ -68,8 +68,11 @@ class WorkerLoopTests(unittest.TestCase):
         context.push()
         self.addCleanup(context.pop)
         self.worker.db.reset_mock()
+        self.pause = Mock()
+        self.pause.active.return_value = False
+        self.enterContext(patch.object(self.worker.WowiportPause, "configured", return_value=self.pause))
 
-    def test_round_preserves_step_order_limits_counts_and_progress(self):
+    def mock_steps(self):
         names = (
             "process_mobile_deliveries", "requeue_stale_work",
             "enqueue_pending_commission_photo_uploads", "enqueue_pending_commission_attachment_uploads", "process_webhook_batch",
@@ -89,18 +92,58 @@ class WorkerLoopTests(unittest.TestCase):
             action_patch = patch.object(target, name, action)
             action_patch.start()
             self.addCleanup(action_patch.stop)
+        return manager, actions
+
+    def test_round_preserves_step_order_limits_counts_and_progress(self):
+        manager, actions = self.mock_steps()
         progress = Mock()
         result = self.worker.process_due_work(outbox_limit=3, webhook_limit=4, push_limit=5, progress=progress)
-        self.assertEqual([call[0] for call in manager.mock_calls], list(names))
-        actions["process_webhook_batch"].assert_called_once_with(4)
-        actions["process_outbox_batch"].assert_called_once_with(3)
+        self.assertEqual([call[0] for call in manager.mock_calls], list(actions))
+        actions["process_webhook_batch"].assert_called_once_with(4, pause=self.pause)
+        actions["process_outbox_batch"].assert_called_once_with(3, pause=self.pause)
         actions["process_push_batch"].assert_called_once_with(5)
         self.assertEqual(result, {
             "mobile_deliveries": 0, "webhooks": 4, "outbox": 5,
             "process_infos": 6, "external_assignment_emails": 7, "push": 8,
             "tenant_notifications": 9, "tenant_sms_notifications": 10, "completion_notifications": 11, "workflow_notifications": 12, "dms": 13,
         })
-        self.assertEqual(progress.call_count, len(names))
+        self.assertEqual(progress.call_count, len(actions))
+
+    def test_pause_keeps_local_work_and_heartbeat_running_and_resumes_next_round(self):
+        _, actions = self.mock_steps()
+        progress = Mock()
+        paused_steps = {
+            "webhooks": "process_webhook_batch",
+            "outbox": "process_outbox_batch",
+            "process_infos": "process_process_info_work",
+            "tenant_notifications": "process_tenant_notification_batch",
+            "tenant_sms_notifications": "process_tenant_sms_notification_batch",
+        }
+        self.pause.active.return_value = True
+        result = self.worker.process_due_work(progress=progress)
+        for key, name in paused_steps.items():
+            self.assertEqual(result[key], 0)
+            actions[name].assert_not_called()
+        for name in actions.keys() - set(paused_steps.values()):
+            actions[name].assert_called_once()
+        actions["process_mobile_deliveries"].assert_called_once_with(pause=self.pause)
+        actions["process_workflow_notification_batch"].assert_called_once_with(pause=self.pause)
+        self.assertEqual(progress.call_count, len(actions))
+        self.pause.active.return_value = False
+        self.worker.process_due_work()
+        for name in paused_steps.values():
+            actions[name].assert_called_once()
+
+    def test_running_batches_stop_before_claiming_the_next_job(self):
+        for batch, claim, execute, finish in (
+            ("process_webhook_batch", "claim_webhook_event", "process_webhook_event", "finish_webhook_event"),
+            ("process_outbox_batch", "claim_outbox_operation", "execute_outbox_operation", "finish_outbox_operation"),
+        ):
+            with self.subTest(batch=batch), patch.object(self.worker, claim, return_value=7) as take, \
+                    patch.object(self.worker, execute), patch.object(self.worker, finish):
+                self.pause.active.side_effect = [False, True]
+                self.assertEqual(getattr(self.worker, batch)(5, pause=self.pause), 1)
+                take.assert_called_once()
 
     def test_failed_step_logs_phase_and_does_not_report_progress(self):
         mobile = self.modules[self.package_name + ".mobile_sync"]

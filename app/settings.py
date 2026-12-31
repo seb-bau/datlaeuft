@@ -144,6 +144,12 @@ class SettingKeys:
         "wowi.api_key", SettingValueType.SECRET, "", "OPENWOWI API-Key", "Wowiport", True)
     WOWI_API_VERSION = SettingDefinition[str](
         "wowi.api_version", SettingValueType.STRING, "v1.2", "OPENWOWI Version", "Wowiport")
+    WOWI_WORKER_PAUSE_START = SettingDefinition[str](
+        "wowi.worker_pause_start", SettingValueType.STRING, "04:55", "Beginn der täglichen Worker-Pause", "Wowiport")
+    WOWI_WORKER_PAUSE_END = SettingDefinition[str](
+        "wowi.worker_pause_end", SettingValueType.STRING, "05:10", "Ende der täglichen Worker-Pause", "Wowiport")
+    WOWI_WORKER_PAUSE_ZONE = SettingDefinition[str](
+        "wowi.worker_pause_zone", SettingValueType.STRING, "Europe/Berlin", "Zeitzone der Worker-Pause", "Wowiport")
     WOWI_DOCUMENT_FILE_TYPE_ID = SettingDefinition[int](
         "wowi.document_file_type_id",
         SettingValueType.INT,
@@ -1186,6 +1192,11 @@ class SettingsService:
         return cast(T, self._deserialize(row.value_text, definition.value_type))
 
     def set(self, definition: SettingDefinition[T], value: T) -> None:
+        if definition.key in {SettingKeys.WOWI_WORKER_PAUSE_START.key, SettingKeys.WOWI_WORKER_PAUSE_END.key}:
+            if not isinstance(value, str) or not re.fullmatch(r"(?:[01][0-9]|2[0-3]):[0-5][0-9]", value):
+                raise ValueError("Bitte für die Wowiport-Pause eine gültige Uhrzeit im Format HH:MM angeben.")
+        if definition.key == SettingKeys.WOWI_WORKER_PAUSE_ZONE.key and value not in ("Europe/Berlin", "UTC"):
+            raise ValueError("Bitte für die Wowiport-Pause die deutsche Ortszeit oder UTC wählen.")
         if definition.key == SettingKeys.MOBILE_COMMISSION_DETAIL_TAB_ORDER.key:
             value = cast(T, validate_commission_tab_order(value))
         if definition.key in {
@@ -1292,6 +1303,9 @@ class SettingsService:
             self.set(definition, value)
             return
         if raw_value is None and definition.key in {
+            SettingKeys.WOWI_WORKER_PAUSE_START.key,
+            SettingKeys.WOWI_WORKER_PAUSE_END.key,
+            SettingKeys.WOWI_WORKER_PAUSE_ZONE.key,
             SettingKeys.EXTERNAL_CHARGE_DELETION_ADMIN_EMAIL.key,
             SettingKeys.MAIL_PROVIDER.key,
             SettingKeys.MAILGUN_REGION.key,
