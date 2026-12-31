@@ -481,11 +481,17 @@ def retry_deliveries():
     return jsonify(queued=True)
 
 
-def process_mobile_deliveries(limit=20):
+def process_mobile_deliveries(limit=20, *, pause=None):
     processed = 0
     for _ in range(limit):
         now = utc_now()
-        row = MobileSyncDelivery.query.filter(MobileSyncDelivery.state.in_(["pending", "failed", "processing"]), MobileSyncDelivery.available_at <= now).order_by(MobileSyncDelivery.created_at).with_for_update(skip_locked=True).first()
+        query = MobileSyncDelivery.query.filter(
+            MobileSyncDelivery.state.in_(["pending", "failed", "processing"]),
+            MobileSyncDelivery.available_at <= now,
+        )
+        if pause and pause.active():
+            query = query.filter(MobileSyncDelivery.kind == "appointment")
+        row = query.order_by(MobileSyncDelivery.created_at).with_for_update(skip_locked=True).first()
         if row is None:
             db.session.rollback()
             break

@@ -189,6 +189,16 @@ Webdienst, Worker und geplante Synchronisationen erst wieder starten, wenn das U
 
 Die Freigabemigration `a3c5e7f9b1d2` kann nach einem Abbruch erneut ausgeführt werden. Sie ergänzt nur fehlende Spalten, Indizes und Fremdschlüssel; bereits gespeicherte Benutzerzuordnungen und Freigaben bleiben erhalten. Nach einem Sperr-Timeout und anschließendem Fehler wegen einer bereits vorhandenen Spalte zuerst die korrigierte Anwendungsversion einspielen und dann `flask db upgrade` erneut ausführen. Es müssen dafür keine Spalten gelöscht oder Migrationsstände manuell umgestellt werden.
 
+# Tägliche Wowiport-Pause
+
+Unter **Einstellungen → Wowiport** lassen sich Beginn, Ende und Zeitzone der Pause festlegen. Voreingestellt sind täglich **04:55 bis 05:10 Uhr deutscher Ortszeit**. Das entspricht im Winter 03:55 bis 04:10 UTC und im Sommer 02:55 bis 03:10 UTC. Die Zeitzone des Servers ist dabei unerheblich. Bei einem ganzjährig festen UTC-Termin kann direkt UTC gewählt werden. Gleiche Anfangs- und Endzeiten deaktivieren die Pause. Ein früheres Ende als der Beginn bedeutet eine Pause über Mitternacht.
+
+Die Pause gilt für `datlaeuft-worker`, `datlaeuft-process-erp-work` und `datlaeuft-ai-worker`. Die Worker prüfen die Uhrzeit vor dem Übernehmen weiterer Aufgaben. Bereits begonnene Einzelaufgaben dürfen samt Folgeanfragen zu Ende laufen. Der Beginn sollte daher etwas vor dem vermuteten Wartungsfenster liegen. Ab der eingestellten Endzeit nehmen die Worker wartende Aufgaben automatisch wieder auf. Die Pause verbraucht keine Zustellversuche.
+
+Die Verarbeitung von Wowiport-Webhooks, ERP-Aufträgen, Vorgangsinformationen, mobilen Vorgangs- und Statusmeldungen, Mieterbenachrichtigungen per E-Mail und SMS, Ticketantworten und der Ticket-KI wartet. Unter anderem laufen Terminmails, Push-Nachrichten, DMS-Aufgaben und die Heartbeats weiter. Der Empfang von Webhooks, manuelle Zugriffe aus Web und App sowie separat per Cron gestartete Abgleiche haben eigene Ausführungswege und bleiben unverändert.
+
+Nach dem Einspielen den Webdienst und beide Worker neu starten. Spätere Änderungen in den Einstellungen gelten ab der nächsten Arbeitsrunde.
+
 # Worker-Diagnose
 
 Der Hintergrund-Worker begrenzt OPENWOWI-Anfragen einschließlich Anmeldung und Token-Erneuerung auf 10 Sekunden Verbindungsaufbau und 60 Sekunden ohne Antwortdaten. Schreibanfragen werden bei Verbindungsfehlern oder Zeitüberschreitungen nicht unmittelbar erneut gesendet; die vorhandenen Warteschlangen behandeln den Fehler.
