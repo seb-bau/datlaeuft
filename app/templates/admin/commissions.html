@@ -2,6 +2,7 @@
 {% from "admin/_table_export.html" import table_export %}
 {% block title %}Aufträge{% endblock %}
 {% block content %}
+{% set table_key = 'commission-list-' ~ current_user.id ~ '-v4' %}
 <style>
   #commissionFilters .form-select {
     width: auto;
@@ -186,7 +187,7 @@
       <a
         class="btn btn-sm btn-outline-secondary"
         href="{{ url_for('admin.commissions') }}"
-        data-reset-table-state="commission-list-{{ current_user.id }}-v3"
+        data-reset-table-state="{{ table_key }}"
       >
         Filter zurücksetzen
       </a>
@@ -203,7 +204,7 @@
 </div>
 <div class="card shadow-sm">
   <div class="card-body">
-    <table id="commissionTable" class="table table-striped datatable" {% if not request.args.get("dashboard") %}data-state-key="commission-list-{{ current_user.id }}-v3"{% endif %}>
+    <table id="commissionTable" class="table table-striped datatable" {% if not request.args.get("dashboard") %}data-state-key="{{ table_key }}"{% endif %}>
       <thead>
         <tr>
           <th>Nummer</th>
@@ -215,7 +216,6 @@
           <th>Erstellungsdatum</th>
           <th>Letzter Statuswechsel</th>
           <th>Sachbearbeiter</th>
-          <th>Zuständigkeit</th>
           <th>Handwerker</th>
           <th>Ausführung</th>
           <th>Bearbeitungsstand</th>
@@ -247,7 +247,6 @@
             {{ item.status_changed_at.strftime("%d.%m.%Y") if item.status_changed_at else "–" }}
           </td>
           <td>{{ item.created_by.display_name if item.created_by else "Unbekannt" }}</td>
-          <td>{{ officials_by_commission_id[item.id][1] }}</td>
           <td>
             {% if item.assignment_type == "external" %}
               {% set external_craftsman = external_craftsmen_by_erp_id.get(item.craftsman_erp_id) %}

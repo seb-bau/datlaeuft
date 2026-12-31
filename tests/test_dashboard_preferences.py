@@ -149,6 +149,24 @@ class DashboardPreferenceTests(unittest.TestCase):
         _, listing = self.get(self.link(page, "Offene Aufträge"))
         self.assertEqual({item.id for item in listing["items"]}, expected)
 
+    def test_existing_commission_official_cannot_be_replaced_or_cleared(self):
+        with self.app.app_context():
+            item = Commission(local_status="open", local_official_user_id=self.deputy_id, created_by_user_id=self.foreman_id)
+            db.session.add(item)
+            db.session.commit()
+            commission_id = item.id
+
+        path = f"/admin/commissions/{commission_id}"
+        page, _ = self.get(path)
+        self.assertFalse(page.xpath('//*[@id="sachbearbeitung" or @name="local_official_user_id"]'))
+        self.assertTrue(page.xpath('//*[@id="zusatzinformationen"]'))
+        for value in (str(self.other_id), ""):
+            with self.subTest(value=value):
+                response = self.client.post(path + "/local-official", data={"local_official_user_id": value})
+                self.assertEqual(response.status_code, 404)
+                with self.app.app_context():
+                    self.assertEqual(db.session.get(Commission, commission_id).local_official_user_id, self.deputy_id)
+
     def test_review_and_approval_tiles_use_their_own_user_relationship(self):
         with self.app.app_context():
             rejected = Commission(local_status="completion_review", rejected_at=utc_now(),

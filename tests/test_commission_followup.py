@@ -33,7 +33,7 @@ class CommissionFollowupTests(unittest.TestCase):
         commission_workflow = importlib.import_module(cls.package_name + ".commission_workflow_service")
         cls.admin.cancel_commission = commission_workflow.cancel_commission
         cls.admin.CommissionWorkflowError = commission_workflow.CommissionWorkflowError
-        for endpoint in ("process_info_web.local_official", "process_info_web.office_chat_read", "process_info_web.office_chat_status"):
+        for endpoint in ("process_info_web.office_chat_read", "process_info_web.office_chat_status"):
             cls.app.add_url_rule("/test/" + endpoint + "/<int:commission_id>", endpoint=endpoint, view_func=lambda commission_id: "")
         cls.tables.append(cls.models.TicketCraftFallback.__table__)
         for name in ("can_handle_commission_review", "review_commission", "resolve_commission_review", "commission_reissue_data", "copy_commission_files"):

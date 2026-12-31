@@ -2,6 +2,8 @@ import importlib
 import unittest
 from urllib.parse import parse_qs, urlencode, urlsplit
 
+from lxml.html import fromstring
+
 import test_ticket_views as fixtures
 
 
@@ -17,7 +19,7 @@ class CommissionFilterTests(unittest.TestCase):
             table = getattr(cls.models, name).__table__
             if table not in cls.tables:
                 cls.tables.append(table)
-        for endpoint in ("process_info_web.local_official", "process_info_web.office_chat_read", "process_info_web.office_chat_status", "dms_admin.work_report_regenerate"):
+        for endpoint in ("process_info_web.office_chat_read", "process_info_web.office_chat_status", "dms_admin.work_report_regenerate"):
             cls.app.add_url_rule("/test/" + endpoint + "/<int:commission_id>", endpoint=endpoint, view_func=lambda commission_id: "")
 
     def setUp(self):
@@ -97,8 +99,27 @@ class CommissionFilterTests(unittest.TestCase):
         view, _ = self.get(f"/admin/commissions?creator={self.other_worker.id}")
         self.assertEqual([item.id for item in view["items"]], [self.other.id])
         self.assertEqual(view["items"][0].created_by.display_name, "Zweiter Handwerker")
-        self.assertEqual(view["officials_by_commission_id"][self.other.id][1], "Erster Handwerker (lokal)")
+        self.assertEqual(view["official_options"][f"user:{self.worker.id}"], "Erster Handwerker (lokal)")
         self.assertIn(self.other_worker.id, [user.id for user in view["creator_choices"]])
+
+    def test_official_filter_still_works_without_an_official_column(self):
+        self.other.local_official = self.worker
+        self.db.session.commit()
+        selected = f"user:{self.worker.id}"
+        response = self.client.get("/admin/commissions", query_string={"official": selected})
+        self.assertEqual(response.status_code, 200)
+        page = fromstring(response.get_data(as_text=True))
+        self.assertTrue(page.xpath('//select[@name="official"]/option[@selected and @value=$value]', value=selected))
+        table, = page.xpath('//table[@id="commissionTable"]')
+        headers = [cell.text_content().strip() for cell in table.xpath("./thead/tr/th")]
+        self.assertNotIn("Zuständigkeit", headers)
+        row, = table.xpath("./tbody/tr")
+        cells = [cell.text_content().strip() for cell in row.xpath("./td")]
+        self.assertEqual(len(cells), len(headers))
+        self.assertNotIn("Erster Handwerker (lokal)", cells)
+        self.assertEqual(cells[headers.index("Titel")], self.other.title)
+        self.assertEqual(cells[headers.index("Sachbearbeiter")], self.user.display_name)
+        self.assertEqual(cells[headers.index("Handwerker")], self.other_worker.display_name)
 
     def test_address_filter_is_enabled_only_on_the_address_column(self):
         html = self.client.get("/admin/commissions").get_data(as_text=True)
@@ -167,7 +188,7 @@ class CommissionFilterTests(unittest.TestCase):
         view, links = self.get("/admin/commissions?commission_type=100")
         reset = next(link for link in links if link["text"] == "Filter zurücksetzen")
         html = self.client.get("/admin/commissions?commission_type=100").get_data(as_text=True)
-        self.assertEqual(reset["data-reset-table-state"], f"commission-list-{self.user.id}-v3")
+        self.assertEqual(reset["data-reset-table-state"], f"commission-list-{self.user.id}-v4")
         self.assertIn(f'data-state-key="{reset["data-reset-table-state"]}"', html)
         returned, _ = self.get(reset["href"])
         self.assertEqual(returned["commission_type_filter"], "all")

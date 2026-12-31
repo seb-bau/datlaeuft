@@ -127,11 +127,11 @@ test("different filter selections and users keep independent table states", () =
 });
 
 test("type selections and a new column schema use independent saved table states", () => {
-  const first = fixture({search: "?commission_type=100", stateKey: "commission-list-1-v3"});
+  const first = fixture({search: "?commission_type=100", stateKey: "commission-list-1-v4"});
   first.instance.options.stateSaveCallback({}, {start: 25});
-  assert.equal(fixture({saved: first.saved, search: "?commission_type=100", stateKey: "commission-list-1-v3"}).instance.loaded.start, 25);
-  assert.equal(fixture({saved: first.saved, search: "?commission_type=200", stateKey: "commission-list-1-v3"}).instance.loaded, null);
-  assert.equal(fixture({saved: first.saved, search: "?commission_type=100", stateKey: "commission-list-1-v2"}).instance.loaded, null);
+  assert.equal(fixture({saved: first.saved, search: "?commission_type=100", stateKey: "commission-list-1-v4"}).instance.loaded.start, 25);
+  assert.equal(fixture({saved: first.saved, search: "?commission_type=200", stateKey: "commission-list-1-v4"}).instance.loaded, null);
+  assert.equal(fixture({saved: first.saved, search: "?commission_type=100", stateKey: "commission-list-1-v3"}).instance.loaded, null);
 });
 
 test("reset clears this order list's saved states and preserves other users and tables", () => {
